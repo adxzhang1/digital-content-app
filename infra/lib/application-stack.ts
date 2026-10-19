@@ -244,7 +244,8 @@ function handler(event) {
         allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
         cachePolicy: mediaCachePolicy,
         origin: S3BucketOrigin.withOriginAccessControl(mediaBucket),
-        responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS,
+        responseHeadersPolicy:
+          ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
         trustedKeyGroups: [mediaKeyGroup],
         viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
       },
@@ -268,7 +269,8 @@ function handler(event) {
           }
         ],
         originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-        responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS,
+        responseHeadersPolicy:
+          ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
         trustedKeyGroups: [mediaKeyGroup],
         viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
       }
