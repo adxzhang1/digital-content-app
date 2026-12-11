@@ -29,7 +29,7 @@ npm run build
 
 ## Deploy
 
-Configure AWS credentials and the stage in `infra/bin/app.ts`. The following SSM parameters must exist under `/digital-content/<stage>/`:
+Configure AWS credentials for the target account and region. The CDK app deploys `DigitalContentApp-dev`. Create these SSM parameters under `/digital-content/dev/` before deploying.
 
 - `firebase-service-account`: service account JSON (`SecureString`).
 - `media-signing-public-key`: public key (`String`).
@@ -38,5 +38,7 @@ Configure AWS credentials and the stage in `infra/bin/app.ts`. The following SSM
 ```sh
 npm run deploy
 ```
+
+The post API signs one CloudFront policy for each video's HLS folder. The manifest Lambda copies the signature onto playlist and segment links, which share the initial playback URL's expiration.
 
 Set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` to the stack's `ApiUrl` output.

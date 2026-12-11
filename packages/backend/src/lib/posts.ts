@@ -1,3 +1,4 @@
+import { manifestQuery } from "./hls-playback.js";
 import {
   getSignedCloudFrontUrl,
   getSignedCloudFrontUrlWithPolicy
@@ -85,11 +86,15 @@ const getSignedHlsManifestUrl = async (
     return undefined;
   }
 
-  return getSignedCloudFrontUrlWithPolicy({
+  const folderUrl = getProcessedMediaUrl(signingConfig, hlsPrefix);
+  if (!folderUrl || !playlistUrl.startsWith(folderUrl + "/")) return undefined;
+  const signed = new URL(await getSignedCloudFrontUrlWithPolicy({
     config: signingConfig,
-    resourceUrl: `${signingConfig.baseUrl.replace(/\/$/, "")}/${hlsPrefix}/*.m3u8`,
+    resourceUrl: folderUrl + "/*",
     url: playlistUrl
-  });
+  }));
+  signed.search = manifestQuery(signed.searchParams).toString();
+  return signed.toString();
 };
 
 const toMediaResponse = async (

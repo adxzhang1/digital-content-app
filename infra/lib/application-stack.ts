@@ -24,9 +24,6 @@ import {
   AllowedMethods,
   CachePolicy,
   Distribution,
-  Function as CloudFrontFunction,
-  FunctionCode,
-  FunctionEventType,
   KeyGroup,
   OriginRequestPolicy,
   PriceClass,
@@ -212,24 +209,6 @@ export class ApplicationStack extends cdk.Stack {
       maxTtl: cdk.Duration.minutes(1),
       minTtl: cdk.Duration.seconds(0)
     });
-    const mediaViewerHostFunction = new CloudFrontFunction(
-      this,
-      "MediaViewerHostFunction",
-      {
-        code: FunctionCode.fromInline(`
-function handler(event) {
-  var request = event.request;
-  var host = request.headers.host && request.headers.host.value;
-
-  if (host) {
-    request.headers["x-viewer-host"] = { value: host };
-  }
-
-  return request;
-}
-`)
-      }
-    );
     const getSignedHlsManifestHandler = createHandler(
       "GetSignedHlsManifestHandler",
       "handlers/get-signed-hls-manifest.ts"
@@ -262,12 +241,6 @@ function handler(event) {
       {
         allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
         cachePolicy: CachePolicy.CACHING_DISABLED,
-        functionAssociations: [
-          {
-            eventType: FunctionEventType.VIEWER_REQUEST,
-            function: mediaViewerHostFunction
-          }
-        ],
         originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         responseHeadersPolicy:
           ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
@@ -504,14 +477,6 @@ function handler(event) {
       "MEDIA_BUCKET_NAME",
       mediaBucket.bucketName
     );
-    getSignedHlsManifestHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    getSignedHlsManifestHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
     deletePostHandler.addEnvironment("POSTS_TABLE_NAME", postsTable.tableName);
     deletePostHandler.addEnvironment(
       "PROFILES_TABLE_NAME",
@@ -635,7 +600,6 @@ function handler(event) {
     mediaSigningPrivateKeyParameter.grantRead(getSubscriptionsHandler);
     mediaSigningPrivateKeyParameter.grantRead(getProfilePostsHandler);
     mediaSigningPrivateKeyParameter.grantRead(getPostDetailHandler);
-    mediaSigningPrivateKeyParameter.grantRead(getSignedHlsManifestHandler);
     mediaBucket.grantReadWrite(processPostMediaHandler);
     mediaBucket.grantReadWrite(processProfilePictureHandler);
     processPostMediaHandler.addToRolePolicy(
