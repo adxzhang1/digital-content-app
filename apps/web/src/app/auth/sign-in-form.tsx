@@ -1,99 +1,149 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { signInWithPassword } from "@/lib/auth-client";
+import { useState, type FormEvent } from "react";
+import { authMessage } from "@/features/auth/flow";
+import {
+  createFirebaseUser,
+  requestPasswordReset,
+  signInWithPassword,
+} from "@/lib/auth-client";
 import styles from "./page.module.css";
 
-type Status = {
-  tone: "idle" | "error";
-  message: string;
-};
+type Mode = "login" | "signup" | "reset" | "sent";
 
-type SignInFormProps = {
-  isResolvingAccount?: boolean;
-  onCreateAccount: () => void;
-};
+export function SignInForm({ signup }: { signup: boolean }) {
+  const [mode, setMode] = useState<Mode>(signup ? "signup" : "login");
+  const [email, setEmail] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
 
-export function SignInForm({
-  isResolvingAccount = false,
-  onCreateAccount,
-}: SignInFormProps) {
-  const [email, setEmail] = useState("test@gmail.com");
-  const [password, setPassword] = useState("test123");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [status, setStatus] = useState<Status>({
-    tone: "idle",
-    message: "",
-  });
+  function changeMode(next: Mode) {
+    setError("");
+    setVisible(false);
+    setMode(next);
+  }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setIsSubmitting(true);
-
+    const password = String(
+      new FormData(event.currentTarget).get("password") ?? "",
+    );
+    setPending(true);
+    setError("");
     try {
-      setStatus({
-        tone: "idle",
-        message: "",
-      });
-
-      await signInWithPassword(email.trim(), password);
+      if (mode === "reset") {
+        await requestPasswordReset(email);
+        changeMode("sent");
+      } else if (mode === "signup") {
+        await createFirebaseUser(email.trim(), password);
+      } else {
+        await signInWithPassword(email.trim(), password);
+      }
     } catch (error) {
-      setStatus({
-        tone: "error",
-        message:
-          error instanceof Error ? error.message : "Authentication failed.",
-      });
+      setError(authMessage(error));
     } finally {
-      setIsSubmitting(false);
+      setPending(false);
     }
   }
 
-  const showSpinner = isSubmitting || isResolvingAccount;
-
+  const login = mode === "login";
+  const creating = mode === "signup";
+  const action = login
+    ? "Sign in"
+    : creating
+      ? "Create account"
+      : "Send reset link";
   return (
     <>
-      <h1 className={styles.title}>Log in</h1>
-
-      <form className={styles.form} onSubmit={handleSubmit}>
-        <input
-          autoComplete="email"
-          onChange={(event) => setEmail(event.target.value)}
-          placeholder="Email"
-          required
-          type="email"
-          value={email}
-        />
-
-        <input
-          autoComplete="current-password"
-          minLength={6}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder="Password"
-          required
-          type="password"
-          value={password}
-        />
-
-        <div className={styles.footer}>
-          <p className={styles[status.tone]}>{status.message}</p>
-          <div className={styles.actions}>
-            <button disabled={showSpinner} type="submit">
-              {showSpinner ? (
-                <span aria-label="Signing in" className={styles.buttonSpinner} />
+      <h1>
+        {login
+          ? "Welcome back"
+          : creating
+            ? "Create your account"
+            : mode === "sent"
+              ? "Check your inbox"
+              : "Reset password"}
+      </h1>
+      <p>
+        {login ? (
+          "Sign in to see posts and manage your subscriptions."
+        ) : creating ? (
+          "Start with your email. Next, choose your username."
+        ) : mode === "sent" ? (
+          <>
+            If an account exists for <strong>{email}</strong>, you’ll receive a
+            password reset link. Check your spam folder too.
+          </>
+        ) : (
+          "Enter your account email to request a reset link."
+        )}
+      </p>
+      {mode !== "sent" && (
+        <form onSubmit={submit}>
+          <label>
+            Email address
+            <input
+              type="email"
+              name="email"
+              required
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              disabled={pending}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+          {(creating || login) && (
+            <>
+              <div className={styles.password} key={mode}>
+                <label htmlFor="password">Password</label>
+                <input
+                  id="password"
+                  type={visible ? "text" : "password"}
+                  name="password"
+                  required
+                  minLength={creating ? 8 : undefined}
+                  autoComplete={creating ? "new-password" : "current-password"}
+                  disabled={pending}
+                />
+                <button
+                  type="button"
+                  onClick={() => setVisible(!visible)}
+                  aria-label={visible ? "Hide password" : "Show password"}
+                >
+                  {visible ? "Hide" : "Show"}
+                </button>
+              </div>
+              {creating ? (
+                <small>Use at least 8 characters.</small>
               ) : (
-                "Sign in"
+                <button
+                  className={styles.forgot}
+                  disabled={pending}
+                  type="button"
+                  onClick={() => changeMode("reset")}
+                >
+                  Forgot password?
+                </button>
               )}
-            </button>
-            <button
-              className={styles.secondaryAction}
-              onClick={onCreateAccount}
-              type="button"
-            >
-              Create account
-            </button>
-          </div>
-        </div>
-      </form>
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" disabled={pending}>
+            {pending ? "Please wait…" : action}
+          </button>
+        </form>
+      )}
+      <p className={styles.switch}>
+        {login ? "New here? " : creating ? "Already have an account? " : ""}
+        <button
+          disabled={pending}
+          onClick={() => changeMode(login ? "signup" : "login")}
+        >
+          {login ? "Create account" : creating ? "Sign in" : "Back to sign in"}
+        </button>
+      </p>
     </>
   );
 }

@@ -1,5 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
+import { signInLink } from "@/features/auth/flow";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
@@ -22,6 +25,7 @@ type ProfileSubscriptionButtonProps = {
 export function ProfileSubscriptionButton({
   profileId,
 }: ProfileSubscriptionButtonProps) {
+  const pathname = usePathname();
   const auth = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -73,7 +77,7 @@ export function ProfileSubscriptionButton({
 
   function handleClick() {
     if (!isAccountReady) {
-      router.push("/auth");
+      router.push(signInLink(pathname));
       return;
     }
 

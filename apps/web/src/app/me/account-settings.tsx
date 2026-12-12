@@ -1,38 +1,50 @@
 "use client";
 
-import { signOutCurrentUser } from "@/lib/auth-client";
-import styles from "./page.module.css";
+import { useState } from "react";
+import { useAuth } from "@/features/auth/auth-provider";
+import { authMessage } from "@/features/auth/flow";
+import { requestPasswordReset, signOutCurrentUser } from "@/lib/auth-client";
+import { Modal } from "../modal";
+import styles from "./account-settings.module.css";
 
-type AccountSettingsProps = {
-  onClose: () => void;
-};
-
-export function AccountSettings({ onClose }: AccountSettingsProps) {
+export function AccountSettings({ onClose }: { onClose: () => void }) {
+  const { account } = useAuth();
+  const [pending, setPending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  async function perform(action: "reset" | "logout") {
+    if (!account) return;
+    setPending(true);
+    setError("");
+    try {
+      if (action === "logout") await signOutCurrentUser();
+      else {
+        await requestPasswordReset(account.email);
+        setSent(true);
+      }
+    } catch (error) {
+      setError(authMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
   return (
-    <div
-      aria-label="Account settings"
-      aria-modal="true"
-      className={styles.fullScreenModal}
-      role="dialog"
-    >
-      <div className={styles.fullScreenModalHeader}>
-        <h2>Account settings</h2>
-        <button
-          aria-label="Close account settings"
-          className={styles.modalClose}
-          onClick={onClose}
-          type="button"
-        >
-          ×
+    <Modal title="Account settings" onClose={onClose}>
+      <div className={styles.account}>
+        <strong>@{account?.username}</strong>
+        <p>{account?.email}</p>
+        {sent ? (
+          <p role="status">Check your email for a password reset link.</p>
+        ) : (
+          <button disabled={pending} onClick={() => void perform("reset")}>
+            Email me a password reset link
+          </button>
+        )}
+        <button disabled={pending} onClick={() => void perform("logout")}>
+          Sign out
         </button>
+        {error && <p role="alert">{error}</p>}
       </div>
-      <button
-        className={styles.logoutAction}
-        onClick={() => void signOutCurrentUser()}
-        type="button"
-      >
-        Log out
-      </button>
-    </div>
+    </Modal>
   );
 }

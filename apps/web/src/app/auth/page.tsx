@@ -1,23 +1,39 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback } from "react";
-import { TopNav } from "../top-nav";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback } from "react";
+import { authDestination } from "@/features/auth/flow";
 import { AuthFlow } from "./auth-flow";
 import styles from "./page.module.css";
 
-export default function AuthPage() {
+function Account() {
   const router = useRouter();
-  const handleReady = useCallback(() => {
-    router.push("/me");
-  }, [router]);
+  const params = useSearchParams();
+  const destination = authDestination(params.get("next"));
+  const handleReady = useCallback(
+    () => router.replace(destination),
+    [router, destination],
+  );
+  return (
+    <AuthFlow signup={params.get("mode") === "signup"} onReady={handleReady} />
+  );
+}
 
+export default function AuthPage() {
   return (
     <main className={styles.page}>
-      <TopNav />
+      <Link href="/" className={styles.brand}>
+        <span>D</span> Digital Content
+      </Link>
       <section className={styles.panel}>
-        <AuthFlow onReady={handleReady} />
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          <Account />
+        </Suspense>
       </section>
+      <Link href="/" className={styles.home}>
+        ← Back to home
+      </Link>
     </main>
   );
 }

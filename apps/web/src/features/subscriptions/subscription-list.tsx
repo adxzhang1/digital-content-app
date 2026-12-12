@@ -28,7 +28,7 @@ export function SubscriptionList() {
 
   useEffect(() => {
     if (!isAccountLoading && !isAccountReady) {
-      router.replace("/auth");
+      router.replace("/auth?next=/me/subscriptions");
     }
   }, [isAccountLoading, isAccountReady, router]);
 

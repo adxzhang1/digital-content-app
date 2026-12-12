@@ -1,0 +1,21 @@
+.account {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.account p {
+  color: var(--text-muted);
+}
+.account button {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--foreground);
+  padding: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.account button:last-of-type,
+.account [role="alert"] {
+  color: var(--danger);
+}

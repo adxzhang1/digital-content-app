@@ -1,6 +1,8 @@
 "use client";
 
+import { FirebaseError } from "firebase/app";
 import {
+  sendPasswordResetEmail,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
@@ -25,4 +27,13 @@ export async function createFirebaseUser(email: string, password: string) {
 
 export async function signOutCurrentUser() {
   await signOut(firebaseAuth);
+}
+
+export async function requestPasswordReset(email: string) {
+  try {
+    await sendPasswordResetEmail(firebaseAuth, email.trim());
+  } catch (error) {
+    if (error instanceof FirebaseError && error.code === "auth/user-not-found") return;
+    throw error;
+  }
 }

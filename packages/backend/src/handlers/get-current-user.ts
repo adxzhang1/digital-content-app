@@ -33,6 +33,7 @@ export async function handler(
   const profileResult = await documentClient.send(
     new GetCommand({
       TableName: profilesTableName,
+      ConsistentRead: true,
       Key: {
         PK: `PROFILE#${user.profileId}`,
         SK: "METADATA"

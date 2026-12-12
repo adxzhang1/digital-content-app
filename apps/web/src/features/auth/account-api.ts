@@ -81,10 +81,13 @@ export async function completeOnboarding({
     }),
   });
   const data = (await response.json()) as {
+    code?: string;
     message?: string;
   };
 
   if (!response.ok) {
+    if (data.code === "ACCOUNT_ALREADY_ONBOARDED") return;
+    if (data.code === "ONBOARDING_CONFLICT") throw new Error("That username is taken. Try another one.");
     throw new Error(data.message ?? "Could not create account profile.");
   }
 }

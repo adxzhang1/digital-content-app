@@ -81,6 +81,7 @@ const resolveInternalUser = async (
   const result = await documentClient.send(
     new GetCommand({
       TableName: usersTableName,
+      ConsistentRead: true,
       Key: {
         PK: `FIREBASE_UID#${firebaseUid}`,
         SK: "METADATA"

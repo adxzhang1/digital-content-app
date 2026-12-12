@@ -2,6 +2,7 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
@@ -22,7 +23,7 @@ const onboardingSchema = z.object({
       /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/,
       "Username must be 4-32 lowercase letters, numbers, or hyphens."
     ),
-  displayName: z.string().trim().min(1, "Display name is required.")
+  displayName: z.string().trim().min(1, "Display name is required.").max(80)
 });
 
 export async function handler(
@@ -147,11 +148,17 @@ export async function handler(
         ]
       })
     );
-  } catch {
-    return json(409, {
-      code: "ONBOARDING_CONFLICT",
-      message: "Username, user, or profile already exists."
-    });
+  } catch (error) {
+    if (error instanceof TransactionCanceledException) {
+      const reasons = error.CancellationReasons;
+      if (reasons?.[0]?.Code === "ConditionalCheckFailed") {
+        return json(409, { code: "ACCOUNT_ALREADY_ONBOARDED", message: "Account setup is already complete." });
+      }
+      if (reasons?.[2]?.Code === "ConditionalCheckFailed") {
+        return json(409, { code: "ONBOARDING_CONFLICT", message: "That username is taken." });
+      }
+    }
+    return json(500, { code: "ONBOARDING_FAILED", message: "Could not save your profile. Please try again." });
   }
 
   return json(201, {
