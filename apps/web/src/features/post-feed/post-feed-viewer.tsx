@@ -38,10 +38,6 @@ export type PostFeedPost = ProfilePostSummary & {
   username: string;
 };
 
-type FeedPost = PostFeedPost & {
-  id: string;
-};
-
 export function PostFeedViewer({
   initialPostId,
   onActivePostChange,
@@ -57,14 +53,11 @@ export function PostFeedViewer({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [likedPostIds, setLikedPostIds] = useState<Set<string>>(new Set());
   const [isImageCover, setIsImageCover] = useState(false);
-  const feedPosts = useMemo(
-    () => posts.map((post) => ({ ...post, id: post.postId })),
-    [posts]
-  );
-  const activePost = useMemo(
-    () => posts.find((post) => post.postId === activePostId),
+  const activeIndex = useMemo(
+    () => posts.findIndex((post) => post.postId === activePostId),
     [activePostId, posts]
   );
+  const activePost = posts[activeIndex];
   const activePostDetailQuery = useQuery({
     ...activePostRefreshOptions,
     enabled: Boolean(activePost && isAccountReady),
@@ -165,15 +158,14 @@ export function PostFeedViewer({
   const handleToggleImageFit = useCallback(() => {
     setIsImageCover((currentValue) => !currentValue);
   }, []);
-  const handleActivePostChange = useCallback(
-    (post: FeedPost) => {
-      retriedImage.current = false;
-      setActivePostId(post.postId);
-      setDeleteError(null);
-      onActivePostChange(post);
-    },
-    [onActivePostChange]
-  );
+
+  function handleActivePostChange(post: PostFeedPost) {
+    retriedImage.current = false;
+    setActivePostId(post.postId);
+    setDeleteError(null);
+    onActivePostChange(post);
+  }
+
   const handleLikePost = useCallback(
     (username: string, postId: string) => {
       if (likedPostIds.has(postId)) {
@@ -209,53 +201,39 @@ export function PostFeedViewer({
     },
     [auth.account?.profileId, isAccountReady, mutateDeletePost]
   );
-  const renderFeedPost = useCallback(
-    (post: FeedPost, { isActive }: { isActive: boolean }) => {
-      const active = isActive && post.postId === activePostId;
-      const detailPost = active
-        ? activePostDetail
-        : queryClient.getQueryData<ProfilePostDetail>(
-            postDetailQueryKey(post.username, post.postId)
-          );
-      const resolvedPost = detailPost ?? post;
-      const canManagePost =
-        detailPost && currentProfileId === detailPost.profileId;
-      const isLiked = likedPostIds.has(post.postId);
-      const likeCount = resolvedPost.likeCount + (isLiked ? 1 : 0);
 
-      return (
-        <PostFeedItem
-          canManagePost={Boolean(canManagePost)}
-          isImageCover={isImageCover}
-          isDeletingPost={isDeletingPost}
-          isActive={isActive}
-          isLiked={isLiked}
-          likeCount={likeCount}
-          username={post.username}
-          onDelete={handleDeletePost}
-          onImageError={active && detailPost ? retryActiveImage : undefined}
-          onToggleImageFit={handleToggleImageFit}
-          onLike={handleLikePost}
-          post={resolvedPost}
-          postError={active ? postError : null}
-        />
-      );
-    },
-    [
-      activePostId,
-      activePostDetail,
-      currentProfileId,
-      queryClient,
-      handleDeletePost,
-      handleLikePost,
-      handleToggleImageFit,
-      isDeletingPost,
-      isImageCover,
-      likedPostIds,
-      retryActiveImage,
-      postError,
-    ]
-  );
+  function renderFeedPost(post: PostFeedPost, isActive: boolean) {
+    const detailPost = isActive
+      ? activePostDetail
+      : queryClient.getQueryData<ProfilePostDetail>(
+          postDetailQueryKey(post.username, post.postId)
+        );
+    const resolvedPost = detailPost ?? post;
+    const canManagePost =
+      detailPost && currentProfileId === detailPost.profileId;
+    const isLiked = likedPostIds.has(post.postId);
+    const likeCount = resolvedPost.likeCount + (isLiked ? 1 : 0);
+
+    return (
+      <PostFeedItem
+        canManagePost={Boolean(canManagePost)}
+        isImageCover={isImageCover}
+        isDeletingPost={isDeletingPost}
+        isActive={isActive}
+        isLiked={isLiked}
+        likeCount={likeCount}
+        username={post.username}
+        onDelete={handleDeletePost}
+        onImageError={isActive && detailPost ? retryActiveImage : undefined}
+        onToggleImageFit={handleToggleImageFit}
+        onLike={handleLikePost}
+        post={resolvedPost}
+        postError={isActive ? postError : null}
+      />
+    );
+  }
+
+  if (!activePost) return null;
 
   return (
     <main aria-label="Feed" className={styles.viewer}>
@@ -264,9 +242,9 @@ export function PostFeedViewer({
         isImageCover={isImageCover}
       >
         <ScrollSnapFeed
-          activeItemId={activePostId}
+          activeIndex={activeIndex}
           ariaLabel="Post feed"
-          items={feedPosts}
+          items={posts}
           onActiveItemChange={handleActivePostChange}
           renderItem={renderFeedPost}
         />
