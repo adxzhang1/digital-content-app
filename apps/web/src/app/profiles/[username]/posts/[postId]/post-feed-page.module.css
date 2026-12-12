@@ -4,3 +4,12 @@
   position: fixed;
   z-index: 20;
 }
+
+.unavailable {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  color: white;
+  height: 100%;
+  gap: 16px;
+}

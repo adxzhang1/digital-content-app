@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { Modal } from "@/app/modal";
+import { useCallback, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,10 +27,7 @@ type PostFeedPageProps = {
   username: string;
 };
 
-export function PostFeedPage({
-  initialPostId,
-  username,
-}: PostFeedPageProps) {
+export function PostFeedPage({ initialPostId, username }: PostFeedPageProps) {
   const auth = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -37,7 +35,10 @@ export function PostFeedPage({
   const isAccountPending = isAuthSessionLoading(auth.session);
   const postsQuery = useQuery({
     refetchOnReconnect: false,
-    refetchOnMount: false,
+    refetchOnMount: (query) =>
+      query.state.data?.some((post) => post.postId === initialPostId)
+        ? false
+        : "always",
     enabled: isAccountReady,
     queryKey: profilePostsQueryKey(username),
     queryFn: () => fetchProfilePosts(username),
@@ -49,38 +50,49 @@ export function PostFeedPage({
         ...post,
         username,
       })),
-    [postsQuery.data, username]
+    [postsQuery.data, username],
   );
   const hasInitialPost = posts.some((post) => post.postId === initialPostId);
 
   const closeFeed = useCallback(() => {
-    router.back();
-  }, [router]);
+    // Direct links may have no same-origin entry to return to.
+    const navigation = (
+      window as Window & { navigation?: { canGoBack: boolean } }
+    ).navigation;
+    if (navigation?.canGoBack) router.back();
+    else router.replace("/profiles/" + encodeURIComponent(username));
+  }, [router, username]);
+
+  useEffect(() => {
+    if (!isAccountReady) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") closeFeed();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isAccountReady, closeFeed]);
 
   const removePost = useCallback(
     (postId: string) => {
       queryClient.setQueryData<ProfilePostSummary[]>(
         profilePostsQueryKey(username),
         (currentPosts = []) =>
-          currentPosts.filter((currentPost) => currentPost.postId !== postId)
+          currentPosts.filter((currentPost) => currentPost.postId !== postId),
       );
       router.replace("/me");
     },
-    [queryClient, router, username]
+    [queryClient, router, username],
   );
 
-  const handleActivePostChange = useCallback(
-    (post: PostFeedPost) => {
-      const postPath = `/profiles/${encodeURIComponent(post.username)}/posts/${encodeURIComponent(post.postId)}`;
+  const handleActivePostChange = useCallback((post: PostFeedPost) => {
+    const postPath = `/profiles/${encodeURIComponent(post.username)}/posts/${encodeURIComponent(post.postId)}`;
 
-      if (postPath === `${window.location.pathname}${window.location.search}`) {
-        return;
-      }
+    if (postPath === `${window.location.pathname}${window.location.search}`) {
+      return;
+    }
 
-      window.history.replaceState(window.history.state, "", postPath);
-    },
-    []
-  );
+    window.history.replaceState(window.history.state, "", postPath);
+  }, []);
 
   const handleAuthReady = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -88,7 +100,11 @@ export function PostFeedPage({
     });
   }, [queryClient, username]);
 
-  if (isAccountPending || (isAccountReady && postsQuery.isPending)) {
+  if (
+    isAccountPending ||
+    (isAccountReady &&
+      (postsQuery.isPending || (!hasInitialPost && postsQuery.isFetching)))
+  ) {
     return (
       <div className={styles.pageBackdrop}>
         <div className={profileStyles.loadingPosts} role="status">
@@ -102,39 +118,31 @@ export function PostFeedPage({
 
   if (!isAccountReady) {
     return (
-      <div
-        aria-label="Log in"
-        aria-modal="true"
-        className={profileStyles.authModalBackdrop}
-        role="dialog"
-      >
-        <section className={profileStyles.authModal}>
-          <button
-            aria-label="Close login"
-            className={profileStyles.authModalClose}
-            onClick={closeFeed}
-            type="button"
-          >
-            ×
-          </button>
-          <AuthFlow onReady={handleAuthReady} />
-        </section>
-      </div>
+      <Modal title="Sign in to view this post" onClose={closeFeed}>
+        <AuthFlow onReady={handleAuthReady} />
+      </Modal>
     );
   }
 
   if (postsQuery.isError || !hasInitialPost) {
     return (
       <div className={styles.pageBackdrop}>
-        <div className={profileStyles.locked}>
-          <button
-            className={profileStyles.authLink}
-            onClick={closeFeed}
-            type="button"
-          >
-            {postsQuery.error instanceof Error
-              ? postsQuery.error.message
-              : "Post not found."}
+        <div className={styles.unavailable}>
+          <p role="alert">
+            {postsQuery.isError
+              ? "Couldn’t load this post."
+              : "This post is unavailable."}
+          </p>
+          {postsQuery.isError && (
+            <button
+              className={profileStyles.authLink}
+              onClick={() => void postsQuery.refetch()}
+            >
+              Try again
+            </button>
+          )}
+          <button className={profileStyles.authLink} onClick={closeFeed}>
+            Close
           </button>
         </div>
       </div>

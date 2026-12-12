@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authMessage } from "@/features/auth/flow";
 import { requestPasswordReset, signOutCurrentUser } from "@/lib/auth-client";
+import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
 import styles from "./account-settings.module.css";
 
@@ -33,6 +34,12 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
       <div className={styles.account}>
         <strong>@{account?.username}</strong>
         <p>{account?.email}</p>
+        {account && (
+          <CopyLink
+            label="Copy profile link"
+            path={"/profiles/" + account.username}
+          />
+        )}
         {sent ? (
           <p role="status">Check your email for a password reset link.</p>
         ) : (

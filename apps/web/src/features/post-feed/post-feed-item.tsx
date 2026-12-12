@@ -1,4 +1,6 @@
 import { memo, useState } from "react";
+import { CopyLink } from "@/app/copy-link";
+import Link from "next/link";
 import { PostMedia } from "./post-media";
 import styles from "./post-feed.module.css";
 import type {
@@ -43,14 +45,20 @@ const formatPostDate = (value: string) => {
 };
 
 function PostContent({
+  username,
   post,
   postError,
 }: {
+  username: string;
   post: ProfilePostSummary | ProfilePostDetail;
   postError: string | null;
 }) {
   return (
     <div className={styles.postContent}>
+      <div className={styles.byline}>
+        <Link href={"/profiles/"+encodeURIComponent(username)}>@{username}</Link>
+        <CopyLink label="Copy link" path={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}`} />
+      </div>
       <time className={styles.postDate} dateTime={post.createdAt}>
         {formatPostDate(post.createdAt)}
       </time>
@@ -210,7 +218,7 @@ export const PostFeedItem = memo(function PostFeedItem({
           post={post}
         />
       </div>
-      <PostContent post={post} postError={postError} />
+      <PostContent username={username} post={post} postError={postError} />
       <PostActions
         isImageCover={isImageCover}
         likeDisabled={likeDisabled}
