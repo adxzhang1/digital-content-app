@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createThumbnailBatch } from "../src/features/profile/thumbnail-batch.ts";
+import { createThumbnailBatch, replaceThumbnails } from "../src/features/profile/thumbnail-batch.ts";
 
 test("deduplicates IDs, limits batches and matches unordered results", async () => {
   const batches = [];
@@ -22,4 +22,17 @@ test("missing thumbnails and rejected batches settle without polling", async () 
   assert.equal(await renew("a"), undefined);
   assert.deepEqual(await Promise.all([renew("a"), renew("b")]), [undefined, "ok"]);
   assert.equal(calls, 2);
+});
+
+test("a renewed URL updates only its original preview and preserves list order", () => {
+  const posts = [
+    { postId: "a", thumbnail: { mediaId: "one", url: "expired" } },
+    { postId: "b", thumbnail: { mediaId: "two", url: "valid" } },
+    { postId: "c", thumbnail: null },
+  ];
+  const updated = replaceThumbnails(posts, new Map([["a", "fresh"], ["c", "missing"]]));
+  assert.deepEqual(updated[0].thumbnail, { mediaId: "one", url: "fresh" });
+  assert.equal(posts[0].thumbnail.url, "expired");
+  assert.equal(updated[1], posts[1]);
+  assert.equal(updated[2], posts[2]);
 });

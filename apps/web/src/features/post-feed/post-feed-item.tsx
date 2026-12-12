@@ -19,9 +19,8 @@ export type PostFeedItemProps = {
   onDelete: (post: ProfilePostDetail, deleteMode?: DeleteMode) => void;
   onToggleImageFit: () => void;
   onLike: () => void;
-  post: ProfilePostSummary;
+  post: ProfilePostSummary | ProfilePostDetail;
   postError: string | null;
-  resolvedPost: ProfilePostDetail | ProfilePostSummary;
 };
 
 const formatCount = (value: number) => new Intl.NumberFormat("en").format(value);
@@ -43,19 +42,17 @@ const formatPostDate = (value: string) => {
 function PostContent({
   post,
   postError,
-  resolvedPost,
 }: {
-  post: ProfilePostSummary;
+  post: ProfilePostSummary | ProfilePostDetail;
   postError: string | null;
-  resolvedPost: ProfilePostDetail | ProfilePostSummary;
 }) {
   return (
     <div className={styles.postContent}>
       <time className={styles.postDate} dateTime={post.createdAt}>
         {formatPostDate(post.createdAt)}
       </time>
-      {resolvedPost.caption ? (
-        <p className={styles.caption}>{resolvedPost.caption}</p>
+      {post.caption ? (
+        <p className={styles.caption}>{post.caption}</p>
       ) : null}
       {postError ? <p className={styles.postError}>{postError}</p> : null}
     </div>
@@ -186,10 +183,9 @@ export function PostFeedItem({
   onLike,
   post,
   postError,
-  resolvedPost,
 }: PostFeedItemProps) {
   const ownerPost =
-    canManagePost && "media" in resolvedPost ? resolvedPost : null;
+    canManagePost && "media" in post ? post : null;
 
   return (
     <section className={styles.feedItem}>
@@ -203,14 +199,9 @@ export function PostFeedItem({
           isActive={isActive}
           isImageCover={isImageCover}
           post={post}
-          resolvedPost={resolvedPost}
         />
       </div>
-      <PostContent
-        post={post}
-        postError={postError}
-        resolvedPost={resolvedPost}
-      />
+      <PostContent post={post} postError={postError} />
       <PostActions
         isImageCover={isImageCover}
         isLiked={isLiked}

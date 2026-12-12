@@ -152,7 +152,6 @@ const VideoManager = memo(function VideoManager({
   useLayoutEffect(() => {
     if (!videoRef.current) {
       const video = document.createElement("video");
-      video.autoplay = true;
       video.playsInline = true;
       video.preload = "metadata";
       videoRef.current = video;
@@ -184,144 +183,71 @@ const VideoManager = memo(function VideoManager({
     );
   }, [activeMediaItemId, isVideoReady, onReadyVideoItemChange]);
 
-  const lastPlayback = useRef<{ id: string; time: number } | null>(null);
+  const lastPlayback = useRef<{
+    id: string;
+    time: number;
+    paused: boolean;
+  } | null>(null);
 
-  // Attach the active HLS source, or reset the video when none is active.
   useEffect(() => {
     const video = videoRef.current;
     const mediaItemId = activeMediaItemId;
     const videoUrl = activeVideoUrl;
+    if (!video) return;
 
-    if (!video) {
-      return;
-    }
-
-    // Clear readiness before detaching or setting up the active video source.
     setReadySource(null);
     setVideoDimensions(null);
-
-    // No active video means the shared node should be fully detached from media.
     if (!mediaItemId || !videoUrl) {
       lastPlayback.current = null;
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
       return;
     }
 
-    const resumeTime = lastPlayback.current?.id === mediaItemId
-      ? lastPlayback.current.time
-      : 0;
-    const restorePosition = () => {
-      if (resumeTime > 0 && resumeTime < video.duration) {
-        video.currentTime = resumeTime;
+    // A new signature for the same item should preserve playback intent.
+    const resume = lastPlayback.current?.id === mediaItemId ? lastPlayback.current : null;
+    const events = new AbortController();
+    const { signal } = events;
+    const updateDimensions = () => {
+      if (video.videoHeight) {
+        setVideoDimensions({ height: video.videoHeight, width: video.videoWidth });
       }
     };
-    video.addEventListener("loadedmetadata", restorePosition, { once: true });
+    const reveal = () => {
+      if (!signal.aborted) setReadySource({ mediaItemId, videoUrl });
+    };
 
-    let didCancel = false;
+    video.addEventListener("resize", updateDimensions, { signal });
+    video.addEventListener("loadedmetadata", () => {
+      updateDimensions();
+      if (resume && resume.time > 0 && resume.time < video.duration) {
+        video.currentTime = resume.time;
+      }
+      if (!resume?.paused) void video.play().catch(() => {});
+    }, { once: true, signal });
+
+    // A paused video can decode a frame without firing a playing event.
+    video.addEventListener("loadeddata", () => {
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(reveal);
+      else reveal();
+    }, { once: true, signal });
+
     let hls: Hls | undefined;
-    const updateVideoDimensions = (dimensions?: {
-      height?: number;
-      width?: number;
-    }) => {
-      const height = dimensions?.height;
-
-      if (didCancel || !height) {
-        return;
-      }
-
-      setVideoDimensions({
-        height,
-        width: dimensions.width || null,
-      });
-    };
-    const markVideoReady = () => {
-      // Wait for an actual decoded frame when the browser exposes that signal.
-      const revealVideo = () => {
-        window.requestAnimationFrame(() => {
-          if (didCancel) {
-            return;
-          }
-
-          setReadySource({ mediaItemId, videoUrl });
-        });
-      };
-
-      if ("requestVideoFrameCallback" in video) {
-        video.requestVideoFrameCallback(revealVideo);
-        return;
-      }
-
-      revealVideo();
-    };
-    const playVideo = () => {
-      if (didCancel) {
-        return;
-      }
-
-      void video.play().catch(() => {});
-    };
-    const updateNativeVideoDimensions = () => {
-      updateVideoDimensions({
-        height: video.videoHeight,
-        width: video.videoWidth,
-      });
-    };
-    const setupVideo = () => {
-      // Safari can play HLS directly without hls.js.
-      if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.addEventListener("playing", markVideoReady, { once: true });
-        video.addEventListener("loadedmetadata", playVideo, { once: true });
-        video.addEventListener("loadedmetadata", updateNativeVideoDimensions);
-        video.addEventListener("resize", updateNativeVideoDimensions);
-        video.src = videoUrl;
-        return;
-      }
-
-      // Other supported browsers need hls.js to attach the stream.
-      if (!Hls.isSupported()) {
-        return;
-      }
-
+    if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = videoUrl;
+    } else if (Hls.isSupported()) {
       hls = new Hls();
-      hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-        if (didCancel) {
-          return;
-        }
-
-        hls?.loadSource(videoUrl);
-      });
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (didCancel) {
-          return;
-        }
-
-        playVideo();
-      });
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-        updateVideoDimensions(hls?.levels[data.level]);
-      });
-      hls.on(Hls.Events.FRAG_CHANGED, (_, data) => {
-        updateVideoDimensions(hls?.levels[data.frag.level]);
-      });
-      video.addEventListener("playing", markVideoReady, { once: true });
+      hls.loadSource(videoUrl);
       hls.attachMedia(video);
-    };
-
-    setupVideo();
+    }
 
     return () => {
-      // Stop old streams and make late async callbacks no-ops.
-      didCancel = true;
-      lastPlayback.current = { id: mediaItemId, time: video.currentTime };
-      video.removeEventListener("loadedmetadata", restorePosition);
+      events.abort();
+      lastPlayback.current = {
+        id: mediaItemId,
+        time: video.currentTime,
+        paused: video.paused && video.readyState > 0,
+      };
       video.pause();
       hls?.destroy();
-      video.removeEventListener("playing", markVideoReady);
-      video.removeEventListener("loadedmetadata", playVideo);
-      video.removeEventListener("loadedmetadata", updateNativeVideoDimensions);
-      video.removeEventListener("resize", updateNativeVideoDimensions);
       video.removeAttribute("src");
       video.load();
     };

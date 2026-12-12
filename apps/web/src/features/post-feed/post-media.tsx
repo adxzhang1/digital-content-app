@@ -10,22 +10,20 @@ import type {
 type PostMediaProps = {
   isActive: boolean;
   isImageCover: boolean;
-  post: ProfilePostSummary;
-  resolvedPost: ProfilePostDetail | ProfilePostSummary;
+  post: ProfilePostDetail | ProfilePostSummary;
 };
 
 const getPostMediaItems = (
-  summaryPost: ProfilePostSummary,
-  resolvedPost: ProfilePostDetail | ProfilePostSummary
+  post: PostMediaProps["post"]
 ) => {
-  if ("media" in resolvedPost) {
+  if ("media" in post) {
     // The detail response carries the renewed URLs, including video posters.
-    return [...resolvedPost.media]
+    return [...post.media]
       .filter((item) => item.url || item.sources?.hls?.url)
       .sort((left, right) => left.position - right.position);
   }
 
-  const thumbnail = summaryPost.thumbnail;
+  const thumbnail = post.thumbnail;
   return thumbnail?.url && !isMediaExpired(thumbnail.url) ? [thumbnail] : [];
 };
 
@@ -33,17 +31,16 @@ export function PostMedia({
   isActive,
   isImageCover,
   post,
-  resolvedPost,
 }: PostMediaProps) {
   const { readyVideoItemId } = usePostMediaVideo();
   const mediaItems = useMemo(
     () =>
-      getPostMediaItems(post, resolvedPost).map((item) => ({
+      getPostMediaItems(post).map((item) => ({
         id: item.mediaId,
         type: item.type,
         url: item.url,
       })),
-    [post, resolvedPost]
+    [post]
   );
 
   if (mediaItems.length === 0) {

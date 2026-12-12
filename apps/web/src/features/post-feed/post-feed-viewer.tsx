@@ -1,9 +1,8 @@
 "use client";
 
-import { activePostRefreshOptions } from "@/features/profile/media-refresh";
-
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { activePostRefreshOptions } from "@/features/profile/media-refresh";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import {
   isAuthSessionReady,
@@ -89,32 +88,12 @@ export function PostFeedViewer({
     void refetch({ cancelRefetch: false });
   }, [refetch]);
 
-  const activeVideo = useMemo<ActiveVideo | null>(() => {
-    if (!activePostDetail) {
-      return null;
-    }
-
-    if (activePostDetail.media.length !== 1) {
-      return null;
-    }
-
-    const activeMediaItem = activePostDetail.media[0];
-    const hlsUrl = activeMediaItem?.sources?.hls?.url;
-
-    if (
-      !activeMediaItem ||
-      activeMediaItem.type !== "VIDEO" ||
-      !hlsUrl
-    ) {
-      return null;
-    }
-
-    return {
-      hlsUrl,
-      mediaItemId: activeMediaItem.mediaId,
-      postId: activePostDetail.postId,
-    };
-  }, [activePostDetail]);
+  const video = activePostDetail?.media.length === 1 ? activePostDetail.media[0] : null;
+  const hlsUrl = video?.sources?.hls?.url;
+  const activeVideo: ActiveVideo | null =
+    video?.type === "VIDEO" && hlsUrl
+      ? { hlsUrl, mediaItemId: video.mediaId, postId: activePostId }
+      : null;
   const postError =
     deleteError ??
     (activePostDetailQuery.error instanceof Error
@@ -214,21 +193,14 @@ export function PostFeedViewer({
     },
     [auth.account?.profileId, isAccountReady, mutateDeletePost]
   );
-  const getCachedPostDetail = useCallback(
-    (post: PostFeedPost) =>
-      queryClient.getQueryData<ProfilePostDetail>(
-        postDetailQueryKey(post.username, post.postId)
-      ),
-    [queryClient]
-  );
-
   const renderFeedPost = useCallback(
     (post: FeedPost, { isActive }: { isActive: boolean }) => {
-      const cachedPostDetail = getCachedPostDetail(post);
-      const detailPost =
-        post.postId === activePostId
-          ? activePostDetail ?? cachedPostDetail
-          : cachedPostDetail;
+      const active = isActive && post.postId === activePostId;
+      const detailPost = active
+        ? activePostDetail
+        : queryClient.getQueryData<ProfilePostDetail>(
+            postDetailQueryKey(post.username, post.postId)
+          );
       const resolvedPost = detailPost ?? post;
       const canManagePost =
         detailPost && currentProfileId === detailPost.profileId;
@@ -246,18 +218,11 @@ export function PostFeedViewer({
           onDelete={(detailPost, deleteMode) =>
             handleDeletePost(post, detailPost, deleteMode)
           }
-          onImageError={
-            isActive && post.postId === activePostId && detailPost
-              ? retryActiveImage
-              : undefined
-          }
+          onImageError={active && detailPost ? retryActiveImage : undefined}
           onToggleImageFit={handleToggleImageFit}
           onLike={() => handleLikePost(post)}
-          post={post}
-          postError={
-            postError && post.postId === activePostId ? postError : null
-          }
-          resolvedPost={resolvedPost}
+          post={resolvedPost}
+          postError={active ? postError : null}
         />
       );
     },
@@ -265,7 +230,7 @@ export function PostFeedViewer({
       activePostId,
       activePostDetail,
       currentProfileId,
-      getCachedPostDetail,
+      queryClient,
       handleDeletePost,
       handleLikePost,
       handleToggleImageFit,

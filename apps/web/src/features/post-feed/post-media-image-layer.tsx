@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect } from "react";
+import { memo, useCallback } from "react";
 import { ScrollSnapCarousel } from "@/features/feed/scroll-snap-carousel";
 import styles from "./post-feed.module.css";
 
@@ -19,16 +19,6 @@ function PostMediaImage({
   preload: boolean;
   url?: string;
 }) {
-  useEffect(() => {
-    if (!preload || !url) {
-      return;
-    }
-
-    const image = new Image();
-    image.src = url;
-    void image.decode().catch(() => {});
-  }, [preload, url]);
-
   if (!url) {
     return null;
   }
