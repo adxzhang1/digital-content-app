@@ -52,7 +52,18 @@ export function ProfileSubscriptionButton({
   const isLoading =
     isAuthSessionLoading(auth.session) ||
     (isAccountReady && subscriptionQuery.isPending);
-  const isSubscribed = subscriptionQuery.data ?? false;
+  if (isLoading) {
+    return (
+      <span
+        aria-label="Checking subscription"
+        className={styles.placeholder}
+        role="status"
+      />
+    );
+  }
+
+  const isSubscribed = isAccountReady ? subscriptionQuery.data : undefined;
+  const needsRetry = isAccountReady && isSubscribed === undefined;
   const error =
     subscriptionMutation.error instanceof Error
       ? subscriptionMutation.error.message
@@ -66,6 +77,11 @@ export function ProfileSubscriptionButton({
       return;
     }
 
+    if (needsRetry) {
+      void subscriptionQuery.refetch();
+      return;
+    }
+
     subscriptionMutation.mutate({
       profileId,
       subscribe: !isSubscribed,
@@ -75,21 +91,19 @@ export function ProfileSubscriptionButton({
   return (
     <div className={styles.action}>
       <button
-        aria-pressed={isAccountReady ? isSubscribed : undefined}
-        className={isSubscribed ? styles.subscribed : styles.subscribe}
-        disabled={
-          isLoading ||
-          subscriptionQuery.isError ||
-          subscriptionMutation.isPending
-        }
+        aria-pressed={isSubscribed}
+        className={isSubscribed || needsRetry ? styles.subscribed : styles.subscribe}
+        disabled={subscriptionMutation.isPending}
         onClick={handleClick}
         type="button"
       >
-        {subscriptionMutation.isPending
-          ? "Updating..."
-          : isSubscribed
-            ? "Subscribed"
-            : "Subscribe"}
+        {needsRetry
+          ? "Retry"
+          : subscriptionMutation.isPending
+            ? "Updating…"
+            : isSubscribed
+              ? "Subscribed"
+              : "Subscribe"}
       </button>
       {error ? <p role="alert">{error}</p> : null}
     </div>

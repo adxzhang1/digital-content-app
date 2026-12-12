@@ -5,6 +5,7 @@
   justify-items: start;
 }
 
+.placeholder,
 .subscribe,
 .subscribed {
   border: 0;
@@ -13,6 +14,7 @@
   font: inherit;
   font-weight: 800;
   min-height: 36px;
+  min-width: 9em;
   padding: 0 16px;
 }
 
@@ -35,4 +37,10 @@
 .action p {
   color: var(--danger);
   font-size: 0.8rem;
+}
+
+.placeholder {
+  background: var(--button-muted);
+  cursor: wait;
+  display: inline-block;
 }
