@@ -1,5 +1,7 @@
 "use client";
 
+import { mediaRefreshOptions } from "@/features/profile/media-refresh";
+
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
@@ -65,6 +67,7 @@ export function PostFeedViewer({
     [activePostId, posts]
   );
   const activePostDetailQuery = useQuery({
+    ...mediaRefreshOptions,
     enabled: Boolean(activePost && isAccountReady),
     queryKey: activePost
       ? postDetailQueryKey(activePost.username, activePost.postId)

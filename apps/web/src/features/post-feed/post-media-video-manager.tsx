@@ -184,6 +184,8 @@ const VideoManager = memo(function VideoManager({
     );
   }, [activeMediaItemId, isVideoReady, onReadyVideoItemChange]);
 
+  const lastPlayback = useRef<{ id: string; time: number } | null>(null);
+
   // Attach the active HLS source, or reset the video when none is active.
   useEffect(() => {
     const video = videoRef.current;
@@ -200,11 +202,22 @@ const VideoManager = memo(function VideoManager({
 
     // No active video means the shared node should be fully detached from media.
     if (!mediaItemId || !videoUrl) {
+      lastPlayback.current = null;
       video.pause();
       video.removeAttribute("src");
       video.load();
       return;
     }
+
+    const resumeTime = lastPlayback.current?.id === mediaItemId
+      ? lastPlayback.current.time
+      : 0;
+    const restorePosition = () => {
+      if (resumeTime > 0 && resumeTime < video.duration) {
+        video.currentTime = resumeTime;
+      }
+    };
+    video.addEventListener("loadedmetadata", restorePosition, { once: true });
 
     let didCancel = false;
     let hls: Hls | undefined;
@@ -301,6 +314,8 @@ const VideoManager = memo(function VideoManager({
     return () => {
       // Stop old streams and make late async callbacks no-ops.
       didCancel = true;
+      lastPlayback.current = { id: mediaItemId, time: video.currentTime };
+      video.removeEventListener("loadedmetadata", restorePosition);
       video.pause();
       hls?.destroy();
       video.removeEventListener("playing", markVideoReady);

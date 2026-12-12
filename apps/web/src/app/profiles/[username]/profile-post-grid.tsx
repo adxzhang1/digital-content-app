@@ -1,5 +1,7 @@
 "use client";
 
+import { mediaRefreshOptions } from "@/features/profile/media-refresh";
+
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -50,6 +52,7 @@ export function ProfilePostGrid({
   const isAccountPending = isAuthSessionLoading(auth.session);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const postsQuery = useQuery({
+    ...mediaRefreshOptions,
     enabled: isAccountReady,
     queryKey: profilePostsQueryKey(username),
     queryFn: () => fetchProfilePosts(username),
