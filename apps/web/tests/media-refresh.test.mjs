@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mediaRefreshOptions, refreshDelay } from "../src/features/profile/media-refresh.ts";
+import { fetchFreshMedia, mediaRefreshOptions, refreshDelay } from "../src/features/profile/media-refresh.ts";
 
 test("refresh the grid one minute before its earliest signed thumbnail expires", () => {
   const posts = [null, 300, 200].map(seconds => ({
@@ -21,4 +21,19 @@ test("expired HLS folder policies refresh on return even with a fresh poster", (
 
 test("unsigned or malformed links do not trigger polling", () => {
   assert.equal(refreshDelay({ media: [{ url: "https://cdn.test/p" }, { url: "https://cdn.test/p?Policy=!" }] }), false);
+});
+
+test("an expired first response is replaced before rendering and retries are bounded", async () => {
+  const expired = [{ thumbnail: { url: "https://cdn.test/p?Expires=1" } }];
+  const fresh = [{ thumbnail: { url: "https://cdn.test/p?Expires=4000000000" } }];
+  let calls = 0;
+  const result = await fetchFreshMedia(async () => ++calls === 1 ? expired : fresh);
+  assert.equal(result, fresh);
+  assert.equal(calls, 2);
+  calls = 0;
+  await fetchFreshMedia(async () => {
+    calls++;
+    return expired;
+  });
+  assert.equal(calls, 2);
 });

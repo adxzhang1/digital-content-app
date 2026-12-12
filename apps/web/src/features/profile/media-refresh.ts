@@ -19,6 +19,8 @@ function expiresAt(url?: string) {
   }
 }
 
+const renewalLeadMs = 60_000;
+
 export function refreshDelay(data: MediaData, now = Date.now()) {
   if (!data) return false;
   const media = Array.isArray(data)
@@ -28,7 +30,15 @@ export function refreshDelay(data: MediaData, now = Date.now()) {
   for (const item of media) {
     expiry = Math.min(expiry, expiresAt(item?.url), expiresAt(item?.sources?.hls?.url));
   }
-  return expiry === Infinity ? false : expiry - now - 60_000;
+  return expiry === Infinity ? false : expiry - now - renewalLeadMs;
+}
+
+// A stale response can arrive after its links have expired. Retry once before
+// publishing broken URLs to the grid or attaching them to the video player.
+export async function fetchFreshMedia<T extends MediaData>(load: () => Promise<T>) {
+  const data = await load();
+  const delay = refreshDelay(data);
+  return delay !== false && delay <= -renewalLeadMs ? load() : data;
 }
 
 type MediaQuery = { state: { data: MediaData } };

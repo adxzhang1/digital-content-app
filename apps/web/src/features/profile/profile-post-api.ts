@@ -1,3 +1,4 @@
+import { fetchFreshMedia } from "./media-refresh";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
@@ -19,9 +20,14 @@ export const postDetailQueryKey = (username: string, postId: string) => [
   postId,
 ];
 
-export async function fetchProfilePosts(username: string) {
+export function fetchProfilePosts(username: string) {
+  return fetchFreshMedia(() => loadProfilePosts(username));
+}
+
+async function loadProfilePosts(username: string) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/profiles/${username}/posts`, {
+    cache: "no-store",
     headers: {
       authorization: `Bearer ${idToken}`,
     },
@@ -38,11 +44,16 @@ export async function fetchProfilePosts(username: string) {
   return data.posts;
 }
 
-export async function fetchPostDetail(username: string, postId: string) {
+export function fetchPostDetail(username: string, postId: string) {
+  return fetchFreshMedia(() => loadPostDetail(username, postId));
+}
+
+async function loadPostDetail(username: string, postId: string) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(
     `${apiBaseUrl}/profiles/${username}/posts/${postId}`,
     {
+      cache: "no-store",
       headers: {
         authorization: `Bearer ${idToken}`,
       },
