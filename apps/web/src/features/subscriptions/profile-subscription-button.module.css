@@ -42,5 +42,5 @@
 .placeholder {
   background: var(--button-muted);
   cursor: wait;
-  display: inline-block;
+  justify-self: start;
 }
