@@ -42,6 +42,7 @@ export async function handler(
   const result = await documentClient.send(
     new GetCommand({
       TableName: postsTableName,
+      ConsistentRead: true,
       Key: {
         PK: `POST#${postId}`,
         SK: "METADATA"

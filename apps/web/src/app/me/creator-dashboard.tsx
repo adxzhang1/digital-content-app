@@ -163,32 +163,14 @@ export function CreatorDashboard() {
         <ProfilePostGrid username={auth.account.username} />
       </section>
 
-      {isCreatePostOpen ? (
-        <div
-          aria-label="Create post"
-          aria-modal="true"
-          className={styles.modalBackdrop}
-          role="dialog"
-        >
-          <section className={styles.modalPanel}>
-            <div className={styles.modalHeader}>
-              <h2>Create post</h2>
-              <button
-                aria-label="Close create post"
-                className={styles.modalClose}
-                onClick={() => setIsCreatePostOpen(false)}
-                type="button"
-              >
-                ×
-              </button>
-            </div>
-            <CreatePostForm
-              profileId={auth.account.profileId}
-              username={auth.account.username}
-            />
-          </section>
-        </div>
-      ) : null}
+      <CreatePostForm
+        key={auth.account.profileId}
+        profileId={auth.account.profileId}
+        username={auth.account.username}
+        open={isCreatePostOpen}
+        onOpen={() => setIsCreatePostOpen(true)}
+        onClose={() => setIsCreatePostOpen(false)}
+      />
 
       {isEditProfileOpen ? (
         <EditProfileForm

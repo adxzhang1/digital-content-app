@@ -2,7 +2,7 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import { PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { z } from "zod";
 import {
@@ -175,6 +175,11 @@ export async function handler(
       })
     );
 
+  } catch {
+    return json(500, { code: "POST_SAVE_FAILED", message: "Could not save post." });
+  }
+
+  try {
     await sqsClient.send(
       new SendMessageCommand({
         QueueUrl: postProcessingQueueUrl,
@@ -184,6 +189,15 @@ export async function handler(
       })
     );
   } catch {
+    // Never leave the composer polling a post that couldn't be queued.
+    await documentClient.send(new UpdateCommand({
+      TableName: postsTableName,
+      Key: { PK: `POST#${postId}`, SK: "METADATA" },
+      UpdateExpression: "SET #status = :failed, updatedAt = :now",
+      ConditionExpression: "#status = :processing",
+      ExpressionAttributeNames: { "#status": "status" },
+      ExpressionAttributeValues: { ":failed": "FAILED", ":processing": "PROCESSING", ":now": new Date().toISOString() }
+    }));
     return json(500, {
       code: "POST_FINALIZE_FAILED",
       message: "Could not finalize post."

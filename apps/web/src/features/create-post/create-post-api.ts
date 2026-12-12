@@ -2,10 +2,7 @@ import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 
 export type PostProcessingStatus =
-  | "PROCESSING"
-  | "READY"
-  | "FAILED"
-  | "DELETED";
+  "PROCESSING" | "READY" | "FAILED" | "DELETED";
 
 export type UploadMedia = {
   mediaId: string;
@@ -37,13 +34,16 @@ const apiBaseUrl = publicConfig.apiBaseUrl;
 
 export async function createPostUpload({
   files,
+  signal,
   profileId,
 }: {
   files: File[];
+  signal: AbortSignal;
   profileId: string;
 }) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/posts/upload`, {
+    signal,
     method: "POST",
     headers: {
       authorization: `Bearer ${idToken}`,
@@ -63,7 +63,7 @@ export async function createPostUpload({
     message?: string;
   };
 
-  if (!response.ok || !data.postId || !data.media) {
+  if (!response.ok || !data.postId || data.media?.length !== files.length) {
     throw new Error(data.message ?? "Could not prepare uploads.");
   }
 
@@ -77,10 +77,22 @@ export async function createPostUpload({
 export function uploadFile(
   file: File,
   upload: UploadMedia["upload"],
-  onProgress: (loaded: number) => void
+  signal: AbortSignal,
+  onProgress: (loaded: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
     const request = new XMLHttpRequest();
+    const abort = () => request.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    request.addEventListener("loadend", () =>
+      signal.removeEventListener("abort", abort),
+    );
+    request.addEventListener("abort", () => reject(signal.reason));
+    request.timeout = 300_000;
+    request.addEventListener("timeout", () =>
+      reject(new Error("Upload timed out. Check your connection and retry.")),
+    );
     const formData = new FormData();
 
     Object.entries(upload.fields).forEach(([name, value]) => {
@@ -90,7 +102,7 @@ export function uploadFile(
 
     request.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable) {
-        onProgress(event.loaded);
+        onProgress(Math.round((event.loaded / event.total) * file.size));
       }
     });
     request.addEventListener("load", () => {
@@ -103,7 +115,7 @@ export function uploadFile(
       reject(new Error("Media upload failed."));
     });
     request.addEventListener("error", () =>
-      reject(new Error("Media upload failed."))
+      reject(new Error("Media upload failed.")),
     );
     request.open("POST", upload.url);
     request.send(formData);
@@ -152,35 +164,24 @@ export async function createPost({
   }
 }
 
-export async function waitForPostStatus(
+export async function getPostStatus(
   postId: string,
-  idToken: string
+  signal: AbortSignal,
 ): Promise<PostStatus> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const response = await fetch(`${apiBaseUrl}/posts/${postId}`, {
-      headers: {
-        authorization: `Bearer ${idToken}`,
-      },
-    });
-    const data = (await response.json()) as {
-      post?: PostStatus;
-      message?: string;
-    };
-
-    if (!response.ok || !data.post) {
-      throw new Error(data.message ?? "Could not load post status.");
-    }
-
-    if (
-      data.post.status === "READY" ||
-      data.post.status === "FAILED" ||
-      data.post.status === "DELETED"
-    ) {
-      return data.post;
-    }
-
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
-  }
-
-  throw new Error("Post is still processing. Check back shortly.");
+  const idToken = await getCurrentIdToken();
+  const response = await fetch(
+    `${apiBaseUrl}/posts/${encodeURIComponent(postId)}`,
+    {
+      signal,
+      cache: "no-store",
+      headers: { authorization: `Bearer ${idToken}` },
+    },
+  );
+  if (response.status === 404) throw new MissingPostError();
+  const data = (await response.json()) as { post?: PostStatus };
+  if (!response.ok || data.post?.postId !== postId)
+    throw new Error("Could not check post status.");
+  return data.post;
 }
+
+export class MissingPostError extends Error {}
