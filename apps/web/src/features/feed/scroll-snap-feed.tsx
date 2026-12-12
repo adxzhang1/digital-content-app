@@ -2,6 +2,7 @@
 
 import { useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
+import { observeFeedScroll } from "./observe-feed-scroll";
 import styles from "./scroll-snap-feed.module.css";
 
 export type ScrollSnapFeedItem = {
@@ -31,38 +32,15 @@ export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
     [activeItemId, items],
   );
 
-  const alignActiveItem = useEffectEvent((height: number) => {
-    window.scrollTo({ top: activeIndex * height, behavior: "instant" });
-  });
-
-  const updateActiveItem = useEffectEvent((first: Element, height: number) => {
-    const index = Math.round(window.scrollY / height);
+  const getActiveIndex = useEffectEvent(() => activeIndex);
+  const select = useEffectEvent((index: number) => {
     const item = items[index];
-    if (!item || index === activeIndex) return;
-
-    // A rotation can dispatch scroll before the resize observer runs.
-    if (first.getBoundingClientRect().height === height) onActiveItemChange(item);
+    if (item) onActiveItemChange(item);
   });
 
   useLayoutEffect(() => {
     const first = feedRef.current?.firstElementChild;
-    if (!first) return;
-
-    let height = first.getBoundingClientRect().height;
-    alignActiveItem(height);
-
-    const onScroll = () => updateActiveItem(first, height);
-    const resize = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.height === height) return;
-      height = entry.contentRect.height;
-      alignActiveItem(height);
-    });
-    resize.observe(first);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      resize.disconnect();
-      window.removeEventListener("scroll", onScroll);
-    };
+    if (first) return observeFeedScroll(first, getActiveIndex, select);
   }, []);
 
   return (
