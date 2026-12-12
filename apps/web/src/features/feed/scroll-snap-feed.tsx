@@ -17,8 +17,6 @@ export type ScrollSnapFeedProps<TItem extends ScrollSnapFeedItem> = {
   renderItem: (item: TItem, options: { isActive: boolean }) => ReactNode;
 };
 
-const VIRTUAL_WINDOW_RADIUS = 1;
-
 export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
   activeItemId,
   ariaLabel,
@@ -32,25 +30,30 @@ export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
     [activeItemId, items],
   );
 
-  const getActiveIndex = useEffectEvent(() => activeIndex);
-  const select = useEffectEvent((index: number) => {
-    const item = items[index];
+  // Keep both scroll boundaries one post away, even deep in a long feed.
+  const start = Math.max(0, activeIndex - 1);
+  const visible = items.slice(start, activeIndex + 2);
+
+  const select = useEffectEvent((slot: number) => {
+    const item = visible[slot];
     if (item) onActiveItemChange(item);
   });
 
   useLayoutEffect(() => {
     const first = feedRef.current?.firstElementChild;
-    if (first) return observeFeedScroll(first, getActiveIndex, select);
-  }, []);
+    if (first) return observeFeedScroll(first, activeIndex - start, select);
+  }, [activeIndex, start]);
 
   return (
     <div aria-label={ariaLabel} className={styles.viewer} ref={feedRef}>
-      {items.map((item, index) => (
-        <div className={styles.item} inert={index !== activeIndex} key={item.id}>
-          {Math.abs(index - activeIndex) <= VIRTUAL_WINDOW_RADIUS &&
-            renderItem(item, { isActive: index === activeIndex })}
-        </div>
-      ))}
+      {visible.map((item, slot) => {
+        const isActive = start + slot === activeIndex;
+        return (
+          <div className={styles.item} inert={!isActive} key={item.id}>
+            {renderItem(item, { isActive })}
+          </div>
+        );
+      })}
     </div>
   );
 }

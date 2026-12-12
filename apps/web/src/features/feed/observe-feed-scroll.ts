@@ -1,37 +1,43 @@
 export function observeFeedScroll(
   first: Element,
-  getActiveIndex: () => number,
-  select: (index: number) => void,
+  activeSlot: number,
+  select: (slot: number) => void,
 ) {
   let height = first.getBoundingClientRect().height;
-  let preservePost = false;
+  let navigating = false;
 
   const align = () => {
-    window.scrollTo({ top: getActiveIndex() * height, behavior: "instant" });
+    window.scrollTo({ top: activeSlot * height, behavior: "instant" });
   };
 
   const onResize = () => {
     const nextHeight = first.getBoundingClientRect().height;
     if (nextHeight === height) return;
 
-    // Safari can restore a stale offset even after rotation and scrollend.
-    // Preserve the selection until the next user gesture.
     height = nextHeight;
-    preservePost = true;
+    navigating = false;
     align();
   };
 
   const onScroll = () => {
-    const index = Math.round(window.scrollY / height);
-    if (index === getActiveIndex()) return;
-    // Scroll can arrive before resize when the viewport changes.
+    const offset = window.scrollY;
+    const slot = Math.round(offset / height);
+    if (slot === activeSlot) return;
+    // Wait for the snap before moving the window under the gesture.
+    if (navigating && Math.abs(offset - slot * height) > 1) return;
     if (first.getBoundingClientRect().height !== height) return;
-    if (preservePost) align();
-    else select(index);
+
+    // Safari can restore a stale offset after a rotation or a completed swipe.
+    if (!navigating || Math.abs(slot - activeSlot) !== 1) {
+      align();
+      return;
+    }
+    navigating = false;
+    select(slot);
   };
 
   const onInput = () => {
-    preservePost = false;
+    navigating = true;
   };
 
   align();
