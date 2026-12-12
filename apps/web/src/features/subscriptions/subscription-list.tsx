@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,13 +9,11 @@ import {
   isAuthSessionReady,
   useAuth,
 } from "@/features/auth/auth-provider";
-import {
-  getSubscriptions,
-  subscriptionsQueryKey,
-} from "./subscription-api";
+import { getSubscriptions, subscriptionsQueryKey } from "./subscription-api";
 import styles from "./subscription-list.module.css";
 
 export function SubscriptionList() {
+  const [filter, setFilter] = useState("");
   const auth = useAuth();
   const router = useRouter();
   const isAccountLoading = isAuthSessionLoading(auth.session);
@@ -32,11 +30,7 @@ export function SubscriptionList() {
     }
   }, [isAccountLoading, isAccountReady, router]);
 
-  if (
-    isAccountLoading ||
-    !isAccountReady ||
-    subscriptionsQuery.isPending
-  ) {
+  if (isAccountLoading || !isAccountReady || subscriptionsQuery.isPending) {
     return (
       <div
         aria-label="Loading subscriptions"
@@ -51,9 +45,10 @@ export function SubscriptionList() {
   if (subscriptionsQuery.isError) {
     return (
       <p className={styles.message} role="alert">
-        {subscriptionsQuery.error instanceof Error
-          ? subscriptionsQuery.error.message
-          : "Could not load subscriptions."}
+        Couldn’t load subscriptions.{" "}
+        <button onClick={() => void subscriptionsQuery.refetch()}>
+          Try again
+        </button>
       </p>
     );
   }
@@ -61,14 +56,31 @@ export function SubscriptionList() {
   if (subscriptionsQuery.data.length === 0) {
     return (
       <p className={styles.message}>
-        Profiles you subscribe to will appear here.
+        Profiles you subscribe to will appear here.{" "}
+        <Link href="/">Find a creator →</Link>
       </p>
     );
   }
 
+  const term = filter.trim().replace(/^@/, "").toLowerCase();
+  const profiles = subscriptionsQuery.data.filter((profile) =>
+    [profile.username, profile.displayName].some((value) =>
+      value.toLowerCase().includes(term),
+    ),
+  );
   return (
     <div className={styles.list}>
-      {subscriptionsQuery.data.map((profile) => (
+      <input
+        type="search"
+        placeholder="Filter by name or username"
+        aria-label="Filter subscriptions"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+      />
+      {!profiles.length && (
+        <p className={styles.message}>No matching creators.</p>
+      )}
+      {profiles.map((profile) => (
         <Link
           className={styles.profile}
           href={`/profiles/${encodeURIComponent(profile.username)}`}

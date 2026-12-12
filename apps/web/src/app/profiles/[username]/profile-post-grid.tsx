@@ -26,7 +26,7 @@ export function ProfilePostGrid({ username }: ProfilePostGridProps) {
   const isAccountPending = isAuthSessionLoading(auth.session);
   const renew = useThumbnailRefresh(username);
   const postsQuery = useQuery({
-    refetchOnMount: (query) => query.state.isInvalidated,
+    refetchOnMount: true,
     refetchOnReconnect: false,
     enabled: isAccountReady,
     queryKey: profilePostsQueryKey(username),

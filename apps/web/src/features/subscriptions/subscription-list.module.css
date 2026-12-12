@@ -79,10 +79,32 @@
   }
 }
 
-.profile:hover, .profile:focus-visible {
+.profile:hover,
+.profile:focus-visible {
   background: var(--surface-muted);
 }
 
-.details strong, .details span {
+.details strong,
+.details span {
   overflow-wrap: anywhere;
+}
+.message {
+  flex-direction: column;
+  gap: 12px;
+}
+.message a,
+.message button {
+  color: var(--accent);
+  font-weight: 650;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.list input {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  width: 100%;
+  padding: 14px;
 }

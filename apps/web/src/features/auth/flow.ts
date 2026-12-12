@@ -1,7 +1,7 @@
 export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
 
 export function authDestination(path: string | null) {
-  if (path === "/me" || path === "/me/subscriptions") return path;
+  if (path === "/" || path === "/me" || path === "/me/subscriptions") return path;
   const match = path?.match(
     /^\/profiles\/([^/]+)(?:\/posts\/[a-zA-Z0-9_-]+)?$/,
   );
