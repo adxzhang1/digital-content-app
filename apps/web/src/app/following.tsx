@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/features/auth/auth-provider";
+import { SupportButton } from "@/features/billing/membership";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +13,7 @@ import { ProfilePostGrid } from "./profiles/[username]/profile-post-grid";
 import styles from "./page.module.css";
 
 export function Following() {
+  const { account } = useAuth();
   const params = useSearchParams();
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: subscriptionsQueryKey,
@@ -57,10 +60,22 @@ export function Following() {
         ))}
       </nav>
       <div className={styles.creatorBar}>
-        <h2>{selected.displayName}</h2>
-        <Link href={"/profiles/" + encodeURIComponent(selected.username)}>
-          View profile →
-        </Link>
+        <div>
+          <h2>{selected.displayName}</h2>
+          <Link href={"/profiles/" + encodeURIComponent(selected.username)}>
+            View profile →
+          </Link>
+        </div>
+        {account && (
+          <SupportButton
+            key={account.userId + ":" + selected.profileId}
+            account={account}
+            creator={{
+              profileId: selected.profileId,
+              username: selected.username,
+            }}
+          />
+        )}
       </div>
       <ProfilePostGrid key={selected.profileId} username={selected.username} />
     </>

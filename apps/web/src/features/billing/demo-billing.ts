@@ -35,7 +35,7 @@ export function beginCheckout(
     throw new Error("Choose another creator to support.");
   }
   return {
-    id: "demo_" + crypto.randomUUID(),
+    id: "demo_" + crypto.getRandomValues(new Uint32Array(4)).join("-"),
     mode: "subscription",
     clientReferenceId: member.userId,
     creator,
@@ -83,8 +83,13 @@ export function demoBilling(
             !record.id.startsWith("demo_") ||
             typeof record.creator?.profileId !== "string" ||
             typeof record.creator.username !== "string" ||
+            !Number.isFinite(record.startedAt) ||
             !Number.isFinite(new Date(record.startedAt).getTime()) ||
-            !(record.cancelAt === null || Number.isFinite(record.cancelAt)),
+            !(
+              record.cancelAt === null ||
+              (Number.isFinite(record.cancelAt) &&
+                Number.isFinite(new Date(record.cancelAt).getTime()))
+            ),
         )
       )
         throw new Error();

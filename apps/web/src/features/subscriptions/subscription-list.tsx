@@ -56,7 +56,7 @@ export function SubscriptionList() {
   if (subscriptionsQuery.data.length === 0) {
     return (
       <p className={styles.message}>
-        Profiles you subscribe to will appear here.{" "}
+        Free subscriptions will appear here.{" "}
         <Link href="/">Find a creator →</Link>
       </p>
     );

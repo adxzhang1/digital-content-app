@@ -1,0 +1,132 @@
+.trigger,
+.primary,
+.cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+  font-weight: 650;
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--border);
+}
+.trigger {
+  flex-wrap: wrap;
+}
+.badge {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  font-size: 0.72rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.checkout,
+.list {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.checkout p,
+.list p,
+.banner {
+  color: var(--text-muted);
+  line-height: 1.5;
+  font-size: 0.9rem;
+}
+.checkout [role="alert"] {
+  color: var(--danger);
+}
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0 14px;
+}
+.row > strong,
+.row > button {
+  flex-shrink: 0;
+}
+.row a {
+  font-weight: 700;
+}
+.row a:hover {
+  color: var(--accent);
+}
+.checkout fieldset {
+  border: 0;
+  min-width: 0;
+}
+.checkout legend {
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+.checkout label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  margin-top: 9px;
+  font-size: 0.91rem;
+}
+.checkout label:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.checkout input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.checkout small {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+.primary {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border: none;
+  min-height: 48px;
+}
+.cancel {
+  color: var(--danger);
+}
+.list {
+  margin: 8px 0 18px;
+}
+.list h2 {
+  font-size: 1.1rem;
+  letter-spacing: -0.025em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.list h2:last-child {
+  margin-top: 16px;
+}
+.list summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+.list details .row {
+  font-size: 0.9rem;
+  margin-top: 12px;
+}

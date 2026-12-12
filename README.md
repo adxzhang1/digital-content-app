@@ -19,6 +19,14 @@ npm run dev
 
 Open http://localhost:3000. Sign in or create an account at `/auth`.
 
+## Creator membership demo
+
+Sign in and choose **Support** from another creator’s profile or from Following. The demo uses a $5 USD monthly plan. Choose the approval or decline card and select **Simulate payment**. Open **Subscriptions** to see initial checkouts, cancel at the end of a billing period, or resume before the end date.
+
+The simulator in `apps/web/src/features/billing/demo-billing.ts` uses account-scoped local storage. It calculates renewal dates without creating recurring transactions. Clearing site data removes the demo history. Free subscriptions and access to posts are independent of the demo.
+
+There are no Stripe credentials, SDK calls, webhooks, charges or payouts. For a future Stripe integration, replace the browser simulator with authenticated server-created Checkout sessions, server-managed subscription changes and verified webhook updates. Never use demo records to grant paid access.
+
 ## Checks
 
 ```sh

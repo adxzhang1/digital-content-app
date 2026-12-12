@@ -34,7 +34,7 @@
   opacity: 0.65;
 }
 
-.action p {
+.action > p {
   color: var(--danger);
   font-size: 0.8rem;
 }
