@@ -33,7 +33,7 @@ function PostPreview({
 
   return (
     <Link
-      aria-label="Open post"
+      aria-label={post.caption || "Open post"}
       className={styles.post}
       href={href}
     >
@@ -91,6 +91,10 @@ export function ProfilePostGrid({
             {postsMessage}
           </button>
         </div>
+      ) : null}
+
+      {!showPostsLoading && !postsMessage && posts.length === 0 ? (
+        <p className={styles.empty}>No posts yet.</p>
       ) : null}
 
       {!postsMessage ? (

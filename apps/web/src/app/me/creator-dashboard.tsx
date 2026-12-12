@@ -89,7 +89,7 @@ export function CreatorDashboard() {
       <section className={styles.profileHeader} aria-label="Your profile">
         <div className={styles.avatarColumn}>
           <div className={styles.avatar}>
-            {imageUrl ? <img alt="" src={imageUrl} /> : null}
+            {imageUrl ? <img alt="" src={imageUrl} /> : <span aria-hidden="true">{displayName[0]?.toUpperCase()}</span>}
             <button
               className={styles.editAvatarButton}
               onClick={handleEditProfilePictureOpen}

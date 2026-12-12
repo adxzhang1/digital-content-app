@@ -1,36 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import {
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
+import { isAuthSessionLoading, isAuthSessionReady, useAuth } from "@/features/auth/auth-provider";
 import styles from "./top-nav.module.css";
 
 export function TopNav() {
-  const auth = useAuth();
-  const profileHref = isAuthSessionReady(auth.session) ? "/me" : "/auth";
+  const { session } = useAuth();
+  const ready = isAuthSessionReady(session);
 
   return (
-    <nav className={styles.topNav}>
-      <Link aria-label="Home" className={styles.iconLink} href="/">
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="m3 10.5 9-7 9 7" />
-          <path d="M5 10v10h14V10" />
-          <path d="M9 20v-6h6v6" />
+    <nav aria-label="Main" className={styles.topNav}>
+      <Link className={styles.brand} href="/" aria-label="Digital Content home">
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <rect width="32" height="32" rx="10" fill="var(--accent)" />
+          <path d="M9 8h6a8 8 0 0 1 0 16H9z" fill="var(--accent-foreground)" />
+          <circle cx="15" cy="16" r="4" fill="var(--accent)" />
         </svg>
+        Digital Content
       </Link>
-
-      <Link
-        aria-label="My profile"
-        className={`${styles.iconLink} ${styles.profileLink}`}
-        href={profileHref}
-      >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M20 21a8 8 0 0 0-16 0" />
-          <circle cx="12" cy="7" r="4" />
-        </svg>
-      </Link>
+      {ready && <Link className={styles.subscriptions} href="/me/subscriptions">Subscriptions</Link>}
+      {!isAuthSessionLoading(session) && (
+        <Link className={styles.profile} href={ready ? "/me" : "/auth"}>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20 21a8 8 0 0 0-16 0" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          {ready ? "My profile" : "Sign in"}
+        </Link>
+      )}
     </nav>
   );
 }

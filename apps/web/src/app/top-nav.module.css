@@ -2,29 +2,54 @@
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 8px;
-  min-height: 58px;
-  width: 100%;
+  gap: 24px;
+  margin: auto;
+  max-width: 1160px;
+  min-height: 76px;
+  padding: 0 16px;
+  font-size: .9rem;
+  font-weight: 600;
 }
 
-.iconLink {
+.brand, .profile {
   align-items: center;
   display: flex;
-  height: 36px;
-  justify-content: center;
-  width: 36px;
+  gap: 9px;
 }
 
-.profileLink {
-  margin-left: auto;
+.brand {
+  font-size: 1.1rem;
+  font-weight: 750;
+  letter-spacing: -.045em;
+  margin-right: auto;
 }
 
-.iconLink svg {
+.brand svg {
+  width: 32px;
+}
+
+.profile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 10px 16px;
+}
+
+.profile svg {
   fill: none;
-  height: 22px;
   stroke: currentColor;
   stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
-  width: 22px;
+  stroke-width: 1.8;
+  width: 18px;
+}
+
+.topNav a:hover {
+  color: var(--accent);
+}
+
+@media (max-width: 520px) {
+  .topNav { min-height: 64px; gap: 8px; }
+  .subscriptions { display: none; }
+  .brand { font-size: 1rem; }
+  .profile { padding: 9px 12px; }
 }

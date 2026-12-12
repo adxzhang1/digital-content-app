@@ -38,6 +38,13 @@
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: 50%;
+  align-items: center;
+  box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--border);
+  color: var(--accent);
+  display: flex;
+  font-size: 2rem;
+  font-weight: 700;
+  justify-content: center;
   height: 154px;
   overflow: hidden;
   width: 154px;
@@ -58,13 +65,16 @@
 }
 
 .profileMain h1 {
-  font-size: 1.35rem;
-  font-weight: 500;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
 }
 
 .counts {
   display: flex;
-  gap: 38px;
+  gap: 28px;
+  flex-wrap: wrap;
 }
 
 .counts div {
@@ -85,6 +95,7 @@
   gap: 4px;
   grid-area: bio;
   margin-top: 8px;
+  overflow-wrap: anywhere;
   max-width: 560px;
 }
 
@@ -102,7 +113,8 @@
 }
 
 .feedTabs span {
-  border-bottom: 1px solid var(--foreground);
+  border-bottom: 2px solid var(--accent);
+  letter-spacing: .12em;
   font-size: 0.78rem;
   font-weight: 800;
   padding-bottom: 12px;
@@ -111,7 +123,7 @@
 
 .grid {
   display: grid;
-  gap: 4px;
+  gap: 10px;
   grid-template-columns: repeat(3, 1fr);
 }
 
@@ -200,6 +212,7 @@
 
 .post {
   aspect-ratio: 4 / 5;
+  border-radius: clamp(4px, 1vw, 12px);
   background: var(--surface-muted);
   display: block;
   min-width: 0;
@@ -231,12 +244,12 @@
   }
 
   .profile {
-    gap: 12px;
+    gap: 20px;
     grid-template-areas:
       "avatar main"
       "bio bio";
     grid-template-columns: auto 1fr;
-    padding: 12px 16px 24px;
+    padding: 26px 20px;
   }
 
   .avatarColumn {
@@ -265,6 +278,17 @@
   }
 
   .grid {
-    gap: 3px;
+    padding: 0 6px;
+    gap: 4px;
   }
+}
+
+.post:hover .postImage {
+  filter: brightness(.87);
+}
+
+.empty {
+  color: var(--text-muted);
+  padding: 56px 16px;
+  text-align: center;
 }

@@ -8,12 +8,13 @@
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 18px;
+  box-shadow: var(--shadow);
   display: grid;
   gap: 18px;
-  margin: 28px auto 0;
-  max-width: 560px;
-  padding: 22px;
+  margin: clamp(28px, 8vh, 86px) auto 0;
+  max-width: 460px;
+  padding: clamp(20px, 4vw, 36px);
 }
 
 .footer {
@@ -108,7 +109,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--foreground);
-  outline: 0;
+  min-width: 0;
   padding: 12px;
 }
 
@@ -136,6 +137,6 @@
 
 @media (max-width: 760px) {
   .page {
-    padding: 0 0 40px;
+    padding: 0 16px 40px;
   }
 }

@@ -78,3 +78,11 @@
     transform: rotate(360deg);
   }
 }
+
+.profile:hover, .profile:focus-visible {
+  background: var(--surface-muted);
+}
+
+.details strong, .details span {
+  overflow-wrap: anywhere;
+}
