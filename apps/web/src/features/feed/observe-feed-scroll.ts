@@ -1,49 +1,57 @@
+// Switch at 55% in either direction so small reversals do not restart playback.
+const switchThreshold = 0.55;
+
 export function observeFeedScroll(
   first: Element,
-  activeSlot: number,
-  select: (slot: number) => void,
+  initialIndex: number,
+  count: number,
+  select: (index: number) => void,
 ) {
   let height = first.getBoundingClientRect().height;
-  let navigating = false;
+  let activeIndex = initialIndex;
+  // Navigation and rotation can restore a stale scroll offset after layout.
+  // Keep the selected post until the first gesture in the feed.
+  let preservePost = true;
 
   const align = () => {
-    window.scrollTo({ top: activeSlot * height, behavior: "instant" });
+    window.scrollTo({ top: activeIndex * height, behavior: "instant" });
   };
 
   const onResize = () => {
     const nextHeight = first.getBoundingClientRect().height;
-    if (nextHeight === height) return;
+    if (!nextHeight || nextHeight === height) return;
 
     height = nextHeight;
-    navigating = false;
+    preservePost = true;
     align();
   };
 
   const onScroll = () => {
-    const offset = window.scrollY;
-    const slot = Math.round(offset / height);
-    if (slot === activeSlot) return;
-    // Wait for the snap before moving the window under the gesture.
-    if (navigating && Math.abs(offset - slot * height) > 1) return;
+    if (!height) return;
+    const position = window.scrollY / height;
+    if (Math.abs(position - activeIndex) < switchThreshold) return;
     if (first.getBoundingClientRect().height !== height) return;
 
-    // Safari can restore a stale offset after a rotation or a completed swipe.
-    if (!navigating || Math.abs(slot - activeSlot) !== 1) {
+    if (preservePost) {
       align();
       return;
     }
-    navigating = false;
-    select(slot);
+
+    const index = Math.max(0, Math.min(count - 1, Math.round(position)));
+    if (index === activeIndex) return;
+    activeIndex = index;
+    select(index);
   };
 
   const onInput = () => {
-    navigating = true;
+    preservePost = false;
   };
 
   align();
   const events = new AbortController();
   const options = { passive: true, signal: events.signal };
   window.addEventListener("pointerdown", onInput, options);
+  window.addEventListener("touchstart", onInput, options);
   window.addEventListener("wheel", onInput, options);
   window.addEventListener("keydown", onInput, options);
   window.addEventListener("resize", onResize, options);

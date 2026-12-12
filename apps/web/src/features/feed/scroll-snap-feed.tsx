@@ -22,29 +22,28 @@ export function ScrollSnapFeed<TItem extends { postId: string }>({
 }: ScrollSnapFeedProps<TItem>) {
   const feedRef = useRef<HTMLDivElement | null>(null);
 
-  // Keep both scroll boundaries one post away, even deep in a long feed.
-  const start = Math.max(0, activeIndex - 1);
-  const visible = items.slice(start, activeIndex + 2);
-
-  const select = useEffectEvent((slot: number) => {
-    const item = visible[slot];
+  const getActiveIndex = useEffectEvent(() => activeIndex);
+  const select = useEffectEvent((index: number) => {
+    const item = items[index];
     if (item) onActiveItemChange(item);
   });
 
   useLayoutEffect(() => {
     const first = feedRef.current?.firstElementChild;
-    if (first && visible.length > 1) {
-      return observeFeedScroll(first, activeIndex - start, select);
+    if (first && items.length > 1) {
+      return observeFeedScroll(first, getActiveIndex(), items.length, select);
     }
-  }, [activeIndex, start, visible.length]);
+  }, [items]);
 
+  // Keep native snap targets stationary through momentum and reversals.
+  // Only the current post and its neighbors need media mounted.
   return (
     <div aria-label={ariaLabel} className={styles.viewer} ref={feedRef}>
-      {visible.map((item, slot) => {
-        const isActive = start + slot === activeIndex;
+      {items.map((item, index) => {
+        const isActive = index === activeIndex;
         return (
           <div className={styles.item} inert={!isActive} key={item.postId}>
-            {renderItem(item, isActive)}
+            {Math.abs(index - activeIndex) <= 1 && renderItem(item, isActive)}
           </div>
         );
       })}

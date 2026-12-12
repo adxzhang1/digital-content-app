@@ -18,6 +18,7 @@ export const PostThumbnail = memo(function PostThumbnail({ post, username, renew
       className={styles.post}
       href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}`}
       prefetch={false}
+      scroll={false}
     >
       <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
     </Link>

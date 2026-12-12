@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { observeFeedScroll } from "../src/features/feed/observe-feed-scroll.ts";
 
-function feed(t, activeSlot = 1) {
+function feed(t, activeIndex = 1) {
   const viewport = new EventTarget();
   viewport.scrollTo = ({ top }) => { viewport.scrollY = top; };
   globalThis.window = viewport;
@@ -12,8 +12,9 @@ function feed(t, activeSlot = 1) {
   const selected = [];
   const stop = observeFeedScroll(
     { getBoundingClientRect: () => rect },
-    activeSlot,
-    slot => selected.push(slot),
+    activeIndex,
+    5,
+    index => selected.push(index),
   );
   const fire = type => viewport.dispatchEvent(new Event(type));
   const scroll = top => {
@@ -23,7 +24,21 @@ function feed(t, activeSlot = 1) {
   return { rect, viewport, selected, stop, fire, scroll };
 }
 
-test("rotation preserves the active slot through early and late Safari scrolls", t => {
+test("opening the second post ignores late scroll restoration until the first swipe", t => {
+  const { viewport, fire, scroll, selected } = feed(t, 1);
+  fire("scrollend");
+  scroll(0);
+  assert.equal(viewport.scrollY, 754);
+  assert.deepEqual(selected, []);
+
+  fire("touchstart");
+  scroll(0);
+  fire("touchstart");
+  scroll(754);
+  assert.deepEqual(selected, [0, 1]);
+});
+
+test("rotation preserves the active post through early and late Safari scrolls", t => {
   const { viewport, rect, fire, scroll, selected } = feed(t);
   assert.equal(viewport.scrollY, 754);
   fire("pointerdown");
@@ -44,25 +59,53 @@ test("rotation preserves the active slot through early and late Safari scrolls",
   assert.deepEqual(selected, [2]);
 });
 
-test("a fast swipe commits one neighbor only after snapping", t => {
-  const { fire, scroll, selected, stop } = feed(t);
+test("a swipe changes the active post before snapping and can reverse without new input", t => {
+  const { viewport, fire, scroll, selected, stop } = feed(t);
   fire("pointerdown");
-  scroll(1200);
-  scroll(754);
+  scroll(1100);
   assert.deepEqual(selected, []);
-  fire("pointerdown");
-  scroll(1507.75);
-  scroll(1508);
-  scroll(0);
+  scroll(1200);
   assert.deepEqual(selected, [2]);
+  assert.equal(viewport.scrollY, 1200);
+  scroll(1130);
+  scroll(1150);
+  assert.deepEqual(selected, [2]);
+  scroll(1050);
+  scroll(754);
+  assert.deepEqual(selected, [2, 1]);
 
   fire("wheel");
   scroll(0);
-  assert.deepEqual(selected, [2, 0]);
+  assert.deepEqual(selected, [2, 1, 0]);
   stop();
   fire("pointerdown");
   scroll(1508);
-  assert.deepEqual(selected, [2, 0]);
+  assert.deepEqual(selected, [2, 1, 0]);
+});
+
+test("fractional snaps keep stable offsets through repeated forward and back swipes", t => {
+  const { viewport, fire, scroll, selected, rect } = feed(t);
+  for (const index of [2, 3, 4, 3, 2]) {
+    fire("touchstart");
+    const offset = index * rect.height - 2.5;
+    scroll(offset);
+    assert.equal(viewport.scrollY, offset);
+    scroll(index * rect.height);
+  }
+  assert.deepEqual(selected, [2, 3, 4, 3, 2]);
+  rect.height = 402;
+  fire("resize");
+  assert.equal(viewport.scrollY, 804);
+});
+
+test("rubber band scrolling stays inside the feed", t => {
+  const { fire, scroll, selected } = feed(t, 0);
+  fire("touchstart");
+  scroll(-500);
+  assert.deepEqual(selected, []);
+  scroll(4 * 754);
+  scroll(5 * 754);
+  assert.deepEqual(selected, [4]);
 });
 
 test("opening the first post starts at the top and allows keyboard navigation", t => {
@@ -71,4 +114,18 @@ test("opening the first post starts at the top and allows keyboard navigation", 
   fire("keydown");
   scroll(754);
   assert.deepEqual(selected, [1]);
+});
+
+test("a temporarily hidden feed retains its post until layout recovers", t => {
+  const { viewport, rect, fire, scroll, selected } = feed(t, 3);
+  rect.height = 0;
+  fire("resize");
+  scroll(0);
+  rect.height = 600;
+  fire("resize");
+  assert.equal(viewport.scrollY, 1800);
+  assert.deepEqual(selected, []);
+  fire("touchstart");
+  scroll(1200);
+  assert.deepEqual(selected, [2]);
 });
