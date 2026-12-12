@@ -1,7 +1,7 @@
 import { isMediaExpired } from "@/features/profile/media-refresh";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { PostMediaImageLayer } from "./post-media-image-layer";
-import { usePostMediaVideo, VideoHost } from "./post-media-video-manager";
+import { VideoHost } from "./post-media-video-manager";
 import type {
   ProfilePostDetail,
   ProfilePostSummary,
@@ -27,12 +27,11 @@ const getPostMediaItems = (
   return thumbnail?.url && !isMediaExpired(thumbnail.url) ? [thumbnail] : [];
 };
 
-export function PostMedia({
+export const PostMedia = memo(function PostMedia({
   isActive,
   isImageCover,
   post,
 }: PostMediaProps) {
-  const { readyVideoItemId } = usePostMediaVideo();
   const mediaItems = useMemo(
     () =>
       getPostMediaItems(post).map((item) => ({
@@ -47,21 +46,21 @@ export function PostMedia({
     return null;
   }
 
-  const mediaItem = mediaItems[0];
-  const hiddenMediaItemId =
-    isActive && readyVideoItemId === mediaItem.id && mediaItem.type === "VIDEO"
-      ? mediaItem.id
-      : undefined;
+  const images = (
+    <PostMediaImageLayer
+      isImageCover={isImageCover}
+      mediaItems={mediaItems}
+      preload={isActive}
+    />
+  );
+
+  if (!isActive || mediaItems.length !== 1 || mediaItems[0].type !== "VIDEO") {
+    return images;
+  }
 
   return (
-    <>
-      <PostMediaImageLayer
-        hiddenMediaItemId={hiddenMediaItemId}
-        isImageCover={isImageCover}
-        mediaItems={mediaItems}
-        preload={isActive}
-      />
-      <VideoHost postId={post.postId} />
-    </>
+    <VideoHost postId={post.postId} mediaItemId={mediaItems[0].id}>
+      {images}
+    </VideoHost>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { PostMedia } from "./post-media";
 import styles from "./post-feed.module.css";
 import type {
@@ -16,14 +16,20 @@ export type PostFeedItemProps = {
   isLiked: boolean;
   likeCount: number;
   onImageError?: () => void;
-  onDelete: (post: ProfilePostDetail, deleteMode?: DeleteMode) => void;
+  username: string;
+  onDelete: (username: string, post: ProfilePostDetail, deleteMode?: DeleteMode) => void;
   onToggleImageFit: () => void;
-  onLike: () => void;
+  onLike: (username: string, postId: string) => void;
   post: ProfilePostSummary | ProfilePostDetail;
   postError: string | null;
 };
 
-const formatCount = (value: number) => new Intl.NumberFormat("en").format(value);
+const formatCount = new Intl.NumberFormat("en").format;
+const postDateFormatter = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
 
 const formatPostDate = (value: string) => {
   const date = new Date(value);
@@ -32,11 +38,7 @@ const formatPostDate = (value: string) => {
     return "";
   }
 
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(date);
+  return postDateFormatter.format(date);
 };
 
 function PostContent({
@@ -170,7 +172,8 @@ function PostOwnerMenu({
   );
 }
 
-export function PostFeedItem({
+export const PostFeedItem = memo(function PostFeedItem({
+  username,
   canManagePost,
   isImageCover,
   isDeletingPost,
@@ -207,15 +210,15 @@ export function PostFeedItem({
         isLiked={isLiked}
         likeCount={likeCount}
         onToggleImageFit={onToggleImageFit}
-        onLike={onLike}
+        onLike={() => onLike(username, post.postId)}
       />
       {ownerPost ? (
         <PostOwnerMenu
           isDeletingPost={isDeletingPost}
-          onDelete={onDelete}
+          onDelete={(detail, mode) => onDelete(username, detail, mode)}
           post={ownerPost}
         />
       ) : null}
     </section>
   );
-}
+});

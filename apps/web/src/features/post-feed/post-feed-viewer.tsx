@@ -90,12 +90,12 @@ export function PostFeedViewer({
 
   const video = activePostDetail?.media.length === 1 ? activePostDetail.media[0] : null;
   const hlsUrl = video?.sources?.hls?.url;
-  const activeVideo: ActiveVideo | null =
+  const activeVideo = useMemo<ActiveVideo | null>(() =>
     activePost && video?.type === "VIDEO" && hlsUrl
       ? {
           hlsUrl,
           mediaItemId: video.mediaId,
-          postId: activePostId,
+          postId: activePost.postId,
           // Pin renewal to this post, even if the viewer scrolls mid-request.
           renew: async () => {
             const { username, postId } = activePost;
@@ -110,7 +110,9 @@ export function PostFeedViewer({
             return url;
           },
         }
-      : null;
+      : null,
+    [activePost, hlsUrl, queryClient, video]
+  );
   const postError =
     deleteError ??
     (activePostDetailQuery.error instanceof Error
@@ -173,27 +175,24 @@ export function PostFeedViewer({
     [onActivePostChange]
   );
   const handleLikePost = useCallback(
-    (post: PostFeedPost) => {
-      if (likedPostIds.has(post.postId)) {
+    (username: string, postId: string) => {
+      if (likedPostIds.has(postId)) {
         return;
       }
 
-      setLikedPostIds((currentIds) => new Set(currentIds).add(post.postId));
+      setLikedPostIds((currentIds) => new Set(currentIds).add(postId));
 
       if (!isAccountReady) {
         return;
       }
 
-      mutateLikePost({
-        postId: post.postId,
-        username: post.username,
-      });
+      mutateLikePost({ postId, username });
     },
     [isAccountReady, likedPostIds, mutateLikePost]
   );
   const handleDeletePost = useCallback(
     (
-      feedPost: PostFeedPost,
+      username: string,
       detailPost: ProfilePostDetail,
       deleteMode: DeleteMode = "soft"
     ) => {
@@ -205,7 +204,7 @@ export function PostFeedViewer({
       mutateDeletePost({
         deleteMode,
         post: detailPost,
-        username: feedPost.username,
+        username,
       });
     },
     [auth.account?.profileId, isAccountReady, mutateDeletePost]
@@ -232,12 +231,11 @@ export function PostFeedViewer({
           isActive={isActive}
           isLiked={isLiked}
           likeCount={likeCount}
-          onDelete={(detailPost, deleteMode) =>
-            handleDeletePost(post, detailPost, deleteMode)
-          }
+          username={post.username}
+          onDelete={handleDeletePost}
           onImageError={active && detailPost ? retryActiveImage : undefined}
           onToggleImageFit={handleToggleImageFit}
-          onLike={() => handleLikePost(post)}
+          onLike={handleLikePost}
           post={resolvedPost}
           postError={active ? postError : null}
         />

@@ -8,6 +8,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -28,34 +29,11 @@ export type ActiveVideo = {
   postId: string;
 };
 
-const PostMediaVideoReadyContext = createContext<string | null | undefined>(
-  undefined,
-);
+const PostMediaVideoReadyContext = createContext<string | null>(null);
+type Host = { postId: string; element: HTMLDivElement };
 const PostMediaVideoHostContext = createContext<
-  ((postId: string, host: HTMLDivElement | null) => void) | null
+  ((host: Host | null) => void) | null
 >(null);
-
-export function usePostMediaVideo() {
-  const readyVideoItemId = useContext(PostMediaVideoReadyContext);
-
-  if (readyVideoItemId === undefined) {
-    throw new Error(
-      "usePostMediaVideo must be used inside PostMediaVideoManager.",
-    );
-  }
-
-  return { readyVideoItemId };
-}
-
-function useVideoHostRegistration() {
-  const registerVideoHost = useContext(PostMediaVideoHostContext);
-
-  if (!registerVideoHost) {
-    throw new Error("VideoHost must be used inside PostMediaVideoManager.");
-  }
-
-  return registerVideoHost;
-}
 
 export function PostMediaVideoManager({
   activeVideo,
@@ -67,32 +45,11 @@ export function PostMediaVideoManager({
   isImageCover: boolean;
 }) {
   const [readyVideoItemId, setReadyVideoItemId] = useState<string | null>(null);
-  const [videoHosts, setVideoHosts] = useState(
-    () => new Map<string, HTMLDivElement>(),
-  );
-
-  const registerVideoHost = useCallback(
-    (postId: string, host: HTMLDivElement | null) => {
-      setVideoHosts((currentHosts) => {
-        const nextHosts = new Map(currentHosts);
-
-        if (host) {
-          nextHosts.set(postId, host);
-        } else {
-          nextHosts.delete(postId);
-        }
-
-        return nextHosts;
-      });
-    },
-    [],
-  );
-  const activeHost = activeVideo
-    ? (videoHosts.get(activeVideo.postId) ?? null)
-    : null;
+  const [host, setHost] = useState<Host | null>(null);
+  const activeHost = host && host.postId === activeVideo?.postId ? host.element : null;
 
   return (
-    <PostMediaVideoHostContext.Provider value={registerVideoHost}>
+    <PostMediaVideoHostContext.Provider value={setHost}>
       <PostMediaVideoReadyContext.Provider value={readyVideoItemId}>
         {children}
         <VideoManager
@@ -106,21 +63,25 @@ export function PostMediaVideoManager({
   );
 }
 
-export const VideoHost = memo(function VideoHost({
-  postId,
-}: {
+// Only the active video registers a host and subscribes to readiness.
+// Once a frame is visible, rotating credentials must not download another poster.
+export function VideoHost({ children, postId, mediaItemId }: {
+  children: ReactNode;
   postId: string;
+  mediaItemId: string;
 }) {
-  const registerVideoHost = useVideoHostRegistration();
-  const handleHostChange = useCallback(
-    (host: HTMLDivElement | null) => {
-      registerVideoHost(postId, host);
-    },
-    [postId, registerVideoHost],
+  const register = useContext(PostMediaVideoHostContext);
+  const readyVideoItemId = useContext(PostMediaVideoReadyContext);
+  const attach = useCallback((element: HTMLDivElement | null) => {
+    register?.(element ? { postId, element } : null);
+  }, [postId, register]);
+  return (
+    <>
+      {readyVideoItemId !== mediaItemId && children}
+      <div className={styles.videoHost} ref={attach} />
+    </>
   );
-
-  return <div className={styles.videoHost} ref={handleHostChange} />;
-});
+}
 
 // Manages one reusable video node to avoid play rejections from remounting videos.
 const VideoManager = memo(function VideoManager({
@@ -140,7 +101,10 @@ const VideoManager = memo(function VideoManager({
   const activeVideoUrl = activeVideo?.hlsUrl;
   const activeMediaItemId = activeVideo?.mediaItemId;
   const [native, setNative] = useState<boolean | null>(null);
-  const resource = activeVideoUrl ? playbackResource(activeVideoUrl) : null;
+  const resource = useMemo(
+    () => activeVideoUrl ? playbackResource(activeVideoUrl) : null,
+    [activeVideoUrl],
+  );
   const videoKey = JSON.stringify([activeVideo?.postId, activeMediaItemId, resource]);
   const source = native ? activeVideoUrl : resource;
   const playerKey = native ? JSON.stringify([videoKey, source]) : videoKey;

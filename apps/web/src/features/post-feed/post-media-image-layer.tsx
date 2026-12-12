@@ -4,17 +4,14 @@ import styles from "./post-feed.module.css";
 
 type PostMediaImageItem = {
   id: string;
-  type: string;
   url?: string;
 };
 
 function PostMediaImage({
-  isHidden = false,
   isImageCover,
   preload,
   url,
 }: {
-  isHidden?: boolean;
   isImageCover: boolean;
   preload: boolean;
   url?: string;
@@ -30,9 +27,7 @@ function PostMediaImage({
   return (
     <img
       alt=""
-      className={`${mediaClassName} ${
-        isHidden ? styles.mediaImageHidden : ""
-      }`}
+      className={mediaClassName}
       decoding="async"
       draggable={false}
       fetchPriority={preload ? "high" : "auto"}
@@ -68,12 +63,10 @@ const PostMediaImageCarousel = memo(function PostMediaImageCarousel({
 });
 
 export const PostMediaImageLayer = memo(function PostMediaImageLayer({
-  hiddenMediaItemId,
   isImageCover,
   mediaItems,
   preload,
 }: {
-  hiddenMediaItemId?: string;
   isImageCover: boolean;
   mediaItems: PostMediaImageItem[];
   preload: boolean;
@@ -81,7 +74,6 @@ export const PostMediaImageLayer = memo(function PostMediaImageLayer({
   if (mediaItems.length === 1) {
     return (
       <PostMediaImage
-        isHidden={mediaItems[0].id === hiddenMediaItemId}
         isImageCover={isImageCover}
         preload={preload}
         url={mediaItems[0].url}

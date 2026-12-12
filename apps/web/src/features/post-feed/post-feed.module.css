@@ -156,10 +156,6 @@ video.mediaElement {
   visibility: hidden;
 }
 
-.mediaImageHidden {
-  visibility: hidden;
-}
-
 .parkedVideoElement {
   height: 0;
   opacity: 0;
