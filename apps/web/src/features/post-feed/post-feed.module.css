@@ -339,3 +339,16 @@ video.mediaElement {
     width: 38px;
   }
 }
+
+.videoError {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(90%, 360px);
+  padding: 16px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 80%);
+  color: white;
+  text-align: center;
+  z-index: 2;
+}

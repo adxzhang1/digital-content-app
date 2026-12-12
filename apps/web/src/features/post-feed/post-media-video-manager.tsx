@@ -6,12 +6,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import Hls from "hls.js";
+import { createPlaybackLoader, playbackResource } from "./hls-authorization";
 import styles from "./post-feed.module.css";
 import {
   VideoControlButton,
@@ -21,6 +23,7 @@ import type { ReactNode } from "react";
 
 export type ActiveVideo = {
   hlsUrl: string;
+  renew: () => Promise<string>;
   mediaItemId: string;
   postId: string;
 };
@@ -136,18 +139,18 @@ const VideoManager = memo(function VideoManager({
   const hostedActiveVideo = activeVideo && activeHost ? activeVideo : null;
   const activeVideoUrl = activeVideo?.hlsUrl;
   const activeMediaItemId = activeVideo?.mediaItemId;
-  const [readySource, setReadySource] = useState<{
-    mediaItemId: string;
-    videoUrl: string;
-  } | null>(null);
+  const [native, setNative] = useState<boolean | null>(null);
+  const resource = activeVideoUrl ? playbackResource(activeVideoUrl) : null;
+  const videoKey = JSON.stringify([activeVideo?.postId, activeMediaItemId, resource]);
+  const source = native ? activeVideoUrl : resource;
+  const playerKey = native ? JSON.stringify([videoKey, source]) : videoKey;
+  const [readySource, setReadySource] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const authorization = useRef<ReturnType<typeof createPlaybackLoader> | null>(null);
+  const getActiveVideo = useEffectEvent(() => activeVideo);
   const [videoDimensions, setVideoDimensions] =
     useState<VideoDimensions | null>(null);
-  const isVideoReady = Boolean(
-    activeMediaItemId &&
-      activeVideoUrl &&
-      readySource?.mediaItemId === activeMediaItemId &&
-      readySource.videoUrl === activeVideoUrl,
-  );
+  const isVideoReady = readySource === playerKey;
 
   useLayoutEffect(() => {
     if (!videoRef.current) {
@@ -155,6 +158,7 @@ const VideoManager = memo(function VideoManager({
       video.playsInline = true;
       video.preload = "metadata";
       videoRef.current = video;
+      setNative(!Hls.isSupported() && Boolean(video.canPlayType("application/vnd.apple.mpegurl")));
     }
 
     return () => {
@@ -189,21 +193,21 @@ const VideoManager = memo(function VideoManager({
     paused: boolean;
   } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const video = videoRef.current;
-    const mediaItemId = activeMediaItemId;
-    const videoUrl = activeVideoUrl;
+    const playback = getActiveVideo();
     if (!video) return;
 
+    setPlaybackError(null);
     setReadySource(null);
     setVideoDimensions(null);
-    if (!mediaItemId || !videoUrl) {
+    if (native === null || !playback || !source) {
       lastPlayback.current = null;
       return;
     }
 
     // A new signature for the same item should preserve playback intent.
-    const resume = lastPlayback.current?.id === mediaItemId ? lastPlayback.current : null;
+    const resume = lastPlayback.current?.id === videoKey ? lastPlayback.current : null;
     const events = new AbortController();
     const { signal } = events;
     const updateDimensions = () => {
@@ -212,7 +216,7 @@ const VideoManager = memo(function VideoManager({
       }
     };
     const reveal = () => {
-      if (!signal.aborted) setReadySource({ mediaItemId, videoUrl });
+      if (!signal.aborted) setReadySource(playerKey);
     };
 
     video.addEventListener("resize", updateDimensions, { signal });
@@ -231,18 +235,35 @@ const VideoManager = memo(function VideoManager({
     }, { once: true, signal });
 
     let hls: Hls | undefined;
-    if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = videoUrl;
+    const fail = () => {
+      if (signal.aborted) return;
+      video.pause();
+      hls?.stopLoad();
+      setPlaybackError("Video unavailable. Reopen the post to try again.");
+    };
+    if (native) {
+      video.addEventListener("error", fail, { signal });
+      video.src = source;
     } else if (Hls.isSupported()) {
-      hls = new Hls();
-      hls.loadSource(videoUrl);
+      const access = createPlaybackLoader(
+        Hls.DefaultConfig.loader, playback.hlsUrl, playback.renew, signal, fail
+      );
+      authorization.current = access;
+      hls = new Hls({ loader: access.loader });
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) fail();
+      });
+      hls.loadSource(source);
       hls.attachMedia(video);
+    } else {
+      fail();
     }
 
     return () => {
+      authorization.current = null;
       events.abort();
       lastPlayback.current = {
-        id: mediaItemId,
+        id: videoKey,
         time: video.currentTime,
         paused: video.paused && video.readyState > 0,
       };
@@ -251,7 +272,12 @@ const VideoManager = memo(function VideoManager({
       video.removeAttribute("src");
       video.load();
     };
-  }, [activeMediaItemId, activeVideoUrl]);
+  }, [native, playerKey, source, videoKey]);
+
+  // Rotating a folder policy must not detach MediaSource or clear buffered data.
+  useLayoutEffect(() => {
+    if (activeVideoUrl) authorization.current?.update(activeVideoUrl);
+  }, [activeVideoUrl]);
 
   const mediaClassName = isImageCover
     ? `${styles.mediaElement} ${styles.mediaElementCover}`
@@ -279,10 +305,11 @@ const VideoManager = memo(function VideoManager({
       />
       {hostedActiveVideo && activeHost
         ? createPortal(
-            <VideoControlButton
-              videoDimensions={videoDimensions}
-              videoRef={videoRef}
-            />,
+            playbackError ? (
+              <p className={styles.videoError} role="alert">{playbackError}</p>
+            ) : (
+              <VideoControlButton videoDimensions={videoDimensions} videoRef={videoRef} />
+            ),
             activeHost,
           )
         : null}

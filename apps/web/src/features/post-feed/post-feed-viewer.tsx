@@ -91,8 +91,25 @@ export function PostFeedViewer({
   const video = activePostDetail?.media.length === 1 ? activePostDetail.media[0] : null;
   const hlsUrl = video?.sources?.hls?.url;
   const activeVideo: ActiveVideo | null =
-    video?.type === "VIDEO" && hlsUrl
-      ? { hlsUrl, mediaItemId: video.mediaId, postId: activePostId }
+    activePost && video?.type === "VIDEO" && hlsUrl
+      ? {
+          hlsUrl,
+          mediaItemId: video.mediaId,
+          postId: activePostId,
+          // Pin renewal to this post, even if the viewer scrolls mid-request.
+          renew: async () => {
+            const { username, postId } = activePost;
+            const detail = await queryClient.fetchQuery({
+              queryKey: postDetailQueryKey(username, postId),
+              queryFn: () => fetchPostDetail(username, postId),
+              staleTime: 0,
+            });
+            const item = detail.media.find(item => item.mediaId === video.mediaId);
+            const url = item?.sources?.hls?.url;
+            if (detail.postId !== postId || !url) throw new Error("Video unavailable");
+            return url;
+          },
+        }
       : null;
   const postError =
     deleteError ??
