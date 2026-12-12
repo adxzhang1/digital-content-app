@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import Hls from "hls.js";
+import { bindVideoPlayback } from "./bind-video-playback";
 import { createPlaybackLoader, playbackResource } from "./hls-authorization";
 import styles from "./post-feed.module.css";
 import {
@@ -120,7 +121,7 @@ const VideoManager = memo(function VideoManager({
     if (!videoRef.current) {
       const video = document.createElement("video");
       video.playsInline = true;
-      video.preload = "metadata";
+      video.preload = "auto";
       videoRef.current = video;
       setNative(!Hls.isSupported() && Boolean(video.canPlayType("application/vnd.apple.mpegurl")));
     }
@@ -174,34 +175,17 @@ const VideoManager = memo(function VideoManager({
     const resume = lastPlayback.current?.id === videoKey ? lastPlayback.current : null;
     const events = new AbortController();
     const { signal } = events;
-    const updateDimensions = () => {
-      if (video.videoHeight) {
-        setVideoDimensions({ height: video.videoHeight, width: video.videoWidth });
-      }
-    };
-    const reveal = () => {
-      if (!signal.aborted) setReadySource(playerKey);
-    };
-
-    video.addEventListener("resize", updateDimensions, { signal });
-    video.addEventListener("loadedmetadata", () => {
-      updateDimensions();
-      if (resume && resume.time > 0 && resume.time < video.duration) {
-        video.currentTime = resume.time;
-      }
-      if (!resume?.paused) void video.play().catch(() => {});
-    }, { once: true, signal });
-
-    // A paused video can decode a frame without firing a playing event.
-    video.addEventListener("loadeddata", () => {
-      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(reveal);
-      else reveal();
-    }, { once: true, signal });
+    bindVideoPlayback(video, {
+      signal,
+      resume,
+      onDimensions: setVideoDimensions,
+      onReady: () => setReadySource(playerKey),
+    });
 
     let hls: Hls | undefined;
     const fail = () => {
       if (signal.aborted) return;
-      video.pause();
+      events.abort();
       hls?.stopLoad();
       setPlaybackError("Video unavailable. Reopen the post to try again.");
     };
@@ -225,13 +209,12 @@ const VideoManager = memo(function VideoManager({
 
     return () => {
       authorization.current = null;
-      events.abort();
       lastPlayback.current = {
         id: videoKey,
         time: video.currentTime,
         paused: video.paused && video.readyState > 0,
       };
-      video.pause();
+      events.abort();
       hls?.destroy();
       video.removeAttribute("src");
       video.load();

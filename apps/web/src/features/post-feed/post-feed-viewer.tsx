@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { activePostRefreshOptions } from "@/features/profile/media-refresh";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import {
@@ -38,6 +38,13 @@ export type PostFeedPost = ProfilePostSummary & {
   username: string;
 };
 
+function postDetailQuery({ username, postId }: PostFeedPost) {
+  return {
+    queryKey: postDetailQueryKey(username, postId),
+    queryFn: () => fetchPostDetail(username, postId),
+  };
+}
+
 export function PostFeedViewer({
   initialPostId,
   onActivePostChange,
@@ -60,19 +67,22 @@ export function PostFeedViewer({
   const activePost = posts[activeIndex];
   const activePostDetailQuery = useQuery({
     ...activePostRefreshOptions,
-    enabled: Boolean(activePost && isAccountReady),
-    queryKey: activePost
-      ? postDetailQueryKey(activePost.username, activePost.postId)
-      : postDetailQueryRoot,
-    queryFn: () => {
-      if (!activePost) {
-        throw new Error("Could not load post.");
-      }
-
-      return fetchPostDetail(activePost.username, activePost.postId);
-    },
+    enabled: isAccountReady && Boolean(activePost),
+    ...(activePost
+      ? postDetailQuery(activePost)
+      : { queryKey: postDetailQueryRoot, queryFn: skipToken }),
   });
   const activePostDetail = activePostDetailQuery.data ?? null;
+
+  // Warm the signed stream URLs without starting a second player.
+  useEffect(() => {
+    if (!isAccountReady || activeIndex < 0) return;
+    for (const post of [posts[activeIndex - 1], posts[activeIndex + 1]]) {
+      if (post?.thumbnail?.type !== "VIDEO") continue;
+      void queryClient.prefetchQuery(postDetailQuery(post));
+    }
+  }, [activeIndex, isAccountReady, posts, queryClient]);
+
   const retriedImage = useRef(false);
   const { refetch } = activePostDetailQuery;
   const retryActiveImage = useCallback(() => {
@@ -91,15 +101,13 @@ export function PostFeedViewer({
           postId: activePost.postId,
           // Pin renewal to this post, even if the viewer scrolls mid-request.
           renew: async () => {
-            const { username, postId } = activePost;
             const detail = await queryClient.fetchQuery({
-              queryKey: postDetailQueryKey(username, postId),
-              queryFn: () => fetchPostDetail(username, postId),
+              ...postDetailQuery(activePost),
               staleTime: 0,
             });
             const item = detail.media.find(item => item.mediaId === video.mediaId);
             const url = item?.sources?.hls?.url;
-            if (detail.postId !== postId || !url) throw new Error("Video unavailable");
+            if (detail.postId !== activePost.postId || !url) throw new Error("Video unavailable");
             return url;
           },
         }
