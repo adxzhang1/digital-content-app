@@ -1,11 +1,12 @@
 .viewer {
   background: #000000;
-  position: relative;
+  inset: 0;
+  position: fixed;
   z-index: 20;
 }
 
 .feedItem {
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   width: 100%;
 }
@@ -158,8 +159,6 @@ video.mediaElement {
 }
 
 .mediaElementCover {
-  /* Keep a constant crop as the browser bars slide over the media. */
-  height: 100lvh;
   object-fit: cover;
 }
 
