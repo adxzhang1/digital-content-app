@@ -2,7 +2,9 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { reactionKeys, readViewerPost } from "../lib/post-reactions.js";
+import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
   authErrorResponse,
   requireOnboardedUser
@@ -20,8 +22,9 @@ const formatCount = (value: number) => new Intl.NumberFormat("en").format(value)
 export async function handler(
   event: APIGatewayProxyEventV2
 ): Promise<APIGatewayProxyStructuredResultV2> {
+  let viewer;
   try {
-    requireOnboardedUser(event);
+    viewer = requireOnboardedUser(event);
   } catch (error) {
     const response = authErrorResponse(error);
 
@@ -60,39 +63,43 @@ export async function handler(
 
   const profileId = String(profile.profileId);
 
+  const add = event.requestContext.http.method !== "DELETE";
+  const { metadata, reaction } = reactionKeys(postId, viewer.userId);
+  const TableName = postsTableName;
   try {
-    const result = await documentClient.send(
-      new UpdateCommand({
-        TableName: postsTableName,
-        Key: {
-          PK: `POST#${postId}`,
-          SK: "METADATA"
-        },
-        UpdateExpression: "ADD likeCount :increment",
-        ConditionExpression:
-          "attribute_exists(PK) AND profileId = :profileId AND #status = :ready",
-        ExpressionAttributeNames: {
-          "#status": "status"
-        },
-        ExpressionAttributeValues: {
-          ":increment": 1,
-          ":profileId": profileId,
-          ":ready": "READY"
-        },
-        ReturnValues: "UPDATED_NEW"
-      })
-    );
-
-    const likeCount = Number(result.Attributes?.likeCount ?? 0);
-
-    return json(200, {
-      postId,
-      likes: formatCount(likeCount)
-    });
-  } catch {
-    return json(404, {
-      code: "POST_NOT_FOUND",
-      message: "Post not found."
-    });
+    await documentClient.send(new TransactWriteCommand({
+      TransactItems: [
+        { Update: {
+          TableName,
+          Key: metadata,
+          UpdateExpression: "ADD likeCount :delta",
+          ConditionExpression: "profileId = :profile AND #status = :ready" +
+            (add ? "" : " AND likeCount >= :one"),
+          ExpressionAttributeNames: { "#status": "status" },
+          ExpressionAttributeValues: {
+            ":profile": profileId,
+            ":ready": "READY",
+            ":delta": add ? 1 : -1,
+            ...(!add && { ":one": 1 })
+          }
+        } },
+        add
+          ? { Put: { TableName, Item: reaction, ConditionExpression: "attribute_not_exists(PK)" } }
+          : { Delete: { TableName, Key: reaction, ConditionExpression: "attribute_exists(PK)" } }
+      ]
+    }));
+  } catch (error) {
+    // A repeated request for the same state is a successful no-op.
+    if (!(error instanceof TransactionCanceledException) ||
+        !error.CancellationReasons?.some(reason => reason.Code === "ConditionalCheckFailed")) {
+      throw error;
+    }
   }
+
+  const { post, liked } = await readViewerPost(TableName, postId, viewer.userId);
+  if (!post || post.profileId !== profileId || post.status !== "READY") {
+    return json(404, { code: "POST_NOT_FOUND", message: "Post not found." });
+  }
+  const likeCount = Number(post.likeCount ?? 0);
+  return json(200, { postId, liked, likeCount, likes: formatCount(likeCount) });
 }

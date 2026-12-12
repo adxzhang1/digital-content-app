@@ -2,12 +2,11 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { GetCommand } from "@aws-sdk/lib-dynamodb";
+import { readViewerPost } from "../lib/post-reactions.js";
 import {
   authErrorResponse,
   requireOnboardedUser
 } from "../lib/auth.js";
-import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
@@ -20,8 +19,9 @@ const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 export async function handler(
   event: APIGatewayProxyEventV2
 ): Promise<APIGatewayProxyStructuredResultV2> {
+  let viewer;
   try {
-    requireOnboardedUser(event);
+    viewer = requireOnboardedUser(event);
   } catch (error) {
     const response = authErrorResponse(error);
 
@@ -60,17 +60,7 @@ export async function handler(
 
   const profileId = String(profile.profileId);
 
-  const result = await documentClient.send(
-    new GetCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      }
-    })
-  );
-
-  const post = result.Item;
+  const { post, liked } = await readViewerPost(postsTableName, postId, viewer.userId);
 
   if (!post) {
     return json(404, {
@@ -87,6 +77,6 @@ export async function handler(
   }
 
   return json(200, {
-    post: await toPostResponse(post, getMediaSigningConfig())
+    post: { ...await toPostResponse(post, getMediaSigningConfig()), liked }
   });
 }

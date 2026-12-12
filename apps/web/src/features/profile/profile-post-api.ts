@@ -86,22 +86,22 @@ async function loadPostDetail(username: string, postId: string) {
   return data.post;
 }
 
-export async function likePost(username: string, postId: string) {
+export async function setPostLike(username: string, postId: string, liked: boolean) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(
     `${apiBaseUrl}/profiles/${username}/posts/${postId}/like`,
     {
-      method: "POST",
+      method: liked ? "POST" : "DELETE",
       headers: {
         authorization: `Bearer ${idToken}`,
       },
     }
   );
-  const data = (await response.json()) as { message?: string };
-
-  if (!response.ok) {
-    throw new Error(data.message ?? "Could not like post.");
+  const data = (await response.json()) as { liked?: boolean; likeCount?: number };
+  if (!response.ok || typeof data.liked !== "boolean" || typeof data.likeCount !== "number") {
+    throw new Error("Could not update like.");
   }
+  return { liked: data.liked, likeCount: data.likeCount };
 }
 
 export async function deletePost({

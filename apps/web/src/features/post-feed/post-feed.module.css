@@ -179,8 +179,7 @@ video.mediaElement {
 }
 
 .likeButtonActive {
-  color: var(--accent);
-  cursor: default;
+  color: #ff6387;
 }
 
 .likeIcon {

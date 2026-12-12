@@ -11,10 +11,11 @@ import {
 import {
   deletePost,
   fetchPostDetail,
-  likePost,
+  setPostLike,
   postDetailQueryKey,
   postDetailQueryRoot,
 } from "@/features/profile/profile-post-api";
+import { profileQueryKey } from "@/features/profile/profile-api";
 import { PostFeedItem, type DeleteMode } from "./post-feed-item";
 import {
   PostMediaVideoManager,
@@ -58,7 +59,6 @@ export function PostFeedViewer({
   const currentProfileId = isAccountReady ? auth.account?.profileId : undefined;
   const [activePostId, setActivePostId] = useState(initialPostId);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [likedPostIds, setLikedPostIds] = useState<Set<string>>(new Set());
   const [isImageCover, setIsImageCover] = useState(false);
   const activeIndex = useMemo(
     () => posts.findIndex((post) => post.postId === activePostId),
@@ -114,27 +114,23 @@ export function PostFeedViewer({
       : null,
     [activePost, hlsUrl, queryClient, video]
   );
-  const postError =
-    deleteError ??
-    (activePostDetailQuery.error instanceof Error
-      ? activePostDetailQuery.error.message
-      : null);
-  const { mutate: mutateLikePost } = useMutation({
-    mutationFn: ({
-      postId,
-      username,
-    }: {
-      postId: string;
-      username: string;
-    }) => likePost(username, postId),
-    onError: (_error, { postId }) => {
-      setLikedPostIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.delete(postId);
-        return nextIds;
-      });
+  const like = useMutation({
+    mutationFn: ({ username, postId, liked }: { username: string; postId: string; liked: boolean }) =>
+      setPostLike(username, postId, liked),
+    onSuccess: (result, { username, postId }) => {
+      queryClient.setQueryData<ProfilePostDetail>(
+        postDetailQueryKey(username, postId),
+        current => current && { ...current, ...result }
+      );
+      void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
     },
+    onError: (_, { username, postId }) => {
+      void queryClient.invalidateQueries({ queryKey: postDetailQueryKey(username, postId) });
+    }
   });
+  const postError = deleteError ??
+    (like.isError && like.variables.postId === activePostId ? "Couldn’t update your like. Try again." :
+      activePostDetailQuery.isError ? "Couldn’t load this post." : null);
   const { isPending: isDeletingPost, mutate: mutateDeletePost } = useMutation({
     mutationFn: ({
       deleteMode,
@@ -146,11 +142,7 @@ export function PostFeedViewer({
       username: string;
     }) => deletePost({ deleteMode, post, username }),
     onSuccess: (_data, { post, username }) => {
-      setLikedPostIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.delete(post.postId);
-        return nextIds;
-      });
+      void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
       queryClient.removeQueries({
         queryKey: postDetailQueryKey(username, post.postId),
       });
@@ -174,22 +166,6 @@ export function PostFeedViewer({
     onActivePostChange(post);
   }
 
-  const handleLikePost = useCallback(
-    (username: string, postId: string) => {
-      if (likedPostIds.has(postId)) {
-        return;
-      }
-
-      setLikedPostIds((currentIds) => new Set(currentIds).add(postId));
-
-      if (!isAccountReady) {
-        return;
-      }
-
-      mutateLikePost({ postId, username });
-    },
-    [isAccountReady, likedPostIds, mutateLikePost]
-  );
   const handleDeletePost = useCallback(
     (
       username: string,
@@ -200,6 +176,10 @@ export function PostFeedViewer({
         return;
       }
 
+      const question = deleteMode === "force"
+        ? "Permanently delete this post and its media? This cannot be undone."
+        : "Remove this post from your profile?";
+      if (!window.confirm(question)) return;
       setDeleteError(null);
       mutateDeletePost({
         deleteMode,
@@ -219,8 +199,9 @@ export function PostFeedViewer({
     const resolvedPost = detailPost ?? post;
     const canManagePost =
       detailPost && currentProfileId === detailPost.profileId;
-    const isLiked = likedPostIds.has(post.postId);
-    const likeCount = resolvedPost.likeCount + (isLiked ? 1 : 0);
+    const pending = like.isPending && like.variables.postId === post.postId;
+    const isLiked = pending ? like.variables.liked : Boolean(detailPost?.liked);
+    const likeCount = resolvedPost.likeCount + (pending && isLiked !== detailPost?.liked ? (isLiked ? 1 : -1) : 0);
 
     return (
       <PostFeedItem
@@ -234,7 +215,8 @@ export function PostFeedViewer({
         onDelete={handleDeletePost}
         onImageError={isActive && detailPost ? retryActiveImage : undefined}
         onToggleImageFit={handleToggleImageFit}
-        onLike={handleLikePost}
+        likeDisabled={!detailPost || like.isPending}
+        onLike={(username, postId) => like.mutate({ username, postId, liked: !isLiked })}
         post={resolvedPost}
         postError={isActive ? postError : null}
       />

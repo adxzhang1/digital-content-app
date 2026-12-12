@@ -544,6 +544,7 @@ export class ApplicationStack extends cdk.Stack {
       "PROFILES_TABLE_NAME",
       profilesTable.tableName
     );
+    getProfileHandler.addEnvironment("POSTS_TABLE_NAME", postsTable.tableName);
     getProfileHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
     getProfileHandler.addEnvironment(
       "MEDIA_SIGNING_KEY_PAIR_ID",
@@ -648,10 +649,11 @@ export class ApplicationStack extends cdk.Stack {
     postsTable.grantReadData(getPostStatusHandler);
     postsTable.grantReadWriteData(processPostMediaHandler);
     postsTable.grantReadWriteData(completePostVideoProcessingHandler);
+    postsTable.grantReadData(getProfileHandler);
     postsTable.grantReadData(getProfilePostsHandler);
     postsTable.grantReadData(getPostDetailHandler);
     postsTable.grantReadWriteData(deletePostHandler);
-    postsTable.grantWriteData(likePostHandler);
+    postsTable.grantReadWriteData(likePostHandler);
     usersTable.grantWriteData(completeOnboardingHandler);
     profilesTable.grantWriteData(completeOnboardingHandler);
     usersTable.grant(
@@ -865,7 +867,7 @@ export class ApplicationStack extends cdk.Stack {
 
     api.addRoutes({
       path: "/profiles/{username}/posts/{postId}/like",
-      methods: [HttpMethod.POST],
+      methods: [HttpMethod.POST, HttpMethod.DELETE],
       authorizer: firebaseAuthorizer,
       integration: new HttpLambdaIntegration(
         "LikePostIntegration",

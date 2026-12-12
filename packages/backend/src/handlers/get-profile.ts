@@ -1,3 +1,5 @@
+import { QueryCommand, type QueryCommandOutput } from "@aws-sdk/lib-dynamodb";
+import { documentClient } from "../lib/dynamodb.js";
 import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
@@ -30,7 +32,30 @@ export async function handler(
     });
   }
 
+  // Only published posts are indexed. Include posts created before counters existed.
+  let posts = 0;
+  let likes = 0;
+  let cursor: QueryCommandOutput["LastEvaluatedKey"];
+  do {
+    const page: QueryCommandOutput = await documentClient.send(new QueryCommand({
+      TableName: requireEnv("POSTS_TABLE_NAME"),
+      IndexName: "GSI1",
+      KeyConditionExpression: "GSI1PK = :profile",
+      ExpressionAttributeValues: { ":profile": `PROFILE#${profile.profileId}` },
+      ProjectionExpression: "likeCount",
+      ExclusiveStartKey: cursor
+    }));
+    for (const item of page.Items ?? []) {
+      posts++;
+      likes += Number(item.likeCount ?? 0);
+    }
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+
   return json(200, {
-    profile: await toProfileResponse(profile, getMediaSigningConfig())
+    profile: {
+      ...await toProfileResponse(profile, getMediaSigningConfig()),
+      counts: { posts, likes: likes.toLocaleString("en") }
+    }
   });
 }

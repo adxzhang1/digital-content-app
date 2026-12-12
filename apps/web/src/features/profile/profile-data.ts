@@ -50,6 +50,7 @@ export type ProfilePostSummary = {
 };
 
 export type ProfilePostDetail = Omit<ProfilePostSummary, "thumbnail"> & {
+  liked: boolean;
   media: ProfilePostMedia[];
   updatedAt?: string;
 };

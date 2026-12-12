@@ -14,6 +14,7 @@ export type PostFeedItemProps = {
   isDeletingPost: boolean;
   isActive: boolean;
   isLiked: boolean;
+  likeDisabled: boolean;
   likeCount: number;
   onImageError?: () => void;
   username: string;
@@ -64,12 +65,14 @@ function PostContent({
 function PostActions({
   isImageCover,
   isLiked,
+  likeDisabled,
   likeCount,
   onToggleImageFit,
   onLike,
 }: {
   isImageCover: boolean;
   isLiked: boolean;
+  likeDisabled: boolean;
   likeCount: number;
   onToggleImageFit: () => void;
   onLike: () => void;
@@ -78,14 +81,16 @@ function PostActions({
     <div className={styles.postActions}>
       <button
         className={isLiked ? styles.likeButtonActive : styles.likeButton}
-        disabled={isLiked}
+        aria-label={isLiked ? "Unlike post" : "Like post"}
+        aria-pressed={isLiked}
+        disabled={likeDisabled}
         onClick={onLike}
         type="button"
       >
         <svg
           aria-hidden="true"
           className={styles.likeIcon}
-          fill="none"
+          fill={isLiked ? "currentColor" : "none"}
           viewBox="0 0 24 24"
         >
           <path
@@ -164,7 +169,7 @@ function PostOwnerMenu({
             onClick={() => onDelete(post, "force")}
             type="button"
           >
-            Force delete
+            Delete permanently
           </button>
         </div>
       ) : null}
@@ -179,6 +184,7 @@ export const PostFeedItem = memo(function PostFeedItem({
   isDeletingPost,
   isActive,
   isLiked,
+  likeDisabled,
   likeCount,
   onDelete,
   onImageError,
@@ -207,6 +213,7 @@ export const PostFeedItem = memo(function PostFeedItem({
       <PostContent post={post} postError={postError} />
       <PostActions
         isImageCover={isImageCover}
+        likeDisabled={likeDisabled}
         isLiked={isLiked}
         likeCount={likeCount}
         onToggleImageFit={onToggleImageFit}

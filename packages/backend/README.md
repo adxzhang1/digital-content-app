@@ -36,6 +36,9 @@ Stores post metadata, media entries, processing status, and like counts.
 | Record | PK | SK |
 | --- | --- | --- |
 | Post | `POST#<postId>` | `METADATA` |
+| Like | `POST#<postId>` | `LIKE#<userId>` |
+
+POST and DELETE on `/profiles/{username}/posts/{postId}/like` set the viewer’s like state. Each change writes the marker and counter in one transaction. Older counts remain as a baseline because the original API stored no viewer IDs. Post detail includes `liked` for the current viewer.
 
 Profile post lists use the `GSI1` index:
 
