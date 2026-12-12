@@ -15,6 +15,7 @@ export type PostFeedItemProps = {
   isActive: boolean;
   isLiked: boolean;
   likeCount: number;
+  onImageError?: () => void;
   onDelete: (post: ProfilePostDetail, deleteMode?: DeleteMode) => void;
   onToggleImageFit: () => void;
   onLike: () => void;
@@ -180,6 +181,7 @@ export function PostFeedItem({
   isLiked,
   likeCount,
   onDelete,
+  onImageError,
   onToggleImageFit,
   onLike,
   post,
@@ -191,7 +193,12 @@ export function PostFeedItem({
 
   return (
     <section className={styles.feedItem}>
-      <div className={styles.mediaStage}>
+      <div
+        className={styles.mediaStage}
+        onErrorCapture={(event) => {
+          if (event.target instanceof HTMLImageElement) onImageError?.();
+        }}
+      >
         <PostMedia
           isActive={isActive}
           isImageCover={isImageCover}

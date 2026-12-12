@@ -20,11 +20,7 @@ export const postDetailQueryKey = (username: string, postId: string) => [
   postId,
 ];
 
-export function fetchProfilePosts(username: string) {
-  return fetchFreshMedia(() => loadProfilePosts(username));
-}
-
-async function loadProfilePosts(username: string) {
+export async function fetchProfilePosts(username: string) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/profiles/${username}/posts`, {
     cache: "no-store",
@@ -34,6 +30,7 @@ async function loadProfilePosts(username: string) {
   });
   const data = (await response.json()) as {
     posts?: ProfilePostSummary[];
+    supportsThumbnailBatch?: boolean;
     message?: string;
   };
 
@@ -41,7 +38,29 @@ async function loadProfilePosts(username: string) {
     throw new Error(data.message ?? "Could not load posts.");
   }
 
-  return data.posts;
+  return data.posts.map(post => ({
+    ...post,
+    supportsThumbnailBatch: data.supportsThumbnailBatch
+  }));
+}
+
+export async function fetchThumbnails(username: string, ids: string[]) {
+  const idToken = await getCurrentIdToken();
+  const params = new URLSearchParams({ thumbnailIds: ids.join(",") });
+  const response = await fetch(`${apiBaseUrl}/profiles/${username}/posts?${params}`, {
+    cache: "no-store",
+    headers: { authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) throw new Error("Could not renew previews.");
+
+  const { thumbnails } = await response.json() as {
+    thumbnails: Pick<ProfilePostSummary, "postId" | "thumbnail">[];
+  };
+  const urls = new Map<string, string>();
+  for (const { postId, thumbnail } of thumbnails) {
+    if (thumbnail?.url) urls.set(postId, thumbnail.url);
+  }
+  return urls;
 }
 
 export function fetchPostDetail(username: string, postId: string) {

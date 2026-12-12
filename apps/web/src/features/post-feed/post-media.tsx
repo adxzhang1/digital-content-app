@@ -1,3 +1,4 @@
+import { isMediaExpired } from "@/features/profile/media-refresh";
 import { useMemo } from "react";
 import { PostMediaImageLayer } from "./post-media-image-layer";
 import { usePostMediaVideo, VideoHost } from "./post-media-video-manager";
@@ -18,22 +19,14 @@ const getPostMediaItems = (
   resolvedPost: ProfilePostDetail | ProfilePostSummary
 ) => {
   if ("media" in resolvedPost) {
-    const thumbnail = summaryPost.thumbnail;
-
+    // The detail response carries the renewed URLs, including video posters.
     return [...resolvedPost.media]
       .filter((item) => item.url || item.sources?.hls?.url)
-      .sort((left, right) => left.position - right.position)
-      .map((item) => {
-        const matchesThumbnail =
-          thumbnail?.url &&
-          (item.mediaId === thumbnail.mediaId ||
-            item.position === thumbnail.position);
-
-        return matchesThumbnail ? { ...item, url: thumbnail.url } : item;
-      });
+      .sort((left, right) => left.position - right.position);
   }
 
-  return summaryPost.thumbnail?.url ? [summaryPost.thumbnail] : [];
+  const thumbnail = summaryPost.thumbnail;
+  return thumbnail?.url && !isMediaExpired(thumbnail.url) ? [thumbnail] : [];
 };
 
 export function PostMedia({

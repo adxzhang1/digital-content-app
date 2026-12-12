@@ -1,6 +1,6 @@
-import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
+import type { ProfilePostDetail } from "./profile-data";
 
-type MediaData = ProfilePostSummary[] | ProfilePostDetail | undefined;
+type MediaData = ProfilePostDetail | undefined;
 
 function expiresAt(url?: string) {
   if (!url) return Infinity;
@@ -19,22 +19,23 @@ function expiresAt(url?: string) {
   }
 }
 
+export function isMediaExpired(url?: string, now = Date.now()) {
+  return expiresAt(url) <= now;
+}
+
 const renewalLeadMs = 60_000;
 
 export function refreshDelay(data: MediaData, now = Date.now()) {
   if (!data) return false;
-  const media = Array.isArray(data)
-    ? data.map((post) => post.thumbnail)
-    : data.media;
   let expiry = Infinity;
-  for (const item of media) {
+  for (const item of data.media) {
     expiry = Math.min(expiry, expiresAt(item?.url), expiresAt(item?.sources?.hls?.url));
   }
   return expiry === Infinity ? false : expiry - now - renewalLeadMs;
 }
 
 // A stale response can arrive after its links have expired. Retry once before
-// publishing broken URLs to the grid or attaching them to the video player.
+// publishing broken URLs to the preview or video player.
 export async function fetchFreshMedia<T extends MediaData>(load: () => Promise<T>) {
   const data = await load();
   const delay = refreshDelay(data);
@@ -48,7 +49,7 @@ function refreshIfDue({ state }: MediaQuery, otherwise = false) {
   return delay !== false && delay <= 0 ? "always" as const : otherwise;
 }
 
-export const mediaRefreshOptions = {
+export const activePostRefreshOptions = {
   refetchOnWindowFocus: (query: MediaQuery) => refreshIfDue(query),
   refetchOnReconnect: (query: MediaQuery) => refreshIfDue(query, true),
   refetchOnMount: (query: MediaQuery) => refreshIfDue(query, true),

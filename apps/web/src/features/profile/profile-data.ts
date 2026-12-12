@@ -44,6 +44,7 @@ export type ProfilePostSummary = {
   caption: string;
   status: string;
   thumbnail: ProfilePostMedia | null;
+  supportsThumbnailBatch?: boolean;
   mediaCount: number;
   createdAt: string;
   likeCount: number;

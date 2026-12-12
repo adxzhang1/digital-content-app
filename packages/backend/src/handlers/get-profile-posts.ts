@@ -2,7 +2,7 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
   authErrorResponse,
   requireOnboardedUser
@@ -101,6 +101,45 @@ export async function handler(
 
   const profileId = String(profile.profileId);
 
+  const thumbnailIds = event.queryStringParameters?.thumbnailIds;
+  if (thumbnailIds !== undefined) {
+    const ids = thumbnailIds.split(",");
+    if (ids.length > 24 || ids.some(id => !/^[a-zA-Z0-9_-]{1,100}$/.test(id))) {
+      return json(400, { code: "INVALID_POST_IDS", message: "Expected 1 to 24 post IDs." });
+    }
+
+    // Read only requested records. BatchGet does not preserve request order.
+    const batch = await documentClient.send(new BatchGetCommand({
+      RequestItems: {
+        [postsTableName]: {
+          Keys: [...new Set(ids)].map(id => ({ PK: `POST#${id}`, SK: "METADATA" })),
+          ProjectionExpression: "postId, profileId, #status, #media",
+          ExpressionAttributeNames: { "#status": "status", "#media": "media" },
+          ConsistentRead: true
+        }
+      }
+    }));
+
+    const posts = batch.Responses?.[postsTableName] ?? [];
+    // DynamoDB can return a partial result. Only retry the unprocessed keys.
+    const remaining = batch.UnprocessedKeys?.[postsTableName];
+    if (remaining?.Keys?.length) {
+      const retry = await documentClient.send(new BatchGetCommand({
+        RequestItems: { [postsTableName]: remaining }
+      }));
+      posts.push(...(retry.Responses?.[postsTableName] ?? []));
+    }
+    const visible = posts.filter(post =>
+      post.profileId === profileId && post.status === "READY"
+    );
+    return json(200, {
+      thumbnails: await Promise.all(visible.map(async post => ({
+        postId: post.postId,
+        thumbnail: await toThumbnailResponse(post.media)
+      })))
+    });
+  }
+
   const result = await documentClient.send(
     new QueryCommand({
       TableName: postsTableName,
@@ -120,6 +159,7 @@ export async function handler(
   );
 
   return json(200, {
+    supportsThumbnailBatch: true,
     posts: await Promise.all(result.Items?.map(toPostSummaryResponse) ?? [])
   });
 }

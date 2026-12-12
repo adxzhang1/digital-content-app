@@ -1,8 +1,8 @@
 "use client";
 
-import { mediaRefreshOptions } from "@/features/profile/media-refresh";
+import { activePostRefreshOptions } from "@/features/profile/media-refresh";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import {
@@ -67,7 +67,7 @@ export function PostFeedViewer({
     [activePostId, posts]
   );
   const activePostDetailQuery = useQuery({
-    ...mediaRefreshOptions,
+    ...activePostRefreshOptions,
     enabled: Boolean(activePost && isAccountReady),
     queryKey: activePost
       ? postDetailQueryKey(activePost.username, activePost.postId)
@@ -81,6 +81,14 @@ export function PostFeedViewer({
     },
   });
   const activePostDetail = activePostDetailQuery.data ?? null;
+  const retriedImage = useRef(false);
+  const { refetch } = activePostDetailQuery;
+  const retryActiveImage = useCallback(() => {
+    if (retriedImage.current) return;
+    retriedImage.current = true;
+    void refetch({ cancelRefetch: false });
+  }, [refetch]);
+
   const activeVideo = useMemo<ActiveVideo | null>(() => {
     if (!activePostDetail) {
       return null;
@@ -161,6 +169,7 @@ export function PostFeedViewer({
   }, []);
   const handleActivePostChange = useCallback(
     (post: FeedPost) => {
+      retriedImage.current = false;
       setActivePostId(post.postId);
       setDeleteError(null);
       onActivePostChange(post);
@@ -237,6 +246,11 @@ export function PostFeedViewer({
           onDelete={(detailPost, deleteMode) =>
             handleDeletePost(post, detailPost, deleteMode)
           }
+          onImageError={
+            isActive && post.postId === activePostId && detailPost
+              ? retryActiveImage
+              : undefined
+          }
           onToggleImageFit={handleToggleImageFit}
           onLike={() => handleLikePost(post)}
           post={post}
@@ -258,6 +272,7 @@ export function PostFeedViewer({
       isDeletingPost,
       isImageCover,
       likedPostIds,
+      retryActiveImage,
       postError,
     ]
   );

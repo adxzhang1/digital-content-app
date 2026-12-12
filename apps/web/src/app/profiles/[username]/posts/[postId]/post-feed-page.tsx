@@ -1,7 +1,5 @@
 "use client";
 
-import { mediaRefreshOptions } from "@/features/profile/media-refresh";
-
 import { useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,7 +36,8 @@ export function PostFeedPage({
   const isAccountReady = isAuthSessionReady(auth.session);
   const isAccountPending = isAuthSessionLoading(auth.session);
   const postsQuery = useQuery({
-    ...mediaRefreshOptions,
+    refetchOnReconnect: false,
+    refetchOnMount: false,
     enabled: isAccountReady,
     queryKey: profilePostsQueryKey(username),
     queryFn: () => fetchProfilePosts(username),
