@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -79,14 +78,7 @@ export function ProfilePostGrid({
       {!postsMessage ? (
         <div className={styles.grid}>
           {posts.map((post) => (
-            <Link
-              key={post.postId}
-              aria-label={post.caption || "Open post"}
-              className={styles.post}
-              href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}`}
-            >
-              <PostThumbnail post={post} renew={renew} />
-            </Link>
+            <PostThumbnail key={post.postId} post={post} username={username} renew={renew} />
           ))}
         </div>
       ) : null}

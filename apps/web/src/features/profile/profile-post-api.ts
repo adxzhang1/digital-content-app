@@ -30,7 +30,6 @@ export async function fetchProfilePosts(username: string) {
   });
   const data = (await response.json()) as {
     posts?: ProfilePostSummary[];
-    supportsThumbnailBatch?: boolean;
     message?: string;
   };
 
@@ -38,10 +37,7 @@ export async function fetchProfilePosts(username: string) {
     throw new Error(data.message ?? "Could not load posts.");
   }
 
-  return data.posts.map(post => ({
-    ...post,
-    supportsThumbnailBatch: data.supportsThumbnailBatch
-  }));
+  return data.posts;
 }
 
 export async function fetchThumbnails(username: string, ids: string[]) {

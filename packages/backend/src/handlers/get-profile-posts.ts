@@ -159,7 +159,6 @@ export async function handler(
   );
 
   return json(200, {
-    supportsThumbnailBatch: true,
     posts: await Promise.all(result.Items?.map(toPostSummaryResponse) ?? [])
   });
 }

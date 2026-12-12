@@ -4,8 +4,8 @@ import type { ProfilePostSummary } from "./profile-data";
 export function createThumbnailBatch(
   load: (ids: string[]) => Promise<Map<string, string>>
 ) {
-  type Resolve = (url?: string) => void;
-  let pending = new Map<string, Resolve[]>();
+  const inFlight = new Map<string, Promise<string | undefined>>();
+  let pending = new Map<string, (url?: string) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function flush() {
@@ -15,18 +15,22 @@ export function createThumbnailBatch(
     timer = undefined;
 
     const urls = await load([...batch.keys()]).catch(() => undefined);
-    for (const [id, listeners] of batch) {
-      for (const resolve of listeners) resolve(urls?.get(id));
+    for (const [id, resolve] of batch) {
+      inFlight.delete(id);
+      resolve(urls?.get(id));
     }
   }
 
-  return (id: string) => new Promise<string | undefined>((resolve) => {
-    const listeners = pending.get(id) ?? [];
-    listeners.push(resolve);
-    pending.set(id, listeners);
+  return (id: string) => {
+    const existing = inFlight.get(id);
+    if (existing) return existing;
+
+    const result = new Promise<string | undefined>(resolve => pending.set(id, resolve));
+    inFlight.set(id, result);
     timer ??= setTimeout(flush, 50);
     if (pending.size === 24) void flush();
-  });
+    return result;
+  };
 }
 
 // Keep the grid and feed on the same cached preview URLs.
