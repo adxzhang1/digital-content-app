@@ -7,6 +7,7 @@ import {
   updateCurrentProfile,
   type Profile,
 } from "@/features/profile/profile-api";
+import { Modal } from "../../modal";
 import styles from "../page.module.css";
 
 type EditProfileFormProps = {
@@ -37,7 +38,7 @@ export function EditProfileForm({
     },
     onError: (error) => {
       setError(
-        error instanceof Error ? error.message : "Could not update profile."
+        error instanceof Error ? error.message : "Could not update profile.",
       );
     },
   });
@@ -48,55 +49,58 @@ export function EditProfileForm({
     updateProfileMutation.mutate();
   }
 
+  function close() {
+    if (updateProfileMutation.isPending) return;
+    if (
+      (displayNameInput !== displayName || bioInput !== bio) &&
+      !window.confirm("Discard your changes?")
+    )
+      return;
+    onClose();
+  }
+
   return (
-    <div
-      aria-label="Edit profile"
-      aria-modal="true"
-      className={styles.modalBackdrop}
-      role="dialog"
-    >
-      <section className={styles.modalPanel}>
-        <div className={styles.modalHeader}>
-          <h2>Edit profile</h2>
+    <Modal title="Edit profile" onClose={close}>
+      <form className={styles.form} onSubmit={handleSubmit}>
+        <label>
+          Display name
+          <input
+            disabled={updateProfileMutation.isPending}
+            maxLength={80}
+            onChange={(event) => setDisplayNameInput(event.target.value)}
+            placeholder="Display name"
+            required
+            value={displayNameInput}
+          />
+        </label>
+
+        <label>
+          Bio
+          <textarea
+            disabled={updateProfileMutation.isPending}
+            maxLength={160}
+            onChange={(event) => setBioInput(event.target.value)}
+            placeholder="Bio"
+            rows={4}
+            value={bioInput}
+          />
+          <small>{bioInput.length} / 160</small>
+        </label>
+
+        <div className={styles.formFooter}>
+          <p role="alert" className={error ? styles.error : styles.idle}>
+            {error}
+          </p>
           <button
-            aria-label="Close edit profile"
-            className={styles.modalClose}
-            onClick={onClose}
-            type="button"
+            disabled={
+              updateProfileMutation.isPending || !displayNameInput.trim()
+            }
+            type="submit"
           >
-            ×
+            {updateProfileMutation.isPending ? "Saving..." : "Save"}
           </button>
         </div>
-
-        <form className={styles.form} onSubmit={handleSubmit}>
-          <label>
-            <input
-              maxLength={80}
-              onChange={(event) => setDisplayNameInput(event.target.value)}
-              placeholder="Display name"
-              required
-              value={displayNameInput}
-            />
-          </label>
-
-          <label>
-            <textarea
-              maxLength={160}
-              onChange={(event) => setBioInput(event.target.value)}
-              placeholder="Bio"
-              rows={4}
-              value={bioInput}
-            />
-          </label>
-
-          <div className={styles.formFooter}>
-            <p className={error ? styles.error : styles.idle}>{error}</p>
-            <button disabled={updateProfileMutation.isPending} type="submit">
-              {updateProfileMutation.isPending ? "Saving..." : "Save"}
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+      </form>
+    </Modal>
   );
 }

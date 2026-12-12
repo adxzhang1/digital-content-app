@@ -10,6 +10,7 @@ import {
   waitForProfilePicture,
   type Profile,
 } from "@/features/profile/profile-api";
+import { Modal } from "../../modal";
 import styles from "../page.module.css";
 
 type EditProfilePictureProps = {
@@ -40,7 +41,7 @@ export function EditProfilePicture({
       await uploadProfilePictureFile(
         imageFile,
         uploadData.upload,
-        setImageProgress
+        setImageProgress,
       );
       const profilePicture = await completeProfilePictureUpload({
         imageId: uploadData.imageId,
@@ -57,7 +58,9 @@ export function EditProfilePicture({
     },
     onError: (error) => {
       setError(
-        error instanceof Error ? error.message : "Could not update profile picture."
+        error instanceof Error
+          ? error.message
+          : "Could not update profile picture.",
       );
     },
   });
@@ -75,6 +78,16 @@ export function EditProfilePicture({
       return;
     }
 
+    if (
+      !file.size ||
+      !["image/jpeg", "image/png", "image/webp"].includes(file.type)
+    ) {
+      setError("Choose a non-empty JPEG, PNG or WebP photo.");
+      setImageFile(null);
+      setImagePreviewUrl("");
+      return;
+    }
+    setError("");
     if (imagePreviewUrlRef.current) {
       URL.revokeObjectURL(imagePreviewUrlRef.current);
     }
@@ -94,62 +107,53 @@ export function EditProfilePicture({
     updateImageMutation.mutate();
   }
 
+  function close() {
+    if (updateImageMutation.isPending) return;
+    if (imageFile && !window.confirm("Discard your changes?")) return;
+    onClose();
+  }
+
   return (
-    <div
-      aria-label="Edit profile picture"
-      aria-modal="true"
-      className={styles.modalBackdrop}
-      role="dialog"
-    >
-      <section className={styles.modalPanel}>
-        <div className={styles.modalHeader}>
-          <h2>Edit profile picture</h2>
-          <button
-            aria-label="Close edit profile picture"
-            className={styles.modalClose}
-            onClick={onClose}
-            type="button"
+    <Modal title="Edit profile picture" onClose={close}>
+      <form className={styles.form} onSubmit={handleSubmit}>
+        <label>
+          Choose a JPEG, PNG or WebP photo
+          <input
+            disabled={updateImageMutation.isPending}
+            accept="image/jpeg,image/png,image/webp"
+            aria-label="Profile picture"
+            onChange={(event) => handleImageChange(event.target.files?.[0])}
+            type="file"
+          />
+        </label>
+
+        {imagePreviewUrl ? (
+          <div className={styles.profilePicturePreview}>
+            <img alt="" src={imagePreviewUrl} />
+          </div>
+        ) : null}
+
+        {updateImageMutation.isPending ? (
+          <div
+            className={styles.progress}
+            aria-label="Profile picture upload progress"
           >
-            ×
+            <span style={{ width: `${imageProgress}%` }} />
+          </div>
+        ) : null}
+
+        <div className={styles.formFooter}>
+          <p role="alert" className={error ? styles.error : styles.idle}>
+            {error}
+          </p>
+          <button
+            disabled={!imageFile || updateImageMutation.isPending}
+            type="submit"
+          >
+            {updateImageMutation.isPending ? "Saving..." : "Save"}
           </button>
         </div>
-
-        <form className={styles.form} onSubmit={handleSubmit}>
-          <label>
-            <input
-              accept="image/jpeg,image/png,image/webp"
-              aria-label="Profile picture"
-              onChange={(event) => handleImageChange(event.target.files?.[0])}
-              type="file"
-            />
-          </label>
-
-          {imagePreviewUrl ? (
-            <div className={styles.profilePicturePreview}>
-              <img alt="" src={imagePreviewUrl} />
-            </div>
-          ) : null}
-
-          {updateImageMutation.isPending ? (
-            <div
-              className={styles.progress}
-              aria-label="Profile picture upload progress"
-            >
-              <span style={{ width: `${imageProgress}%` }} />
-            </div>
-          ) : null}
-
-          <div className={styles.formFooter}>
-            <p className={error ? styles.error : styles.idle}>{error}</p>
-            <button
-              disabled={!imageFile || updateImageMutation.isPending}
-              type="submit"
-            >
-              {updateImageMutation.isPending ? "Saving..." : "Save"}
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+      </form>
+    </Modal>
   );
 }

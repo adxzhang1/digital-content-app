@@ -67,6 +67,20 @@ export function CreatorDashboard() {
   const postCount = activeProfile?.counts.posts ?? 0;
   const likeCount = activeProfile?.counts.likes ?? "0";
 
+  if (!activeProfile) {
+    if (profileQuery.isPending) {
+      return <div className={styles.creatorLoading} role="status" aria-label="Loading profile"><span /></div>;
+    }
+    return (
+      <div className={styles.creatorLoading} role="alert">
+        <p>Couldn’t load your profile. </p>
+        <button className={styles.editProfileButton} onClick={() => void profileQuery.refetch()}>Try again</button>
+        <button className={styles.settingsButton} aria-label="Account settings" onClick={() => setIsAccountSettingsOpen(true)}>⚙</button>
+        {isAccountSettingsOpen && <AccountSettings onClose={() => setIsAccountSettingsOpen(false)} />}
+      </div>
+    );
+  }
+
   function handleEditProfileOpen() {
     setIsEditProfileOpen(true);
   }
@@ -78,8 +92,9 @@ export function CreatorDashboard() {
   function handleProfileUpdated(updatedProfile: Profile) {
     queryClient.setQueryData(
       profileQueryKey(updatedProfile.username),
-      updatedProfile
+      { ...updatedProfile, counts: activeProfile?.counts ?? updatedProfile.counts }
     );
+    void auth.refreshAccount();
     setIsEditProfileOpen(false);
     setIsEditProfilePictureOpen(false);
   }

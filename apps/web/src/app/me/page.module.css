@@ -519,3 +519,18 @@
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+@media (hover: none) {
+  .editAvatarButton {
+    opacity: 1;
+    top: auto;
+    height: 30%;
+    font-size: .68rem;
+    padding-bottom: 3px;
+  }
+}
+
+.profileActions { flex-wrap: wrap; }
+.form, .form label, .form input, .form textarea { min-width: 0; width: 100%; }
+.formFooter .error { color: var(--danger); overflow-wrap: anywhere; }
+.form small { color: var(--text-muted); }
