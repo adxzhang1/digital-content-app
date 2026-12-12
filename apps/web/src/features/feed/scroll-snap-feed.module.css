@@ -1,20 +1,27 @@
-.viewer {
-  height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
+html:has(.viewer) {
   overscroll-behavior-y: none;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
 }
 
-.viewer::-webkit-scrollbar {
+html:has(.viewer)::-webkit-scrollbar {
   display: none;
 }
 
+body:has(.viewer) {
+  background: #000;
+  overflow-x: clip;
+}
+
+/* Toolbar movement must not shift the snap offsets of later posts. */
 .item {
-  position: relative;
-  height: 100%;
-  overflow: clip;
+  height: 100lvh;
+  /* Keep the snap area within the viewport even with the toolbar open. */
+  scroll-margin-bottom: calc(100svh - 100lvh);
   scroll-snap-align: start;
   scroll-snap-stop: always;
+}
+
+.item:last-child {
+  height: 100dvh;
 }

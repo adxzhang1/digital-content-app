@@ -1,12 +1,13 @@
 .viewer {
   background: #000000;
-  inset: 0;
-  position: fixed;
+  position: relative;
   z-index: 20;
 }
 
 .feedItem {
-  height: 100%;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
   overflow: hidden;
   width: 100%;
 }

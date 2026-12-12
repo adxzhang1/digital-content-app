@@ -30,42 +30,43 @@ export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
     () => Math.max(0, items.findIndex((item) => item.id === activeItemId)),
     [activeItemId, items],
   );
-  const heightRef = useRef(0);
 
-  const alignActiveItem = useEffectEvent((feed: HTMLDivElement) => {
-    heightRef.current = feed.clientHeight;
-    feed.scrollTop = activeIndex * heightRef.current;
+  const alignActiveItem = useEffectEvent((height: number) => {
+    window.scrollTo({ top: activeIndex * height, behavior: "instant" });
+  });
+
+  const updateActiveItem = useEffectEvent((first: Element, height: number) => {
+    const index = Math.round(window.scrollY / height);
+    const item = items[index];
+    if (!item || index === activeIndex) return;
+
+    // A rotation can dispatch scroll before the resize observer runs.
+    if (first.getBoundingClientRect().height === height) onActiveItemChange(item);
   });
 
   useLayoutEffect(() => {
-    const feed = feedRef.current;
-    if (!feed) return;
+    const first = feedRef.current?.firstElementChild;
+    if (!first) return;
 
-    alignActiveItem(feed);
-    const resize = new ResizeObserver(() => {
-      if (feed.clientHeight !== heightRef.current) alignActiveItem(feed);
+    let height = first.getBoundingClientRect().height;
+    alignActiveItem(height);
+
+    const onScroll = () => updateActiveItem(first, height);
+    const resize = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.height === height) return;
+      height = entry.contentRect.height;
+      alignActiveItem(height);
     });
-    resize.observe(feed);
-    return () => resize.disconnect();
+    resize.observe(first);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
-  function handleScroll() {
-    const feed = feedRef.current;
-    const height = heightRef.current;
-    if (!feed || !height || feed.clientHeight !== height) return;
-
-    const index = Math.round(feed.scrollTop / height);
-    const item = items[index];
-    if (item && index !== activeIndex) onActiveItemChange(item);
-  }
-
   return (
-    <div
-      aria-label={ariaLabel}
-      className={styles.viewer}
-      onScroll={handleScroll}
-      ref={feedRef}
-    >
+    <div aria-label={ariaLabel} className={styles.viewer} ref={feedRef}>
       {items.map((item, index) => (
         <div className={styles.item} inert={index !== activeIndex} key={item.id}>
           {Math.abs(index - activeIndex) <= VIRTUAL_WINDOW_RADIUS &&
