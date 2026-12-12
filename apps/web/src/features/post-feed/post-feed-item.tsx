@@ -188,7 +188,7 @@ export const PostFeedItem = memo(function PostFeedItem({
   postError,
 }: PostFeedItemProps) {
   const ownerPost =
-    canManagePost && "media" in post ? post : null;
+    isActive && canManagePost && "media" in post ? post : null;
 
   return (
     <section className={styles.feedItem}>

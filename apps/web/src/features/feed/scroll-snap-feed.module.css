@@ -1,36 +1,57 @@
-.viewer {
-  height: 100dvh;
-  overflow-x: hidden;
-  overflow-y: auto;
+/* Only this route owns document snapping. Keep the browser's root scroller. */
+html:has(.viewer) {
+  background: #000;
   overscroll-behavior-y: none;
-  position: relative;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
 }
 
-.viewer::-webkit-scrollbar {
+html:has(.viewer)::-webkit-scrollbar {
   display: none;
 }
 
+body:has(.viewer) {
+  background: #000;
+  overflow-x: clip;
+}
+
+.viewer {
+  overflow: clip;
+  position: relative;
+}
+
+/* Keep snap offsets stable when Safari's bars change the visible height.
+   The last post ends at the visible viewport with no extra scroll range. */
 .snapItem {
+  height: 100lvh;
+}
+
+.snapItem:last-child {
   height: 100dvh;
+}
+
+/* A target taller than the smallest viewport can scroll within a single post. */
+.snapItem > div {
+  height: 100svh;
   scroll-snap-align: start;
   scroll-snap-stop: always;
 }
 
-.virtualLayer {
-  left: 0;
-  pointer-events: none;
+.item {
+  contain: strict;
+  height: 100lvh;
+  inset-inline: 0;
+  top: var(--post-top);
+  overflow: clip;
   position: absolute;
-  top: 0;
-  width: 100%;
 }
 
-.item {
+.track:not([data-between-posts]) ~ .item[inert] {
+  visibility: hidden;
+}
+
+.track:not([data-between-posts]) ~ .item:not([inert]) {
+  position: fixed;
+  top: 0;
   height: 100dvh;
-  left: 0;
-  overflow: hidden;
-  pointer-events: auto;
-  position: absolute;
-  width: 100%;
 }

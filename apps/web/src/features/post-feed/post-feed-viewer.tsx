@@ -259,28 +259,26 @@ export function PostFeedViewer({
 
   return (
     <main aria-label="Feed" className={styles.viewer}>
-      <div className={styles.feedShell}>
-        <PostMediaVideoManager
-          activeVideo={activeVideo}
-          isImageCover={isImageCover}
-        >
-          <ScrollSnapFeed
-            activeItemId={activePostId}
-            ariaLabel="Post feed"
-            items={feedPosts}
-            onActiveItemChange={handleActivePostChange}
-            renderItem={renderFeedPost}
-          />
-        </PostMediaVideoManager>
-        <button
-          aria-label="Close post"
-          className={styles.closeButton}
-          onClick={onClose}
-          type="button"
-        >
-          ×
-        </button>
-      </div>
+      <PostMediaVideoManager
+        activeVideo={activeVideo}
+        isImageCover={isImageCover}
+      >
+        <ScrollSnapFeed
+          activeItemId={activePostId}
+          ariaLabel="Post feed"
+          items={feedPosts}
+          onActiveItemChange={handleActivePostChange}
+          renderItem={renderFeedPost}
+        />
+      </PostMediaVideoManager>
+      <button
+        aria-label="Close post"
+        className={styles.closeButton}
+        onClick={onClose}
+        type="button"
+      >
+        ×
+      </button>
     </main>
   );
 }

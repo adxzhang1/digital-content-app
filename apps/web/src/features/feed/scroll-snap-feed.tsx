@@ -1,12 +1,10 @@
 "use client";
 
 import {
-  useCallback,
-  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import styles from "./scroll-snap-feed.module.css";
@@ -24,9 +22,7 @@ export type ScrollSnapFeedProps<TItem extends ScrollSnapFeedItem> = {
 };
 
 const VIRTUAL_WINDOW_RADIUS = 1;
-
-const clampIndex = (index: number, length: number) =>
-  length <= 0 ? 0 : Math.min(length - 1, Math.max(0, index));
+const SCROLL_IDLE_MS = 100;
 
 export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
   activeItemId,
@@ -36,151 +32,124 @@ export function ScrollSnapFeed<TItem extends ScrollSnapFeedItem>({
   renderItem,
 }: ScrollSnapFeedProps<TItem>) {
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const scrollFrameRef = useRef<number | null>(null);
-  const feedHeightRef = useRef(0);
-  const initialItemIndex = Math.max(
-    0,
-    items.findIndex((item) => item.id === activeItemId)
+  const activeIndex = useMemo(
+    () => Math.max(0, items.findIndex((item) => item.id === activeItemId)),
+    [activeItemId, items],
   );
-  const clampedActiveIndexRef = useRef(initialItemIndex);
-  const [activeIndex, setActiveIndex] = useState(initialItemIndex);
-  const [feedHeight, setFeedHeight] = useState(0);
-  const clampedActiveIndex = clampIndex(activeIndex, items.length);
-  const contentHeight =
-    feedHeight > 0 ? `${items.length * feedHeight}px` : "100dvh";
-  const virtualItems = useMemo(() => {
-    const startIndex =
-      feedHeight > 0
-        ? clampIndex(clampedActiveIndex - VIRTUAL_WINDOW_RADIUS, items.length)
-        : clampedActiveIndex;
-    const endIndex =
-      feedHeight > 0
-        ? clampIndex(clampedActiveIndex + VIRTUAL_WINDOW_RADIUS, items.length)
-        : clampedActiveIndex;
-
-    return items
-      .slice(startIndex, endIndex + 1)
-      .map((item, offset) => ({ index: startIndex + offset, item }));
-  }, [clampedActiveIndex, feedHeight, items]);
+  const start = Math.max(0, activeIndex - VIRTUAL_WINDOW_RADIUS);
+  const visible = items.slice(start, activeIndex + VIRTUAL_WINDOW_RADIUS + 1);
   const snapItems = useMemo(
-    () =>
-      items.map((item) => (
-        <div aria-hidden="true" className={styles.snapItem} key={item.id} />
-      )),
-    [items]
+    () => items.map(item => (
+      <div aria-hidden="true" className={styles.snapItem} key={item.id}>
+        <div />
+      </div>
+    )),
+    [items],
   );
 
-  const clearScrollFrame = useCallback(() => {
-    if (scrollFrameRef.current !== null) {
-      window.cancelAnimationFrame(scrollFrameRef.current);
-      scrollFrameRef.current = null;
-    }
-  }, []);
-
-  const setActiveItemIndex = useCallback(
-    (index: number) => {
-      const nextIndex = clampIndex(index, items.length);
-      const nextItem = items[nextIndex];
-
-      if (!nextItem) {
-        return;
-      }
-
-      clampedActiveIndexRef.current = nextIndex;
-      setActiveIndex((currentIndex) =>
-        currentIndex === nextIndex ? currentIndex : nextIndex
-      );
-
-      if (nextItem.id !== activeItemId) {
-        onActiveItemChange(nextItem);
-      }
-    },
-    [activeItemId, items, onActiveItemChange]
-  );
-
-  const updateActiveIndexFromScroll = useCallback(() => {
-    const feed = feedRef.current;
-
-    if (!feed || feedHeight <= 0) {
-      return;
-    }
-
-    if (Math.abs(feed.getBoundingClientRect().height - feedHeight) > 0.5) {
-      return;
-    }
-
-    setActiveItemIndex(Math.round(feed.scrollTop / feedHeight));
-  }, [feedHeight, setActiveItemIndex]);
-
-  useEffect(() => {
-    clampedActiveIndexRef.current = clampedActiveIndex;
-  }, [clampedActiveIndex]);
+  const alignCurrentPost = useEffectEvent((height: number) => {
+    window.scrollTo({ top: activeIndex * height, behavior: "instant" });
+  });
+  const updateActivePost = useEffectEvent((index: number, height: number, first: Element) => {
+    const item = items[index];
+    if (!item || index === activeIndex) return;
+    // Rotation can dispatch scroll before ResizeObserver updates the stride.
+    if (first.getBoundingClientRect().height === height) onActiveItemChange(item);
+  });
 
   useLayoutEffect(() => {
     const feed = feedRef.current;
+    const first = feed?.firstElementChild;
+    if (!feed || !first || !first.nextElementSibling) return;
 
-    if (!feed) {
-      return;
-    }
+    // Toolbar movement leaves the large viewport height unchanged.
+    let height = first.getBoundingClientRect().height;
+    alignCurrentPost(height);
+    let rotationFrame = 0;
+    let betweenPosts = false;
+    let pinnedIndex = Math.round(window.scrollY / height);
+    let previousDistance = 0;
+    let settleTimer: number | undefined;
+    let touching = false;
 
-    const updateFeedHeight = () => {
-      const nextFeedHeight = feed.getBoundingClientRect().height;
-
-      if (feedHeightRef.current === nextFeedHeight) {
-        return;
+    // Safari continues drifting behind translucent bars after momentum stops.
+    // Pin the visible row without writing scrollTop or remounting its media.
+    const pin = () => {
+      if (touching || !betweenPosts) return;
+      pinnedIndex = Math.round(window.scrollY / height);
+      betweenPosts = false;
+      feed.removeAttribute("data-between-posts");
+    };
+    const schedulePin = () => {
+      clearTimeout(settleTimer);
+      if (!touching && betweenPosts) {
+        settleTimer = window.setTimeout(pin, SCROLL_IDLE_MS);
       }
-
-      feedHeightRef.current = nextFeedHeight;
-      clearScrollFrame();
-      feed.scrollTop = clampedActiveIndexRef.current * nextFeedHeight;
-      setFeedHeight(nextFeedHeight);
     };
-    const resizeObserver = new ResizeObserver(updateFeedHeight);
-
-    updateFeedHeight();
-    resizeObserver.observe(feed);
-
-    return () => {
-      resizeObserver.disconnect();
+    const onTouch = (event: TouchEvent) => {
+      touching = event.touches.length > 0;
+      schedulePin();
     };
-  }, [clearScrollFrame]);
-
-  useEffect(() => {
-    return () => {
-      clearScrollFrame();
+    const onScroll = () => {
+      if (rotationFrame) return;
+      const offset = window.scrollY;
+      const index = Math.round(offset / height);
+      const distance = Math.abs(offset - index * height);
+      // Once pinned, further motion toward that same snap point is invisible.
+      const departing = touching || index !== pinnedIndex || distance > previousDistance + 1;
+      previousDistance = distance;
+      if (distance <= 1) {
+        pin();
+      } else if (!betweenPosts && departing) {
+        betweenPosts = true;
+        feed.setAttribute("data-between-posts", "");
+      }
+      schedulePin();
+      updateActivePost(index, height, first);
     };
-  }, [clearScrollFrame]);
-
-  function handleScroll() {
-    clearScrollFrame();
-
-    scrollFrameRef.current = window.requestAnimationFrame(() => {
-      scrollFrameRef.current = null;
-      updateActiveIndexFromScroll();
+    const resize = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.height;
+      if (!next || next === height) return;
+      height = next;
+      // Safari restores its own offset during rotation. Align after layout.
+      cancelAnimationFrame(rotationFrame);
+      rotationFrame = requestAnimationFrame(() => {
+        alignCurrentPost(height);
+        rotationFrame = 0;
+        onScroll();
+      });
     });
-  }
+    resize.observe(first);
+    const events = new AbortController();
+    const options = { passive: true, signal: events.signal };
+    window.addEventListener("scroll", onScroll, options);
+    window.addEventListener("touchstart", onTouch, options);
+    window.addEventListener("touchend", onTouch, options);
+    window.addEventListener("touchcancel", onTouch, options);
+    return () => {
+      cancelAnimationFrame(rotationFrame);
+      resize.disconnect();
+      clearTimeout(settleTimer);
+      events.abort();
+    };
+  }, []);
 
   return (
-    <div
-      aria-label={ariaLabel}
-      className={styles.viewer}
-      onScroll={handleScroll}
-      ref={feedRef}
-    >
-      <div className={styles.snapTrack}>{snapItems}</div>
-      <div className={styles.virtualLayer} style={{ height: contentHeight }}>
-        {virtualItems.map(({ index, item }) => {
-          const itemStyle = {
-            top: feedHeight > 0 ? `${index * feedHeight}px` : "0",
-          } satisfies CSSProperties;
-
-          return (
-            <div className={styles.item} key={item.id} style={itemStyle}>
-              {renderItem(item, { isActive: index === clampedActiveIndex })}
-            </div>
-          );
-        })}
-      </div>
+    <div aria-label={ariaLabel} className={styles.viewer}>
+      <div className={styles.track} ref={feedRef}>{snapItems}</div>
+      {visible.map((item, offset) => {
+        const index = start + offset;
+        return (
+          <div
+            inert={index !== activeIndex}
+            className={styles.item}
+            key={item.id}
+            style={{ "--post-top": `${index * 100}lvh` } as CSSProperties}
+          >
+            {renderItem(item, { isActive: index === activeIndex })}
+          </div>
+        );
+      })}
     </div>
   );
 }

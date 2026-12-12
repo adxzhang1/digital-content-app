@@ -1,4 +1,10 @@
+import type { Viewport } from "next";
 import { PostFeedPage } from "./post-feed-page";
+
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#000000",
+};
 
 type PostFeedRouteProps = {
   params: Promise<{
