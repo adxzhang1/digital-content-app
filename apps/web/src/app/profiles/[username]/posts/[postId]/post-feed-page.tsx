@@ -142,15 +142,12 @@ export function PostFeedPage({
   }
 
   return (
-    <>
-      <div className={styles.scrollSurface} aria-hidden="true" />
-      <PostFeedViewer
-        initialPostId={initialPostId}
-        onActivePostChange={handleActivePostChange}
-        onClose={closeFeed}
-        onPostDeleted={removePost}
-        posts={feedPosts}
-      />
-    </>
+    <PostFeedViewer
+      initialPostId={initialPostId}
+      onActivePostChange={handleActivePostChange}
+      onClose={closeFeed}
+      onPostDeleted={removePost}
+      posts={feedPosts}
+    />
   );
 }

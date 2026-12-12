@@ -2,6 +2,7 @@
   height: 100dvh;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: none;
   position: relative;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
