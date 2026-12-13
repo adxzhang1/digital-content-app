@@ -9,7 +9,7 @@ type ScrollSnapFeedProps<TItem> = {
   activeIndex: number;
   ariaLabel: string;
   items: TItem[];
-  renderRadius: number;
+  renderWindow: { behind: number; ahead: number };
   onActiveItemChange: (item: TItem) => void;
   renderItem: (item: TItem, isActive: boolean) => ReactNode;
 };
@@ -18,7 +18,7 @@ export function ScrollSnapFeed<TItem extends { postId: string }>({
   activeIndex,
   ariaLabel,
   items,
-  renderRadius,
+  renderWindow,
   onActiveItemChange,
   renderItem,
 }: ScrollSnapFeedProps<TItem>) {
@@ -42,10 +42,12 @@ export function ScrollSnapFeed<TItem extends { postId: string }>({
   return (
     <div aria-label={ariaLabel} className={styles.viewer} ref={feedRef}>
       {items.map((item, index) => {
-        const isActive = index === activeIndex;
+        const offset = index - activeIndex;
+        const isActive = offset === 0;
+        const mounted = offset >= -renderWindow.behind && offset <= renderWindow.ahead;
         return (
           <div className={styles.item} inert={!isActive} key={item.postId}>
-            {Math.abs(index - activeIndex) <= renderRadius && renderItem(item, isActive)}
+            {mounted && renderItem(item, isActive)}
           </div>
         );
       })}

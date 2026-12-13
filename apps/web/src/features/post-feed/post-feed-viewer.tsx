@@ -27,7 +27,7 @@ import type {
   ProfilePostSummary,
 } from "@/features/profile/profile-data";
 
-import { previewQueries, previewRadius } from "./preview-window";
+import { previewQueries, previewWindow } from "./preview-window";
 
 type PostFeedViewerProps = {
   initialPostId: string;
@@ -236,7 +236,7 @@ export function PostFeedViewer({
           activeIndex={activeIndex}
           ariaLabel="Post feed"
           items={posts}
-          renderRadius={previewRadius}
+          renderWindow={previewWindow}
           onActiveItemChange={handleActivePostChange}
           renderItem={renderFeedPost}
         />

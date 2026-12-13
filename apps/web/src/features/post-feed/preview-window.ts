@@ -1,7 +1,6 @@
 import type { ProfilePostSummary } from "../profile/profile-data";
 
-// Give each preview two full swipes to load before it enters the viewport.
-export const previewRadius = 3;
+export const previewWindow = { behind: 1, ahead: 2 } as const;
 
 // Nearby videos also need their manifest. Farther rows can use just the
 // summary image unless it is missing or expired. Visit nearest rows first.
@@ -12,18 +11,20 @@ export function previewQueries<T extends ProfilePostSummary>(
 ) {
   const queries: { post: T; fetchDetail: boolean }[] = [];
   if (active < 0 || active >= posts.length) return queries;
-  for (let distance = 1; distance <= previewRadius; distance++) {
-    for (const index of [active - distance, active + distance]) {
-      const post = posts[index];
-      if (!post) continue;
-      const preview = post.thumbnail;
-      const needsPreview = !preview?.url || expired(preview.url);
-      if (distance === 1 || needsPreview) {
-        queries.push({
-          post,
-          fetchDetail: needsPreview || preview?.type === "VIDEO",
-        });
-      }
+  const start = Math.max(0, active - previewWindow.behind);
+  const end = Math.min(posts.length - 1, active + previewWindow.ahead);
+  for (let index = start; index <= end; index++) {
+    if (index === active) continue;
+    const distance = Math.abs(index - active);
+    const post = posts[index];
+    if (!post) continue;
+    const preview = post.thumbnail;
+    const needsPreview = !preview?.url || expired(preview.url);
+    if (distance === 1 || needsPreview) {
+      queries.push({
+        post,
+        fetchDetail: needsPreview || preview?.type === "VIDEO",
+      });
     }
   }
   return queries;

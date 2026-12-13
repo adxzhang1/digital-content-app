@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   previewQueries,
-  previewRadius,
+  previewWindow,
 } from "../src/features/post-feed/preview-window.ts";
 
 const posts = Array.from({ length: 12 }, (_, index) => ({
@@ -11,28 +11,34 @@ const posts = Array.from({ length: 12 }, (_, index) => ({
 }));
 const expired = (url) => url === "expired";
 
-test("keep previews across two quick swipes and a reversal without opening more streams", () => {
+test("preload two ahead and one behind, including after reversing direction", () => {
+  const missing = posts.map((post) => ({ ...post, thumbnail: null }));
+  assert.deepEqual(previewWindow, { ahead: 2, behind: 1 });
   for (const active of [4, 5, 6, 5]) {
-    assert.ok(active - previewRadius <= 3 && active + previewRadius >= 7);
-    const queries = previewQueries(posts, active, expired);
     assert.deepEqual(
-      queries.map((q) => q.post.postId),
+      previewQueries(missing, active, expired).map((q) => q.post.postId),
+      [active - 1, active + 1, active + 2],
+    );
+    assert.deepEqual(
+      previewQueries(posts, active, expired).map((q) => q.post.postId),
       [active - 1, active + 1],
     );
   }
-  assert.equal(previewRadius, 3);
 });
 
-test("refresh missing and expired previews early, but skip valid distant images and out-of-window posts", () => {
+test("refresh expired previews within the window and clamp at feed boundaries", () => {
   const feed = posts.slice();
   feed[1] = { postId: 1, thumbnail: { type: "IMAGE", url: "valid" } };
-  feed[2] = { postId: 2, thumbnail: null };
-  feed[3] = { postId: 3, thumbnail: { url: "expired" } };
-  feed[4] = { postId: 4, thumbnail: null };
+  feed[2] = { postId: 2, thumbnail: { url: "expired" } };
+  feed[3] = { postId: 3, thumbnail: null };
   const queries = previewQueries(feed, 0, expired);
   assert.deepEqual(
     queries.filter((q) => q.fetchDetail).map((q) => q.post.postId),
-    [2, 3],
+    [2],
+  );
+  assert.deepEqual(
+    previewQueries(feed, 11, expired).map((q) => q.post.postId),
+    [10],
   );
   assert.deepEqual(previewQueries(feed, -1, expired), []);
 });
