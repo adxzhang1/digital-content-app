@@ -9,6 +9,7 @@ import {
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
+import type { GridPreview } from "../lib/grid-preview.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
@@ -21,6 +22,7 @@ const mediaSigningConfig = getMediaSigningConfig();
 type RawPost = Record<string, unknown>;
 
 type RawMedia = {
+  gridPreview?: GridPreview;
   mediaId?: unknown;
   position?: unknown;
   type?: unknown;
@@ -39,7 +41,8 @@ const toThumbnailResponse = async (media: unknown) => {
     (left, right) => Number(left.position ?? 0) - Number(right.position ?? 0)
   )[0];
 
-  const thumbnailKey = thumbnail?.thumbnailKey ?? thumbnail?.processedKey;
+  const preview = thumbnail?.gridPreview;
+  const thumbnailKey = preview?.key ?? thumbnail?.thumbnailKey ?? thumbnail?.processedKey;
 
   if (!thumbnailKey) {
     return null;
@@ -50,8 +53,8 @@ const toThumbnailResponse = async (media: unknown) => {
     position: Number(thumbnail.position ?? 0),
     type: String(thumbnail.type ?? "IMAGE"),
     url: await getSignedProcessedMediaUrl(mediaSigningConfig, thumbnailKey),
-    width: Number(thumbnail.width ?? 0),
-    height: Number(thumbnail.height ?? 0)
+    width: Number(preview?.width ?? thumbnail.width ?? 0),
+    height: Number(preview?.height ?? thumbnail.height ?? 0)
   };
 };
 

@@ -22,6 +22,7 @@ const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
 
 type PostMedia = {
+  gridPreview?: { key?: unknown };
   hlsPrefix?: unknown;
   originalKey?: unknown;
   playlistKey?: unknown;
@@ -44,6 +45,7 @@ const getPostMediaKeys = (media: unknown) => {
           item.processedKey,
           item.playlistKey,
           item.thumbnailKey,
+          item.gridPreview?.key,
         ])
         .filter((key): key is string => typeof key === "string" && key.length > 0)
     )

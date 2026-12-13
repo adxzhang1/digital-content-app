@@ -309,10 +309,6 @@ export class ApplicationStack extends cdk.Stack {
       "GetPostStatusHandler",
       "handlers/get-post-status.ts"
     );
-    const completePostVideoProcessingHandler = createHandler(
-      "CompletePostVideoProcessingHandler",
-      "handlers/complete-post-video-processing.ts"
-    );
     const getProfileHandler = createHandler(
       "GetProfileHandler",
       "handlers/get-profile.ts"
@@ -345,15 +341,10 @@ export class ApplicationStack extends cdk.Stack {
       "GetSubscriptionsHandler",
       "handlers/get-subscriptions.ts"
     );
-    const processPostMediaHandler = new NodejsFunction(
-      this,
-      "ProcessPostMediaHandler",
-      {
+    const createMediaWorker = (id: string, entry: string) =>
+      new NodejsFunction(this, id, {
         runtime: Runtime.NODEJS_22_X,
-        entry: path.join(
-          __dirname,
-          "../../packages/backend/src/handlers/process-post-media.ts"
-        ),
+        entry: path.join(__dirname, "../../packages/backend/src/handlers", entry),
         handler: "handler",
         memorySize: 1024,
         timeout: cdk.Duration.minutes(5),
@@ -363,27 +354,15 @@ export class ApplicationStack extends cdk.Stack {
           sourceMap: true,
           nodeModules: ["sharp"]
         }
-      }
+      });
+    const processPostMediaHandler = createMediaWorker(
+      "ProcessPostMediaHandler", "process-post-media.ts"
     );
-    const processProfilePictureHandler = new NodejsFunction(
-      this,
-      "ProcessProfilePictureHandler",
-      {
-        runtime: Runtime.NODEJS_22_X,
-        entry: path.join(
-          __dirname,
-          "../../packages/backend/src/handlers/process-profile-picture.ts"
-        ),
-        handler: "handler",
-        memorySize: 1024,
-        timeout: cdk.Duration.minutes(5),
-        bundling: {
-          forceDockerBundling: true,
-          minify: true,
-          sourceMap: true,
-          nodeModules: ["sharp"]
-        }
-      }
+    const processProfilePictureHandler = createMediaWorker(
+      "ProcessProfilePictureHandler", "process-profile-picture.ts"
+    );
+    const completePostVideoProcessingHandler = createMediaWorker(
+      "CompletePostVideoProcessingHandler", "complete-post-video-processing.ts"
     );
 
     createPostUploadHandler.addEnvironment(
@@ -504,6 +483,10 @@ export class ApplicationStack extends cdk.Stack {
       mediaConvertRole.roleArn
     );
     completePostVideoProcessingHandler.addEnvironment(
+      "MEDIA_BUCKET_NAME",
+      mediaBucket.bucketName
+    );
+    completePostVideoProcessingHandler.addEnvironment(
       "POSTS_TABLE_NAME",
       postsTable.tableName
     );
@@ -602,6 +585,8 @@ export class ApplicationStack extends cdk.Stack {
     mediaSigningPrivateKeyParameter.grantRead(getProfilePostsHandler);
     mediaSigningPrivateKeyParameter.grantRead(getPostDetailHandler);
     mediaBucket.grantReadWrite(processPostMediaHandler);
+    mediaBucket.grantRead(completePostVideoProcessingHandler, "posts/processed/*/thumbnail.0000000.jpg");
+    mediaBucket.grantPut(completePostVideoProcessingHandler, "posts/processed/*-grid.webp");
     mediaBucket.grantReadWrite(processProfilePictureHandler);
     processPostMediaHandler.addToRolePolicy(
       new PolicyStatement({

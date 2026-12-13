@@ -21,6 +21,7 @@ import {
 } from "@aws-sdk/client-mediaconvert";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import sharp from "sharp";
+import { saveGridPreview } from "../lib/grid-preview.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { mediaConvertClient } from "../lib/mediaconvert.js";
@@ -337,7 +338,7 @@ async function processImages(
   const postId = String(post.postId);
   const profileId = String(post.profileId);
   const processedMedia = await Promise.all(
-    media.map(async (item) => {
+    media.map(async (item, index) => {
       const original = await s3Client.send(
         new GetObjectCommand({
           Bucket: mediaBucketName,
@@ -368,9 +369,14 @@ async function processImages(
         })
       );
 
+      const gridPreview = index === 0
+        ? await saveGridPreview(mediaBucketName, processedKey, processed.data)
+        : undefined;
+
       return {
         ...item,
         processedKey,
+        gridPreview,
         width: processed.info.width,
         height: processed.info.height
       };

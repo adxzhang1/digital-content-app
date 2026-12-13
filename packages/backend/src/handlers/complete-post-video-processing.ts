@@ -1,8 +1,12 @@
 import type { EventBridgeEvent } from "aws-lambda";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { saveGridPreview } from "../lib/grid-preview.js";
+import { s3Client } from "../lib/s3.js";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 
+const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 
 type MediaConvertJobDetail = {
@@ -20,6 +24,7 @@ async function getPost(postId: string) {
   const result = await documentClient.send(
     new GetCommand({
       TableName: postsTableName,
+      ConsistentRead: true,
       Key: {
         PK: `POST#${postId}`,
         SK: "METADATA"
@@ -33,8 +38,24 @@ async function getPost(postId: string) {
 async function markPostReady(postId: string) {
   const post = await getPost(postId);
 
-  if (!post) {
-    return;
+  if (post?.status !== "PROCESSING") return;
+
+  const posterKey = post.media?.[0]?.thumbnailKey;
+  if (typeof posterKey !== "string") return;
+  const media = post.media;
+  try {
+    const poster = await s3Client.send(new GetObjectCommand({
+      Bucket: mediaBucketName,
+      Key: posterKey
+    }));
+    if (!poster.Body) throw new Error("Missing video poster.");
+    const gridPreview = await saveGridPreview(
+      mediaBucketName, posterKey, await poster.Body.transformToByteArray()
+    );
+    media[0] = { ...media[0], gridPreview };
+  } catch (error) {
+    // A usable video should still publish with its existing JPEG poster.
+    console.warn("Could not create video grid preview.", { postId, error });
   }
 
   const now = new Date().toISOString();
@@ -47,14 +68,16 @@ async function markPostReady(postId: string) {
         SK: "METADATA"
       },
       UpdateExpression:
-        "SET #status = :ready, updatedAt = :now, version = if_not_exists(version, :zero) + :one, GSI1PK = :profilePk, GSI1SK = :postSk",
+        "SET #media = :media, #status = :ready, updatedAt = :now, version = if_not_exists(version, :zero) + :one, GSI1PK = :profilePk, GSI1SK = :postSk",
       ConditionExpression: "#status = :processing",
       ExpressionAttributeNames: {
+        "#media": "media",
         "#status": "status"
       },
       ExpressionAttributeValues: {
         ":processing": "PROCESSING",
         ":ready": "READY",
+        ":media": media,
         ":now": now,
         ":zero": 0,
         ":one": 1,
