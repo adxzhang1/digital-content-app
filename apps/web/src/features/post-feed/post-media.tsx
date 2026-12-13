@@ -1,6 +1,6 @@
 import { isMediaExpired } from "@/features/profile/media-refresh";
 import { memo, useMemo } from "react";
-import { PostMediaImageLayer } from "./post-media-image-layer";
+import { MediaLoading, PostMediaImageLayer } from "./post-media-image-layer";
 import { VideoHost } from "./post-media-video-manager";
 import type {
   ProfilePostDetail,
@@ -48,7 +48,7 @@ export const PostMedia = memo(function PostMedia({
   );
 
   if (mediaItems.length === 0) {
-    return null;
+    return <MediaLoading />;
   }
 
   // Keep the preview in the same React subtree as details arrive and the

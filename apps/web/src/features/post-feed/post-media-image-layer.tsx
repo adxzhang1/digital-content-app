@@ -9,6 +9,16 @@ type PostMediaImageItem = {
   url?: string;
 };
 
+export function MediaLoading() {
+  return (
+    <div
+      className={styles.mediaLoading}
+      role="status"
+      aria-label="Loading media"
+    />
+  );
+}
+
 function PostMediaImage({
   isImageCover,
   preload,
@@ -24,39 +34,58 @@ function PostMediaImage({
   // browser cache. Start from that preview even when details arrived first.
   const [visible, setVisible] = useState(preview);
   const sources = imageSources(visible, url);
+  const [decoded, setDecoded] = useState<string>();
+  const [failed, setFailed] = useState<string>();
 
   const mediaClassName = isImageCover
     ? `${styles.mediaElement} ${styles.mediaElementCover}`
     : styles.mediaElement;
 
-  return sources.map((src, index) => (
-    <img
-      key={src}
-      alt=""
-      className={mediaClassName}
-      decoding="async"
-      draggable={false}
-      fetchPriority={preload ? "high" : "auto"}
-      loading="eager"
-      src={src}
-      style={index ? { position: "absolute", inset: 0, opacity: 0 } : undefined}
-      onLoad={async (event) => {
-        const image = event.currentTarget;
-        if (index) {
-          try {
-            await image.decode();
-          } catch {
-            return;
+  return (
+    <>
+      {!decoded &&
+        (failed && failed === sources[0] ? (
+          <p className={styles.videoError} role="alert">
+            Preview unavailable
+          </p>
+        ) : (
+          <MediaLoading />
+        ))}
+      {sources.map((src, index) => (
+        <img
+          key={src}
+          alt=""
+          className={mediaClassName}
+          decoding="async"
+          draggable={false}
+          fetchPriority={preload ? "high" : "auto"}
+          loading="eager"
+          src={src}
+          style={
+            index ? { position: "absolute", inset: 0, opacity: 0 } : undefined
           }
-        }
-        // A fast reversal may have removed this candidate while decoding.
-        if (image.isConnected) setVisible(src);
-      }}
-      onError={() => {
-        if (src === visible) setVisible(undefined);
-      }}
-    />
-  ));
+          onLoad={async (event) => {
+            const image = event.currentTarget;
+            try {
+              await image.decode();
+            } catch {
+              if (!image.naturalWidth) return;
+            }
+            // A fast reversal may have removed this candidate while decoding.
+            if (image.isConnected) {
+              setVisible(src);
+              setDecoded(src);
+            }
+          }}
+          onError={() => {
+            setFailed(src);
+            if (src === decoded) setDecoded(undefined);
+            if (src === visible) setVisible(undefined);
+          }}
+        />
+      ))}
+    </>
+  );
 }
 
 const PostMediaImageCarousel = memo(function PostMediaImageCarousel({

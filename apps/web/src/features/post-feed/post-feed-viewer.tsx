@@ -27,6 +27,8 @@ import type {
   ProfilePostSummary,
 } from "@/features/profile/profile-data";
 
+import { previewQueries, previewRadius } from "./preview-window";
+
 type PostFeedViewerProps = {
   initialPostId: string;
   onActivePostChange: (post: PostFeedPost) => void;
@@ -74,17 +76,11 @@ export function PostFeedViewer({
   });
   const activePostDetail = activePostDetailQuery.data ?? null;
 
-  // Observe just the adjacent rows so a refreshed preview can paint before
-  // the swipe. Ordinary images already have a usable URL in the summary.
-  const neighbors = [posts[activeIndex - 1], posts[activeIndex + 1]].filter(Boolean);
+  const neighbors = previewQueries(posts, activeIndex, isMediaExpired);
   const adjacent = useQueries({
-    queries: neighbors.map(post => ({
+    queries: neighbors.map(({ post, fetchDetail }) => ({
       ...postDetailQuery(post),
-      enabled: isAccountReady && (
-        post.thumbnail?.type === "VIDEO" ||
-        !post.thumbnail?.url ||
-        isMediaExpired(post.thumbnail.url)
-      ),
+      enabled: isAccountReady && fetchDetail,
       refetchOnMount: activePostRefreshOptions.refetchOnMount,
     })),
   });
@@ -199,7 +195,7 @@ export function PostFeedViewer({
   function renderFeedPost(post: PostFeedPost, isActive: boolean) {
     const detailPost = isActive
       ? activePostDetail
-      : adjacent[neighbors.indexOf(post)]?.data;
+      : adjacent[neighbors.findIndex(entry => entry.post === post)]?.data;
     const resolvedPost = detailPost ?? post;
     const canManagePost =
       detailPost && currentProfileId === detailPost.profileId;
@@ -240,6 +236,7 @@ export function PostFeedViewer({
           activeIndex={activeIndex}
           ariaLabel="Post feed"
           items={posts}
+          renderRadius={previewRadius}
           onActiveItemChange={handleActivePostChange}
           renderItem={renderFeedPost}
         />

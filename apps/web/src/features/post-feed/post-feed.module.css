@@ -19,6 +19,38 @@
   user-select: none;
 }
 
+.mediaLoading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #282634, #121218);
+  pointer-events: none;
+}
+
+.mediaLoading::after {
+  content: "";
+  width: 26px;
+  height: 26px;
+  border: 2px solid #ffffff40;
+  border-top-color: white;
+  border-radius: 50%;
+  opacity: 0;
+  animation: mediaWait 900ms linear 180ms infinite;
+}
+
+@keyframes mediaWait {
+  from { opacity: 1; transform: rotate(0); }
+  to { opacity: 1; transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaLoading::after {
+    animation: none;
+    opacity: 1;
+  }
+}
+
 .mediaElement {
   backface-visibility: hidden;
   display: block;
@@ -126,6 +158,11 @@
 
 .videoPauseIcon::after {
   right: 0;
+}
+
+.mediaStage:has(video.mediaElement:not(.videoHiddenUntilReady)) > .mediaLoading,
+.mediaStage:has(video.mediaElement:not(.videoHiddenUntilReady)) > .videoError {
+  display: none;
 }
 
 video.mediaElement {

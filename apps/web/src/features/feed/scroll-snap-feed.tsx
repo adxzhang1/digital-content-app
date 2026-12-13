@@ -9,6 +9,7 @@ type ScrollSnapFeedProps<TItem> = {
   activeIndex: number;
   ariaLabel: string;
   items: TItem[];
+  renderRadius: number;
   onActiveItemChange: (item: TItem) => void;
   renderItem: (item: TItem, isActive: boolean) => ReactNode;
 };
@@ -17,6 +18,7 @@ export function ScrollSnapFeed<TItem extends { postId: string }>({
   activeIndex,
   ariaLabel,
   items,
+  renderRadius,
   onActiveItemChange,
   renderItem,
 }: ScrollSnapFeedProps<TItem>) {
@@ -36,14 +38,14 @@ export function ScrollSnapFeed<TItem extends { postId: string }>({
   }, [items]);
 
   // Keep native snap targets stationary through momentum and reversals.
-  // Only the current post and its neighbors need media mounted.
+  // Mount the preview window before those rows enter the viewport.
   return (
     <div aria-label={ariaLabel} className={styles.viewer} ref={feedRef}>
       {items.map((item, index) => {
         const isActive = index === activeIndex;
         return (
           <div className={styles.item} inert={!isActive} key={item.postId}>
-            {Math.abs(index - activeIndex) <= 1 && renderItem(item, isActive)}
+            {Math.abs(index - activeIndex) <= renderRadius && renderItem(item, isActive)}
           </div>
         );
       })}
