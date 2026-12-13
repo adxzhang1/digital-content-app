@@ -47,27 +47,34 @@ export async function getProfileByUsername(
   return getProfileById(profilesTableName, String(profileId));
 }
 
+type AvatarSize = "profile" | "small";
+
 const toProfilePictureResponse = async (
   profilePicture: unknown,
-  signingConfig: MediaSigningConfig
+  signingConfig: MediaSigningConfig,
+  size: AvatarSize
 ) => {
   if (!profilePicture || typeof profilePicture !== "object") {
     return undefined;
   }
 
-  const picture = profilePicture as Record<string, unknown>;
+  const picture = profilePicture as Record<string, unknown> & {
+    thumbnail?: { key: string; width: number; height: number };
+  };
+  const thumbnail = size === "small" ? picture.thumbnail : undefined;
 
   return {
     imageId: String(picture.imageId ?? ""),
-    url: await getSignedProcessedMediaUrl(signingConfig, picture.processedKey),
-    width: Number(picture.width ?? 0),
-    height: Number(picture.height ?? 0)
+    url: await getSignedProcessedMediaUrl(signingConfig, thumbnail?.key ?? picture.processedKey),
+    width: Number(thumbnail?.width ?? picture.width ?? 0),
+    height: Number(thumbnail?.height ?? picture.height ?? 0)
   };
 };
 
 export const toProfileResponse = async (
   profile: Record<string, unknown>,
-  signingConfig: MediaSigningConfig
+  signingConfig: MediaSigningConfig,
+  size: AvatarSize = "profile"
 ) => ({
   profileId: String(profile.profileId),
   userId: String(profile.userId),
@@ -75,5 +82,5 @@ export const toProfileResponse = async (
   displayName: String(profile.displayName),
   bio: String(profile.bio),
   counts: profile.counts as Record<string, unknown>,
-  image: await toProfilePictureResponse(profile.image, signingConfig)
+  image: await toProfilePictureResponse(profile.image, signingConfig, size)
 });

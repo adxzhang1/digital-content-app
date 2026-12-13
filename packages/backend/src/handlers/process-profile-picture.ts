@@ -25,6 +25,7 @@ type ProfilePicture = {
   originalKey: string;
   contentType: string;
   processedKey?: string;
+  thumbnail?: { key: string; width: number; height: number };
 };
 
 type S3Body = {
@@ -42,7 +43,11 @@ const getProfilePictureKeys = (image: unknown) => {
   const profilePicture = image as Partial<ProfilePicture>;
 
   return [
-    ...new Set([profilePicture.originalKey, profilePicture.processedKey].filter(
+    ...new Set([
+      profilePicture.originalKey,
+      profilePicture.processedKey,
+      profilePicture.thumbnail?.key
+    ].filter(
       (key): key is string => typeof key === "string" && key.length > 0
     ))
   ];
@@ -128,33 +133,37 @@ async function processProfilePicture(profileId: string, imageId: string) {
       throw new Error(`Original profile picture ${image.originalKey} is empty.`);
     }
 
-    const input = await streamToBuffer(original.Body);
-    const processed = await sharp(input)
-      .rotate()
-      .resize({
-        width: 512,
-        height: 512,
-        fit: "cover"
-      })
-      .jpeg({ quality: 85 })
-      .toBuffer({ resolveWithObject: true });
-    const processedKey = `profiles/processed/${profileId}/${imageId}.jpg`;
+    const source = sharp(await streamToBuffer(original.Body));
+    const { width, height } = await source.metadata();
+    const size = Math.min(width, height, 320);
+    const saveSquare = async (edge: number, quality: number) => {
+      const data = await source.clone()
+        .rotate()
+        .resize(edge, edge, { fit: "cover" })
+        .webp({ quality })
+        .toBuffer();
+      const key = `profiles/processed/${profileId}/${imageId}-${edge}.webp`;
+      await s3Client.send(
+        new PutObjectCommand({
+          Bucket: mediaBucketName,
+          Key: key,
+          Body: data,
+          ContentType: "image/webp"
+        })
+      );
+      return { key, width: edge, height: edge };
+    };
+
+    const main = await saveSquare(size, 82);
+    const thumbnail = size > 160 ? await saveSquare(160, 76) : main;
     const updatedAt = new Date().toISOString();
     const profilePicture = {
       imageId,
-      processedKey,
-      width: processed.info.width,
-      height: processed.info.height
+      processedKey: main.key,
+      width: main.width,
+      height: main.height,
+      thumbnail
     };
-
-    await s3Client.send(
-      new PutObjectCommand({
-        Bucket: mediaBucketName,
-        Key: processedKey,
-        Body: processed.data,
-        ContentType: "image/jpeg"
-      })
-    );
 
     const profileResult = await documentClient.send(
       new GetCommand({
@@ -183,19 +192,22 @@ async function processProfilePicture(profileId: string, imageId: string) {
                   [
                     "SET #status = :ready,",
                     "processedKey = :processedKey,",
+                    "#thumbnail = :thumbnail,",
                     "width = :width,",
                     "height = :height,",
                     "updatedAt = :updatedAt"
                   ].join(" "),
                 ExpressionAttributeNames: {
+                  "#thumbnail": "thumbnail",
                   "#status": "status"
                 },
                 ExpressionAttributeValues: {
                   ":processing": "PROCESSING",
                   ":ready": "READY",
-                  ":processedKey": processedKey,
-                  ":width": processed.info.width,
-                  ":height": processed.info.height,
+                  ":processedKey": main.key,
+                  ":thumbnail": thumbnail,
+                  ":width": main.width,
+                  ":height": main.height,
                   ":updatedAt": updatedAt
                 }
               }

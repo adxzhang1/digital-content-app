@@ -142,7 +142,7 @@ export async function handler(
       .filter(
         (profile): profile is Record<string, unknown> => Boolean(profile)
       )
-      .map((profile) => toProfileResponse(profile, signingConfig))
+      .map((profile) => toProfileResponse(profile, signingConfig, "small"))
   );
 
   return json(200, {
