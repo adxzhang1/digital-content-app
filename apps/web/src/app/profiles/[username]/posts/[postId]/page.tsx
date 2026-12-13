@@ -1,8 +1,8 @@
-import type { Viewport } from "next";
+import { profileViewport } from "../../../profile-viewport";
 import { PostFeedPage } from "./post-feed-page";
 
-export const viewport: Viewport = {
-  viewportFit: "cover",
+export const viewport = {
+  ...profileViewport,
   themeColor: "#000000",
 };
 

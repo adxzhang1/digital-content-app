@@ -1,13 +1,13 @@
-import { TopNav } from "../top-nav";
+import { ProfileLayout } from "../profiles/profile-layout";
+import { profileViewport } from "../profiles/profile-viewport";
 import { CreatorDashboard } from "./creator-dashboard";
-import styles from "./page.module.css";
+
+export const viewport = profileViewport;
 
 export default function MePage() {
   return (
-    <main className={styles.page}>
-      <TopNav />
-
+    <ProfileLayout>
       <CreatorDashboard />
-    </main>
+    </ProfileLayout>
   );
 }

@@ -1,0 +1,139 @@
+.page {
+  background: var(--background);
+  color: var(--foreground);
+  margin-left: env(safe-area-inset-left);
+  margin-right: env(safe-area-inset-right);
+  min-height: 100dvh;
+  padding: 0 20px 56px;
+}
+
+.content {
+  margin: 0 auto;
+  max-width: 935px;
+}
+
+.profile {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  column-gap: 44px;
+  grid-template-areas:
+    "avatar main"
+    "avatar bio";
+  grid-template-columns: 170px 1fr;
+  row-gap: 6px;
+  padding: 34px 0 42px;
+}
+
+.avatarColumn {
+  display: flex;
+  grid-area: avatar;
+  justify-content: center;
+}
+
+.avatar {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  align-items: center;
+  box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--border);
+  color: var(--accent);
+  display: flex;
+  font-size: 2rem;
+  font-weight: 700;
+  justify-content: center;
+  height: 154px;
+  overflow: hidden;
+  position: relative;
+  width: 154px;
+}
+
+.avatar img {
+  display: block;
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}
+
+.profileMain {
+  display: grid;
+  gap: 12px;
+  grid-area: main;
+  min-width: 0;
+}
+
+.profileMain h1 {
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+
+.counts {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.counts div {
+  display: flex;
+  gap: 5px;
+}
+
+.counts dd {
+  font-weight: 800;
+}
+
+.counts dt {
+  color: var(--text-muted);
+}
+
+.bio {
+  display: grid;
+  gap: 4px;
+  grid-area: bio;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  max-width: 560px;
+}
+
+.bio p {
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 0 0 40px;
+  }
+
+  .profile {
+    gap: 20px;
+    grid-template-areas:
+      "avatar main"
+      "bio bio";
+    grid-template-columns: auto 1fr;
+    padding: 26px 20px;
+  }
+
+  .avatarColumn {
+    align-self: start;
+  }
+
+  .avatar {
+    height: 82px;
+    width: 82px;
+  }
+
+  .profileMain h1 {
+    font-size: 1.2rem;
+  }
+
+  .counts {
+    gap: 14px;
+  }
+
+  .counts div {
+    gap: 2px;
+  }
+}
