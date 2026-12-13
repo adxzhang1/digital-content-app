@@ -8,6 +8,7 @@ import type {
 } from "@/features/profile/profile-data";
 
 type PostMediaProps = {
+  thumbnail: ProfilePostSummary["thumbnail"];
   isActive: boolean;
   isImageCover: boolean;
   post: ProfilePostDetail | ProfilePostSummary;
@@ -28,6 +29,7 @@ const getPostMediaItems = (
 };
 
 export const PostMedia = memo(function PostMedia({
+  thumbnail,
   isActive,
   isImageCover,
   post,
@@ -38,29 +40,30 @@ export const PostMedia = memo(function PostMedia({
         id: item.mediaId,
         type: item.type,
         url: item.url,
+        preview: thumbnail?.mediaId === item.mediaId && !isMediaExpired(thumbnail.url)
+          ? thumbnail.url
+          : undefined,
       })),
-    [post]
+    [post, thumbnail]
   );
 
   if (mediaItems.length === 0) {
     return null;
   }
 
-  const images = (
-    <PostMediaImageLayer
-      isImageCover={isImageCover}
-      mediaItems={mediaItems}
-      preload={isActive}
-    />
-  );
-
-  if (!isActive || mediaItems.length !== 1 || mediaItems[0].type !== "VIDEO") {
-    return images;
-  }
-
+  // Keep the preview in the same React subtree as details arrive and the
+  // shared player moves. In particular, mount a carousel even for its preview.
   return (
-    <VideoHost postId={post.postId} mediaItemId={mediaItems[0].id}>
-      {images}
-    </VideoHost>
+    <>
+      <PostMediaImageLayer
+        carousel={post.mediaCount > 1 || mediaItems.length > 1}
+        isImageCover={isImageCover}
+        mediaItems={mediaItems}
+        preload={isActive}
+      />
+      {isActive && mediaItems[0].type === "VIDEO" && (
+        <VideoHost postId={post.postId} />
+      )}
+    </>
   );
 });

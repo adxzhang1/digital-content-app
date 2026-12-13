@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { activePostRefreshOptions } from "@/features/profile/media-refresh";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { activePostRefreshOptions, isMediaExpired } from "@/features/profile/media-refresh";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import {
   isAuthSessionReady,
@@ -74,14 +74,20 @@ export function PostFeedViewer({
   });
   const activePostDetail = activePostDetailQuery.data ?? null;
 
-  // Warm the signed stream URLs without starting a second player.
-  useEffect(() => {
-    if (!isAccountReady || activeIndex < 0) return;
-    for (const post of [posts[activeIndex - 1], posts[activeIndex + 1]]) {
-      if (post?.thumbnail?.type !== "VIDEO") continue;
-      void queryClient.prefetchQuery(postDetailQuery(post));
-    }
-  }, [activeIndex, isAccountReady, posts, queryClient]);
+  // Observe just the adjacent rows so a refreshed preview can paint before
+  // the swipe. Ordinary images already have a usable URL in the summary.
+  const neighbors = [posts[activeIndex - 1], posts[activeIndex + 1]].filter(Boolean);
+  const adjacent = useQueries({
+    queries: neighbors.map(post => ({
+      ...postDetailQuery(post),
+      enabled: isAccountReady && (
+        post.thumbnail?.type === "VIDEO" ||
+        !post.thumbnail?.url ||
+        isMediaExpired(post.thumbnail.url)
+      ),
+      refetchOnMount: activePostRefreshOptions.refetchOnMount,
+    })),
+  });
 
   const retriedImage = useRef(false);
   const { refetch } = activePostDetailQuery;
@@ -193,9 +199,7 @@ export function PostFeedViewer({
   function renderFeedPost(post: PostFeedPost, isActive: boolean) {
     const detailPost = isActive
       ? activePostDetail
-      : queryClient.getQueryData<ProfilePostDetail>(
-          postDetailQueryKey(post.username, post.postId)
-        );
+      : adjacent[neighbors.indexOf(post)]?.data;
     const resolvedPost = detailPost ?? post;
     const canManagePost =
       detailPost && currentProfileId === detailPost.profileId;
@@ -217,6 +221,7 @@ export function PostFeedViewer({
         onToggleImageFit={handleToggleImageFit}
         likeDisabled={!detailPost || like.isPending}
         onLike={(username, postId) => like.mutate({ username, postId, liked: !isLiked })}
+        thumbnail={post.thumbnail}
         post={resolvedPost}
         postError={isActive ? postError : null}
       />

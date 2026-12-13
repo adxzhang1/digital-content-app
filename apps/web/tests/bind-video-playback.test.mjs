@@ -62,3 +62,29 @@ test("the first frame is reported once even when playback restarts", () => {
   fire("playing");
   assert.deepEqual(calls, ["ready"]);
 });
+
+test("the poster stays until a playing video submits a frame", () => {
+  const { bind, calls, fire, video } = player();
+  let present;
+  video.requestVideoFrameCallback = callback => { present = callback; return 1; };
+  video.cancelVideoFrameCallback = () => {};
+  bind();
+  fire("loadeddata");
+  fire("playing");
+  assert.deepEqual(calls, []);
+  present();
+  assert.deepEqual(calls, ["ready"]);
+});
+
+test("a late frame from the previous swipe cannot reveal the shared player", () => {
+  const { bind, calls, fire, video } = player();
+  let present;
+  video.requestVideoFrameCallback = callback => { present = callback; return 1; };
+  video.cancelVideoFrameCallback = id => calls.push("cancel " + id);
+  const first = bind();
+  fire("loadeddata");
+  first.abort();
+  bind();
+  present();
+  assert.deepEqual(calls, ["cancel 1", "pause"]);
+});

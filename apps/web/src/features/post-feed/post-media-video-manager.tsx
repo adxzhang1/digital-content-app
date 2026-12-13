@@ -5,7 +5,6 @@ import {
   memo,
   useCallback,
   useContext,
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -30,7 +29,6 @@ export type ActiveVideo = {
   postId: string;
 };
 
-const PostMediaVideoReadyContext = createContext<string | null>(null);
 type Host = { postId: string; element: HTMLDivElement };
 const PostMediaVideoHostContext = createContext<
   ((host: Host | null) => void) | null
@@ -45,43 +43,27 @@ export function PostMediaVideoManager({
   children: ReactNode;
   isImageCover: boolean;
 }) {
-  const [readyVideoItemId, setReadyVideoItemId] = useState<string | null>(null);
   const [host, setHost] = useState<Host | null>(null);
   const activeHost = host && host.postId === activeVideo?.postId ? host.element : null;
 
   return (
     <PostMediaVideoHostContext.Provider value={setHost}>
-      <PostMediaVideoReadyContext.Provider value={readyVideoItemId}>
-        {children}
-        <VideoManager
-          activeHost={activeHost}
-          activeVideo={activeVideo}
-          isImageCover={isImageCover}
-          onReadyVideoItemChange={setReadyVideoItemId}
-        />
-      </PostMediaVideoReadyContext.Provider>
+      {children}
+      <VideoManager
+        activeHost={activeHost}
+        activeVideo={activeVideo}
+        isImageCover={isImageCover}
+      />
     </PostMediaVideoHostContext.Provider>
   );
 }
 
-// Only the active video registers a host and subscribes to readiness.
-// Once a frame is visible, rotating credentials must not download another poster.
-export function VideoHost({ children, postId, mediaItemId }: {
-  children: ReactNode;
-  postId: string;
-  mediaItemId: string;
-}) {
+export function VideoHost({ postId }: { postId: string }) {
   const register = useContext(PostMediaVideoHostContext);
-  const readyVideoItemId = useContext(PostMediaVideoReadyContext);
   const attach = useCallback((element: HTMLDivElement | null) => {
     register?.(element ? { postId, element } : null);
   }, [postId, register]);
-  return (
-    <>
-      {readyVideoItemId !== mediaItemId && children}
-      <div className={styles.videoHost} ref={attach} />
-    </>
-  );
+  return <div className={styles.videoHost} ref={attach} />;
 }
 
 // Manages one reusable video node to avoid play rejections from remounting videos.
@@ -89,12 +71,10 @@ const VideoManager = memo(function VideoManager({
   activeHost,
   activeVideo,
   isImageCover,
-  onReadyVideoItemChange,
 }: {
   activeHost: HTMLDivElement | null;
   activeVideo: ActiveVideo | null;
   isImageCover: boolean;
-  onReadyVideoItemChange: (itemId: string | null) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const parkingHostRef = useRef<HTMLDivElement | null>(null);
@@ -145,13 +125,6 @@ const VideoManager = memo(function VideoManager({
     host.appendChild(video);
   }, [activeHost, hostedActiveVideo]);
 
-  // Report when this exact media item is ready to play.
-  useEffect(() => {
-    onReadyVideoItemChange(
-      isVideoReady && activeMediaItemId ? activeMediaItemId : null,
-    );
-  }, [activeMediaItemId, isVideoReady, onReadyVideoItemChange]);
-
   const lastPlayback = useRef<{
     id: string;
     time: number;
@@ -187,6 +160,7 @@ const VideoManager = memo(function VideoManager({
       if (signal.aborted) return;
       events.abort();
       hls?.stopLoad();
+      setReadySource(null);
       setPlaybackError("Video unavailable. Reopen the post to try again.");
     };
     if (native) {

@@ -1,40 +1,62 @@
-import { memo, useCallback } from "react";
+import { memo, useCallback, useState } from "react";
 import { ScrollSnapCarousel } from "@/features/feed/scroll-snap-carousel";
+import { imageSources } from "./image-sources";
 import styles from "./post-feed.module.css";
 
 type PostMediaImageItem = {
   id: string;
+  preview?: string;
   url?: string;
 };
 
 function PostMediaImage({
   isImageCover,
   preload,
+  preview,
   url,
 }: {
   isImageCover: boolean;
   preload: boolean;
+  preview?: string;
   url?: string;
 }) {
-  if (!url) {
-    return null;
-  }
+  // A returning row can have cached details but only the grid URL in the
+  // browser cache. Start from that preview even when details arrived first.
+  const [visible, setVisible] = useState(preview);
+  const sources = imageSources(visible, url);
 
   const mediaClassName = isImageCover
     ? `${styles.mediaElement} ${styles.mediaElementCover}`
     : styles.mediaElement;
 
-  return (
+  return sources.map((src, index) => (
     <img
+      key={src}
       alt=""
       className={mediaClassName}
       decoding="async"
       draggable={false}
       fetchPriority={preload ? "high" : "auto"}
-      loading={preload ? "eager" : "lazy"}
-      src={url}
+      loading="eager"
+      src={src}
+      style={index ? { position: "absolute", inset: 0, opacity: 0 } : undefined}
+      onLoad={async (event) => {
+        const image = event.currentTarget;
+        if (index) {
+          try {
+            await image.decode();
+          } catch {
+            return;
+          }
+        }
+        // A fast reversal may have removed this candidate while decoding.
+        if (image.isConnected) setVisible(src);
+      }}
+      onError={() => {
+        if (src === visible) setVisible(undefined);
+      }}
     />
-  );
+  ));
 }
 
 const PostMediaImageCarousel = memo(function PostMediaImageCarousel({
@@ -51,6 +73,7 @@ const PostMediaImageCarousel = memo(function PostMediaImageCarousel({
       <PostMediaImage
         isImageCover={isImageCover}
         preload={preload && isPriority}
+        preview={item.preview}
         url={item.url}
       />
     ),
@@ -63,6 +86,7 @@ const PostMediaImageCarousel = memo(function PostMediaImageCarousel({
 });
 
 export const PostMediaImageLayer = memo(function PostMediaImageLayer({
+  carousel,
   isImageCover,
   mediaItems,
   preload,
@@ -70,12 +94,15 @@ export const PostMediaImageLayer = memo(function PostMediaImageLayer({
   isImageCover: boolean;
   mediaItems: PostMediaImageItem[];
   preload: boolean;
+  carousel: boolean;
 }) {
-  if (mediaItems.length === 1) {
+  if (!carousel) {
     return (
       <PostMediaImage
         isImageCover={isImageCover}
         preload={preload}
+        key={mediaItems[0].id}
+        preview={mediaItems[0].preview}
         url={mediaItems[0].url}
       />
     );

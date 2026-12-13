@@ -25,16 +25,40 @@ export function bindVideoPlayback(
     if (!resume?.paused) void video.play().catch(() => {});
   }
 
+  let frame: number | undefined;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+
+  function cancelReveal() {
+    if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+    clearTimeout(fallback);
+  }
+
   function reveal() {
-    video.removeEventListener("loadeddata", reveal);
-    video.removeEventListener("playing", reveal);
+    if (signal.aborted) return;
+    cancelReveal();
     onReady();
   }
 
-  signal.addEventListener("abort", () => video.pause(), { once: true });
+  function waitForFrame() {
+    video.removeEventListener("loadeddata", waitForFrame);
+    video.removeEventListener("playing", waitForFrame);
+    if (!video.requestVideoFrameCallback || video.paused) {
+      reveal();
+      return;
+    }
+    // Decoded data can precede the first painted frame. Keep the poster
+    // visible during that gap, but don't stall if playback pauses meanwhile.
+    frame = video.requestVideoFrameCallback(reveal);
+    fallback = setTimeout(reveal, 250);
+  }
+
+  signal.addEventListener("abort", () => {
+    cancelReveal();
+    video.pause();
+  }, { once: true });
   video.addEventListener("resize", updateDimensions, { signal });
   video.addEventListener("loadedmetadata", startPlayback, { once: true, signal });
   // Paused videos may only emit loadeddata. Mobile data saving can skip it.
-  video.addEventListener("loadeddata", reveal, { signal });
-  video.addEventListener("playing", reveal, { signal });
+  video.addEventListener("loadeddata", waitForFrame, { signal });
+  video.addEventListener("playing", waitForFrame, { signal });
 }

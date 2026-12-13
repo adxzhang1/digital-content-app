@@ -11,6 +11,7 @@ import type {
 export type DeleteMode = "soft" | "force";
 
 export type PostFeedItemProps = {
+  thumbnail: ProfilePostSummary["thumbnail"];
   canManagePost: boolean;
   isImageCover: boolean;
   isDeletingPost: boolean;
@@ -187,6 +188,7 @@ function PostOwnerMenu({
 
 export const PostFeedItem = memo(function PostFeedItem({
   username,
+  thumbnail,
   canManagePost,
   isImageCover,
   isDeletingPost,
@@ -213,6 +215,7 @@ export const PostFeedItem = memo(function PostFeedItem({
         }}
       >
         <PostMedia
+          thumbnail={thumbnail}
           isActive={isActive}
           isImageCover={isImageCover}
           post={post}
