@@ -1,6 +1,6 @@
 import type { EventBridgeEvent } from "aws-lambda";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
-import { saveGridPreview } from "../lib/grid-preview.js";
+import { savePreviewImage } from "../lib/preview-image.js";
 import { s3Client } from "../lib/s3.js";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
@@ -49,13 +49,13 @@ async function markPostReady(postId: string) {
       Key: posterKey
     }));
     if (!poster.Body) throw new Error("Missing video poster.");
-    const gridPreview = await saveGridPreview(
+    const previewImage = await savePreviewImage(
       mediaBucketName, posterKey, await poster.Body.transformToByteArray()
     );
-    media[0] = { ...media[0], gridPreview };
+    media[0] = { ...media[0], previewImage };
   } catch (error) {
     // A usable video should still publish with its existing JPEG poster.
-    console.warn("Could not create video grid preview.", { postId, error });
+    console.warn("Could not create video preview image.", { postId, error });
   }
 
   const now = new Date().toISOString();

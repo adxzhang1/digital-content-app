@@ -21,7 +21,7 @@ import {
 } from "@aws-sdk/client-mediaconvert";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import sharp from "sharp";
-import { saveGridPreview } from "../lib/grid-preview.js";
+import { savePreviewImage } from "../lib/preview-image.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { mediaConvertClient } from "../lib/mediaconvert.js";
@@ -369,14 +369,14 @@ async function processImages(
         })
       );
 
-      const gridPreview = index === 0
-        ? await saveGridPreview(mediaBucketName, processedKey, processed.data)
+      const previewImage = index === 0
+        ? await savePreviewImage(mediaBucketName, processedKey, processed.data)
         : undefined;
 
       return {
         ...item,
         processedKey,
-        gridPreview,
+        previewImage,
         width: processed.info.width,
         height: processed.info.height
       };

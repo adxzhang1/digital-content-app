@@ -53,7 +53,7 @@ test("only the cover gets a WebP preview, shared by grid and refresh while feed 
   assert.equal(post.status, "READY");
   const prefix = "posts/processed/creator/abc/0-m0";
   assert.equal(uploaded.size, 3);
-  const preview = await sharp(uploaded.get(prefix + "-grid.webp")).metadata();
+  const preview = await sharp(uploaded.get(prefix + "-preview.webp")).metadata();
   assert.deepEqual([preview.format, preview.width, preview.height], ["webp", 450, 600]);
   assert.equal((await sharp(uploaded.get(prefix + ".jpg")).metadata()).width, 1080);
 
@@ -70,11 +70,19 @@ test("only the cover gets a WebP preview, shared by grid and refresh while feed 
     ...event, queryStringParameters: { thumbnailIds: "abc" }
   })).body!);
   for (const { thumbnail } of [list.posts[0], refresh.thumbnails[0]]) {
-    assert.equal(new URL(thumbnail.url).pathname, "/" + prefix + "-grid.webp");
+    assert.equal(new URL(thumbnail.url).pathname, "/" + prefix + "-preview.webp");
     assert.deepEqual([thumbnail.width, thumbnail.height], [450, 600]);
   }
   const detail = await toPostResponse(post, getMediaSigningConfig());
   assert.equal(new URL(detail.media[0].url!).pathname, "/" + prefix + ".jpg");
+  assert.ok("previewImage" in post.media[0]);
+  assert.ok(!("gridPreview" in post.media[0]));
+  Reflect.deleteProperty(post.media[0], "previewImage");
+  Object.assign(post.media[0], {
+    gridPreview: { key: prefix + "-grid.webp", width: 450, height: 600 }
+  });
+  const earlier = JSON.parse((await getPosts(event)).body!);
+  assert.equal(new URL(earlier.posts[0].thumbnail.url).pathname, "/" + prefix + "-grid.webp");
   Reflect.deleteProperty(post.media[0], "gridPreview");
   const legacy = JSON.parse((await getPosts(event)).body!);
   assert.equal(new URL(legacy.posts[0].thumbnail.url).pathname, "/" + prefix + ".jpg");
@@ -105,7 +113,7 @@ test("video completion retains the poster and never enlarges small previews", as
     assert.ok(command instanceof UpdateCommand);
     const [item] = command.input.ExpressionAttributeValues![":media"];
     assert.equal(item.thumbnailKey, thumbnailKey);
-    assert.equal(item.gridPreview.key, thumbnailKey.replace(".jpg", "-grid.webp"));
+    assert.equal(item.previewImage.key, thumbnailKey.replace(".jpg", "-preview.webp"));
     published = true;
     return {};
   });

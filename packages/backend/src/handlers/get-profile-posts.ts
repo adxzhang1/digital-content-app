@@ -9,7 +9,7 @@ import {
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
-import type { GridPreview } from "../lib/grid-preview.js";
+import type { PreviewImage } from "../lib/preview-image.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
@@ -22,7 +22,8 @@ const mediaSigningConfig = getMediaSigningConfig();
 type RawPost = Record<string, unknown>;
 
 type RawMedia = {
-  gridPreview?: GridPreview;
+  previewImage?: PreviewImage;
+  gridPreview?: PreviewImage; // Earlier uploads
   mediaId?: unknown;
   position?: unknown;
   type?: unknown;
@@ -41,7 +42,7 @@ const toThumbnailResponse = async (media: unknown) => {
     (left, right) => Number(left.position ?? 0) - Number(right.position ?? 0)
   )[0];
 
-  const preview = thumbnail?.gridPreview;
+  const preview = thumbnail?.previewImage ?? thumbnail?.gridPreview;
   const thumbnailKey = preview?.key ?? thumbnail?.thumbnailKey ?? thumbnail?.processedKey;
 
   if (!thumbnailKey) {

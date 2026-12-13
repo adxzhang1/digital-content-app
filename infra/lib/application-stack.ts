@@ -586,7 +586,7 @@ export class ApplicationStack extends cdk.Stack {
     mediaSigningPrivateKeyParameter.grantRead(getPostDetailHandler);
     mediaBucket.grantReadWrite(processPostMediaHandler);
     mediaBucket.grantRead(completePostVideoProcessingHandler, "posts/processed/*/thumbnail.0000000.jpg");
-    mediaBucket.grantPut(completePostVideoProcessingHandler, "posts/processed/*-grid.webp");
+    mediaBucket.grantPut(completePostVideoProcessingHandler, "posts/processed/*-preview.webp");
     mediaBucket.grantReadWrite(processProfilePictureHandler);
     processPostMediaHandler.addToRolePolicy(
       new PolicyStatement({
