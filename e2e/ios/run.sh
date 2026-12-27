@@ -5,15 +5,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 base=${ORBIT_BASE_URL:-http://127.0.0.1:3030/}
 udid=${ORBIT_SIM_UDID:-}
-if [[ $# -gt 1 || ($# -eq 1 && $1 != --fixture) ]]; then
-  echo "Usage: $0 [--fixture]" >&2
+mode=${1:-}
+if [[ $# -gt 1 || ($# -eq 1 && "$mode" != --fixture && "$mode" != --moderation) ]]; then
+  echo "Usage: $0 [--fixture | --moderation]" >&2
   exit 2
 fi
 if [[ ! "$udid" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
   echo "Supply ORBIT_SIM_UDID with a booted test iPhone simulator UDID." >&2
   exit 2
 fi
-if [[ ${1:-} != --fixture && ! "$base" =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?/?$ ]]; then
+if [[ -z "$mode" && ! "$base" =~ ^https?://[a-zA-Z0-9.-]+(:[0-9]+)?/?$ ]]; then
   echo "Use an HTTP(S) origin without a path, credentials, query or fragment for ORBIT_BASE_URL." >&2
   exit 2
 fi
@@ -36,15 +37,23 @@ run_case() {
     -derivedDataPath "$work/build" -resultBundlePath "$work/$result.xcresult" \
     "-only-testing:SafariTests/SafariTests/$test"
 }
-if [[ ${1:-} == --fixture ]]; then
-  node fixture.mjs "$work" &
+if [[ -n "$mode" ]]; then
+  node fixture.mjs "$work" "$mode" &
   server=$!
   trap 'kill "$server" 2>/dev/null || true' EXIT
   until [[ -s "$work/origin" ]]; do
     kill -0 "$server" 2>/dev/null || { echo "Fixture build failed." >&2; exit 1; }
     sleep 1
   done
-  run_case creator testCreator "$(cat "$work/origin")/fixture"
+  if [[ "$mode" == --moderation ]]; then
+    run_case moderation testModeration "$(cat "$work/origin")/fixture"
+    if [[ -e "$work/decision-attempted" ]]; then
+      echo "The moderation test attempted to submit a decision." >&2
+      exit 1
+    fi
+  else
+    run_case creator testCreator "$(cat "$work/origin")/fixture"
+  fi
 else
   run_case orbit-1 testGallery "${base%/}/?post=orbit-1"
   run_case orbit-motion testVideo "${base%/}/?post=orbit-motion"

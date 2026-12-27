@@ -131,9 +131,9 @@ final class SafariTests: XCTestCase {
         checkVideo(playing: true, "Playing again")
     }
 
-    private func fixtureLogin() {
-        // This entry link is only served by the isolated loopback fixture.
-        let start = "Sign in to local Orbit fixture"
+    private func fixtureLogin(moderator: Bool = false) {
+        // The isolated loopback fixture serves a different entry link for each role.
+        let start = moderator ? "Sign in to local moderator fixture" : "Sign in to local Orbit fixture"
         openSafari(link: start)
         safari.links[start].tap()
         let email = safari.textFields["Email address"]
@@ -240,13 +240,18 @@ final class SafariTests: XCTestCase {
         }
     }
 
-    private func checkSupportAndSignOut() {
+    private var moreMenu: XCUIElement {
         // Safari exposes the expandable menu trigger as "Other" on some iOS versions.
-        let menu = safari.webViews.firstMatch.descendants(matching: .any)
+        safari.webViews.firstMatch.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", "More")).firstMatch
+    }
+
+    private func checkSupportAndSignOut() {
+        let menu = moreMenu
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         let help = safari.links["Help & support"].firstMatch
         menu.tap()
+        XCTAssertFalse(safari.links["Moderation"].firstMatch.exists)
         help.tap()
         let request = safari.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Safety and privacy")).firstMatch
         XCTAssertTrue(request.waitForExistence(timeout: 5))
@@ -277,5 +282,68 @@ final class SafariTests: XCTestCase {
         XCTAssertFalse(reply.exists)
         XCTAssertFalse(message.exists)
         capture("Guest support")
+    }
+
+    func testModeration() {
+        fixtureLogin(moderator: true)
+        defer { device.orientation = .portrait }
+        moreMenu.tap()
+        let moderation = safari.links["Moderation"].firstMatch
+        XCTAssertTrue(moderation.waitForExistence(timeout: 5))
+        moderation.tap()
+
+        let report = safari.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Review comment")).firstMatch
+        let comment = safari.staticTexts["Private fixture comment"].firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 8))
+        XCTAssertFalse(comment.exists)
+        reveal(report, above: moreMenu)
+        capture("Moderation queue")
+        report.tap()
+        XCTAssertTrue(comment.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.buttons["Remove comment"].firstMatch.exists)
+        capture("Comment review")
+
+        device.orientation = .landscapeLeft
+        XCTAssertGreaterThan(safari.frame.width, safari.frame.height)
+        XCTAssertTrue(comment.waitForExistence(timeout: 5))
+        let dismiss = safari.buttons["Dismiss report"].firstMatch
+        if !dismiss.isHittable || dismiss.frame.maxY > safari.frame.maxY - 18 {
+            safari.swipeUp()
+        }
+        XCTAssertTrue(dismiss.isHittable)
+        XCTAssertTrue(safari.frame.contains(comment.frame))
+        capture("Landscape review")
+        let cancel = safari.buttons["Cancel"].firstMatch
+        let confirm = safari.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Confirm")).firstMatch
+        func cancelDismissal(_ name: String) {
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+            XCTAssertTrue(dismiss.isHittable)
+            dismiss.tap()
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            XCTAssertTrue(confirm.exists)
+            XCTAssertFalse(confirm.isEnabled)
+            XCTAssertTrue(cancel.isHittable)
+            capture(name)
+            cancel.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(comment.exists)
+        }
+        cancelDismissal("Landscape confirmation")
+        device.orientation = .portrait
+        cancelDismissal("Dismissal confirmation")
+
+        switchApps()
+        XCTAssertTrue(report.waitForExistence(timeout: 8))
+        XCTAssertFalse(comment.exists)
+        capture("Moderation after switching apps")
+        moreMenu.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
+        safari.buttons["Back"].firstMatch.tap()
+        let guest = safari.links.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Sign in")).firstMatch
+        XCTAssertTrue(guest.waitForExistence(timeout: 8))
+        XCTAssertFalse(report.exists)
+        XCTAssertFalse(comment.exists)
+        capture("Moderation signed out")
     }
 }

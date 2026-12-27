@@ -4,11 +4,13 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { json as readJson } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import sirv from "sirv";
 
 const work = process.argv[2];
 if (!work) throw new Error("Supply the runner's temporary directory.");
+const moderator = process.argv[3] === "--moderation";
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const app = join(work, "web");
 const account = {
@@ -30,12 +32,51 @@ const post = {
   thumbnail: { type: "IMAGE", url: "/editorial/08.webp" }, mediaCount: 1,
 };
 
+const subject = {
+  target: "comment", reason: "spam", reportedAt: new Date(now - 3_600_000).toISOString(),
+  postId: "post_other", commentId: "comment_other",
+};
+const reportToken = "fixture-report";
+
+function moderation(request, path, json) {
+  if (!moderator || request.headers.authorization !== "Bearer fixture-id") {
+    return json({ message: "Moderator required" }, 403);
+  }
+  if (request.method === "POST" && request.headers.origin !== origin) {
+    return json({ message: "Local requests only" }, 403);
+  }
+  if (request.method === "POST" && path === "/api/moderation/decisions") {
+    // Fail even if a client bug silently ignores the rejection after Cancel.
+    writeFileSync(join(work, "decision-attempted"), "");
+  }
+  if (request.method === "GET" && path === "/api/moderation/reports") {
+    const { searchParams } = new URL(request.url, origin);
+    const matches = ["target", "reason"].every(key => !searchParams.get(key) || searchParams.get(key) === subject[key]);
+    return json({ reports: matches ? [{ ...subject, reportToken }] : [] });
+  }
+  if (request.method === "GET" && path === "/api/moderation/decisions") {
+    return json({ decisions: [] });
+  }
+  if (request.method === "POST" && path === "/api/moderation/review") {
+    return readJson(request).then(input => {
+      if (input?.reportToken !== reportToken) return json({ message: "Unknown report" }, 400);
+      return json({
+        ...subject, reviewToken: "fixture-review", status: "READY",
+        author: "visitor", comment: "Private fixture comment", canShowMedia: false,
+        actions: ["resolve", "remove-comment"],
+      });
+    }, () => json({ message: "Invalid review request" }, 400));
+  }
+  return json({ message: "Fixture is read-only" }, 405);
+}
+
 function handle(request, response) {
   response.setHeader("cache-control", "no-store");
   response.setHeader("content-security-policy",
     "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-src 'none'");
   const path = request.url.split("?")[0];
   const json = (data, status = 200) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+  if (path.startsWith("/api/moderation/")) return moderation(request, path, json);
   if (request.method === "POST") {
     request.resume();
     if (path === "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword") {
@@ -46,14 +87,15 @@ function handle(request, response) {
   if (request.method !== "GET" && request.method !== "HEAD") return json({ message: "Fixture is read-only" }, 405);
   if (path === "/fixture") {
     response.writeHead(200, { "content-type": "text/html" });
-    return response.end('<meta name="viewport" content="width=device-width"><a href="/auth/?next=%2Fme%2F">Sign in to local Orbit fixture</a>');
+    const role = moderator ? "moderator" : "Orbit";
+    return response.end(`<meta name="viewport" content="width=device-width"><a href="/auth/?next=%2Fme%2F">Sign in to local ${role} fixture</a>`);
   }
   if (path.startsWith("/api/me") && request.headers.authorization !== "Bearer fixture-id") {
     return json({ message: "Sign in to the fixture" }, 401);
   }
   switch (path) {
     case "/api/discover": return json({ posts: [] });
-    case "/api/me": return json({ status: "ready", user: account });
+    case "/api/me": return json({ status: "ready", user: moderator ? { ...account, canModerate: true } : account });
     case "/api/me/memberships": return json({ enabled: false, creatorStatus: "disabled", memberships: [] });
     case "/api/me/support": return json({ cases: [{
       id: "fixture-request", category: "SAFETY", status: "REPLIED", revision: "fixture-revision",
