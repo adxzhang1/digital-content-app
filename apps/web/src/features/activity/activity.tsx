@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  ArrowUpRight, Bell, CheckCheck, ChevronRight, Heart, LoaderCircle, MessageCircle,
+  ArrowRight, ArrowUpRight, CheckCheck, ChevronRight, Heart, LoaderCircle, MessageCircle,
   Plus, RefreshCw, UserRoundPlus,
 } from "lucide-react";
 import Image from "next/image";
@@ -11,7 +11,9 @@ import { CopyLink } from "@/app/copy-link";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";
+import community from "@/features/community/page.module.css";
 import type { ActivityEvent } from "./activity-api";
+import { Letter } from "./letter";
 import { useActivity } from "./use-activity";
 import styles from "./activity.module.css";
 
@@ -111,28 +113,27 @@ function Loading() {
 function Empty({ username }: { username?: string }) {
   const { session } = useAuth();
   return (
-    <section className={styles.empty}>
-      <div className={styles.illustration} aria-hidden>
-        <Bell size={32} />
-        <Heart size={17} fill="currentColor" />
-        <MessageCircle size={16} fill="currentColor" />
+    <section className={community.invitation}>
+      <Letter />
+      <div>
+        <h2>{username ? "No activity yet" : "See who’s following your work"}</h2>
+        <p>{username
+          ? "Share your profile or publish a post. New followers, likes and comments will appear here."
+          : "Sign in to see new followers, likes and comments on your posts."}</p>
+        <div className={community.actions}>
+          {username ? (
+            <>
+              <Link href="/me/?create=1"><Plus size={18} aria-hidden /> Create post</Link>
+              <CopyLink label="Copy profile link" path={`/profiles/${encodeURIComponent(username)}/`} />
+            </>
+          ) : (
+            <Link href={signInLink("/activity/")}>
+              {session.status === "unauthenticated" ? "Sign in" : "Continue to account"}
+              <ArrowRight size={17} aria-hidden />
+            </Link>
+          )}
+        </div>
       </div>
-      <h2>{username ? "No activity yet" : "See who’s engaging with your work"}</h2>
-      <p>{username
-        ? "Share your profile or publish a post. New follows, likes and comments will appear here."
-        : "Sign in to see new followers, likes and comments on your posts."}</p>
-      {username ? (
-        <div className={styles.actions}>
-          <Link href="/me/?create=1"><Plus size={18} aria-hidden /> Create post</Link>
-          <CopyLink label="Copy profile link" path={`/profiles/${encodeURIComponent(username)}/`} />
-        </div>
-      ) : (
-        <div className={styles.actions}>
-          <Link href={signInLink("/activity/")}>
-            {session.status === "unauthenticated" ? "Sign in" : "Continue to account"}
-          </Link>
-        </div>
-      )}
     </section>
   );
 }
@@ -236,7 +237,7 @@ function Inbox({ account }: { account: AppAccount }) {
 export function Activity() {
   const { session, account } = useAuth();
   return (
-    <main className={styles.page}>
+    <main className={community.page}>
       {account ? <Inbox key={account.userId} account={account} /> : (
         <>
           <h1>Activity</h1>

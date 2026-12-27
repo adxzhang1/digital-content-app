@@ -2,13 +2,32 @@
 
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, UsersRound } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
+import type { Profile } from "@/features/profile/profile-data";
 import { ProfileSubscriptionButton } from "./profile-subscription-button";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "./subscription-api";
 import styles from "./subscription-list.module.css";
+
+function Avatar({ profile }: { profile: Profile }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className={styles.avatar} aria-hidden>
+      {profile.image?.url && !failed ? (
+        <Image
+          alt=""
+          src={profile.image.url}
+          width={48}
+          height={48}
+          unoptimized
+          onError={() => setFailed(true)}
+        />
+      ) : Array.from(profile.displayName || profile.username)[0]?.toUpperCase()}
+    </span>
+  );
+}
 
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
@@ -61,14 +80,15 @@ export function SubscriptionList() {
   return (
     <section className={styles.list} aria-label="Following">
       <div className={styles.heading}>
-        <UsersRound size={20} aria-hidden />
         <h2>Following</h2>
-        <span>{following.length}{query.hasNextPage && "+"}</span>
+        {(following.length > 0 || query.hasNextPage) && (
+          <span>{following.length}{query.hasNextPage && "+"}</span>
+        )}
       </div>
       {!following.length && !query.hasNextPage ? (
         <div className={styles.message}>
           <p>Creators you follow will appear here.</p>
-          <Link href="/explore/">Explore creators</Link>
+          <Link href="/explore/">Explore creators <ArrowRight size={17} aria-hidden /></Link>
         </div>
       ) : (
         <label className={styles.search}>
@@ -93,13 +113,7 @@ export function SubscriptionList() {
             className={styles.profile}
             href={`/profiles/${encodeURIComponent(profile.username)}/`}
           >
-            <div className={styles.avatar} aria-hidden>
-              {profile.image?.url ? (
-                <Image alt="" src={profile.image.url} width={48} height={48} unoptimized />
-              ) : (
-                <span>{profile.displayName.slice(0, 1).toUpperCase()}</span>
-              )}
-            </div>
+            <Avatar key={profile.image?.url} profile={profile} />
             <div className={styles.details}>
               <strong>{profile.displayName}</strong>
               <span>@{profile.username}</span>

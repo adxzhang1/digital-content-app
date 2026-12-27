@@ -1,0 +1,113 @@
+.page {
+  width: min(100%, 1088px);
+  margin-inline: auto;
+  padding: clamp(30px, 5vw, 62px) clamp(18px, 4vw, 46px) 60px;
+}
+
+.page h1,
+.invitation h2 {
+  font-family: var(--font-display);
+  font-weight: 550;
+  letter-spacing: -.04em;
+  line-height: 1.08;
+}
+
+.page h1 {
+  margin-right: auto;
+  font-size: clamp(2.3rem, 5vw, 3.5rem);
+}
+
+.page > [role="status"] {
+  margin-top: 24px;
+}
+
+.invitation {
+  display: grid;
+  grid-template-columns: minmax(0, 390px) minmax(0, 340px);
+  justify-content: center;
+  align-items: center;
+  column-gap: clamp(24px, 6vw, 96px);
+  margin-top: clamp(18px, 3vw, 26px);
+  border-top: 1px solid var(--border);
+  padding: clamp(60px, 12svh, 144px) 4%;
+}
+
+.invitation > svg {
+  width: 100%;
+  grid-area: 1 / 2;
+}
+
+.invitation h2 {
+  font-size: clamp(1.875rem, 3.1vw, 2.5rem);
+  text-wrap: balance;
+}
+
+.invitation p {
+  margin-top: 16px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  max-width: 38ch;
+  text-wrap: pretty;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+
+.actions > * {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: .9375rem;
+  font-weight: 600;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding-inline: 20px;
+  min-height: 46px;
+  min-width: 130px;
+}
+
+.actions a {
+  color: var(--accent-foreground);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+@media (hover: hover) {
+  .actions a:hover { filter: brightness(.9); }
+  .actions button:hover { border-color: var(--accent); }
+}
+
+@media (max-width: 680px) {
+  .page { padding-block: 24px 32px; }
+  .invitation {
+    grid-template-columns: minmax(0, 360px);
+    justify-items: center;
+    text-align: center;
+    padding: clamp(24px, 6svh, 72px) 0 0;
+    gap: 28px;
+  }
+  .invitation > svg {
+    grid-area: auto;
+    width: clamp(156px, 28svh, 246px);
+  }
+  .invitation p { margin: 12px auto 0; }
+  .actions { justify-content: center; }
+}
+
+@media (max-height: 500px) and (min-width: 560px) {
+  .page { padding-block: 14px; }
+  .invitation {
+    grid-template-columns: minmax(0, 370px) minmax(128px, 30%);
+    padding: 20px 0;
+    text-align: left;
+  }
+  .invitation > svg { grid-area: 1 / 2; width: 100%; }
+  .actions { justify-content: start; margin-top: 14px; }
+}

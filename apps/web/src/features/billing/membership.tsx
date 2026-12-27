@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, CreditCard, Crown, LockKeyhole, Wallet } from "lucide-react";
+import { ArrowUpRight, Check, Ticket } from "lucide-react";
 import { Modal } from "@/app/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
@@ -17,6 +18,7 @@ import {
   type Offer,
 } from "./billing";
 import { fetchMemberships, fetchOffer, openStripe } from "./billing-api";
+import { MemberPass } from "./member-pass";
 import styles from "./membership.module.css";
 
 export function useMemberships(checkoutProfileId?: string) {
@@ -64,7 +66,7 @@ function StripeLink({
     <div className={styles.link}>
       <button
         type="button"
-        className={action === "checkout" ? styles.primary : styles.trigger}
+        className={action === "portal" ? styles.trigger : styles.primary}
         disabled={request.isPending}
         onClick={() => request.mutate()}
       >
@@ -100,40 +102,42 @@ export function CreatorBilling({ emailVerified }: { emailVerified: boolean }) {
   const pending = creatorStatus === "pending";
   return (
     <section className={styles.creator} aria-label="Creator memberships">
-      <div className={styles.heading}>
-        <Wallet size={19} aria-hidden />
-        <h2>Paid memberships</h2>
-        <TestMode mode={data.mode} />
+      <MemberPass className={styles.artwork} />
+      <div className={styles.description}>
+        <div className={styles.heading}>
+          <h2>Paid memberships</h2>
+          <TestMode mode={data.mode} />
+        </div>
+        {data.enabled ? (
+          <>
+            <p>
+              {ready
+                ? "Payouts connected. You can publish members-only posts."
+                : pending
+                  ? "Stripe is reviewing your details or needs more information. Complete setup before publishing members-only posts."
+                  : "Connect your Stripe account to publish members-only posts and receive payouts."}
+            </p>
+            <p>
+              Members pay <strong>{monthlyPrice(data)} USD per month</strong> before tax.
+              {typeof data.platformFeePercent === "number" &&
+                ` Orbit’s platform fee is ${data.platformFeePercent}%.`}
+            </p>
+            {emailVerified ? (
+              <StripeLink
+                action="connect"
+                label={ready ? "View payouts" : pending ? "Review setup" : "Connect Stripe"}
+              />
+            ) : (
+              <p>Verify your email to connect Stripe.</p>
+            )}
+          </>
+        ) : (
+          <p>
+            Paid memberships aren’t available yet. Share exclusive posts with
+            followers for free.
+          </p>
+        )}
       </div>
-      {data.enabled ? (
-        <>
-          <p>
-            {ready
-              ? "Payouts connected. You can publish members-only posts."
-              : pending
-                ? "Stripe is reviewing your details or needs more information. Complete setup before publishing members-only posts."
-                : "Connect your Stripe account to publish members-only posts and receive payouts."}
-          </p>
-          <p>
-            Members pay {monthlyPrice(data)} USD per month before tax.
-            {typeof data.platformFeePercent === "number" &&
-              ` Orbit’s platform fee is ${data.platformFeePercent}%.`}
-          </p>
-          {emailVerified ? (
-            <StripeLink
-              action="connect"
-              label={ready ? "View payouts" : pending ? "Review setup" : "Connect Stripe"}
-            />
-          ) : (
-            <p>Verify your email to connect Stripe.</p>
-          )}
-        </>
-      ) : (
-        <p>
-          Paid memberships aren’t available yet. Share exclusive posts with
-          followers for free.
-        </p>
-      )}
     </section>
   );
 }
@@ -169,16 +173,18 @@ export function SupportButton({
   return (
     <>
       <button className={styles.trigger} type="button" onClick={() => setOpen(true)}>
-        <Crown size={16} aria-hidden />
+        <Ticket size={17} aria-hidden />
         Join · {monthlyPrice(data)}/mo
         <TestMode mode={data.mode} />
       </button>
-      {open && (
+      {/* Keep payment terms independent of each post or profile's text styles. */}
+      {open && createPortal(
         <CheckoutDialog
           offer={data}
           creator={creator}
           onClose={() => setOpen(false)}
-        />
+        />,
+        document.body,
       )}
     </>
   );
@@ -196,13 +202,16 @@ function CheckoutDialog({
   return (
     <Modal title="Join membership" onClose={onClose}>
       <div className={styles.checkout}>
-        <TestMode mode={offer.mode} />
-        <div className={styles.row}>
-          <strong>@{creator.username}</strong>
-          <strong>{monthlyPrice(offer)} USD / month</strong>
+        <div className={styles.summary}>
+          <div>
+            <TestMode mode={offer.mode} />
+            <strong>@{creator.username}</strong>
+            <span>{monthlyPrice(offer)} USD / month</span>
+          </div>
+          <MemberPass className={styles.artwork} />
         </div>
-        <div className={styles.heading}>
-          <LockKeyhole size={18} aria-hidden />
+        <div className={styles.benefit}>
+          <Check size={18} aria-hidden />
           Access all members-only posts
         </div>
         <p>
@@ -239,16 +248,23 @@ export function Memberships({
   const status = checkoutStatus(data, target);
   return (
     <section className={styles.list} aria-label="Paid memberships">
-      <div className={styles.heading}>
-        <CreditCard aria-hidden size={20} />
-        <h2>Paid memberships</h2>
-        <TestMode mode={data.mode} />
+      <div className={styles.intro}>
+        {!records.size && <MemberPass className={styles.artwork} />}
+        <div className={styles.heading}>
+          <h2>Paid memberships</h2>
+          <TestMode mode={data.mode} />
+        </div>
+        {!data.enabled ? (
+          <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
+        ) : !records.size && !status && !query.hasNextPage && (
+          <p>Join a creator to unlock their members-only posts.</p>
+        )}
       </div>
       {data.enabled && checkout === "cancel" && (
         <p role="status">Checkout closed.</p>
       )}
       {status === "confirmed" && (
-        <p role="status">Your membership is active. Open the creator’s profile to see exclusive posts.</p>
+        <p role="status" className={styles.confirmed}>Your membership is active. Open the creator’s profile to see exclusive posts.</p>
       )}
       {status === "waiting" && (
         <p role="status" className={styles.message}>
@@ -259,26 +275,20 @@ export function Memberships({
           </button>
         </p>
       )}
-      {!data.enabled ? (
-        <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
-      ) : !records.size ? (
-        !status && !query.hasNextPage && <p>Join a creator to unlock their members-only posts.</p>
-      ) : (
-        Array.from(records.values(), item => (
-          <div className={styles.row} key={item.profileId}>
-            <div>
-              <a href={`/profiles/${encodeURIComponent(item.username)}/`}>
-                {item.displayName}
-              </a>
-              <p>@{item.username}</p>
-            </div>
-            <div className={styles.status}>
-              {item.active && <strong>{monthlyPrice(data)} / month</strong>}
-              <p>{membershipLabel(item)}</p>
-            </div>
+      {data.enabled && Array.from(records.values(), item => (
+        <div className={styles.row} key={item.profileId}>
+          <div>
+            <a href={`/profiles/${encodeURIComponent(item.username)}/`}>
+              {item.displayName}
+            </a>
+            <p>@{item.username}</p>
           </div>
-        ))
-      )}
+          <div className={styles.status}>
+            {item.active && <strong>{monthlyPrice(data)} / month</strong>}
+            <p>{membershipLabel(item)}</p>
+          </div>
+        </div>
+      ))}
       {isError && <BillingError retry={query.isFetchNextPageError ? query.fetchNextPage : refetch} />}
       {query.hasNextPage && !isError && (
         <button type="button" className={styles.trigger} disabled={isFetching} onClick={() => void query.fetchNextPage()}>

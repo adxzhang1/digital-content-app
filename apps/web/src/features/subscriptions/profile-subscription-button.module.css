@@ -16,27 +16,40 @@
   justify-content: center;
   gap: 5px;
   font: inherit;
-  font-size: .9rem;
-  font-weight: 700;
-  min-height: 42px;
+  font-size: .875rem;
+  font-weight: 600;
+  min-height: 44px;
   min-width: 105px;
   padding: 0 18px;
+  transition: background-color .16s, border-color .16s;
 }
 .subscribe {
   background: var(--accent);
-  color: #16060d;
+  color: var(--accent-foreground);
 }
 .subscribed,
 .placeholder {
-  background: var(--surface-muted);
+  background: var(--surface);
   color: var(--foreground);
   border: 1px solid var(--border);
 }
 .action[data-compact] :is(.placeholder, .subscribe, .subscribed) {
-  font-size: .82rem;
+  font-size: .8125rem;
   min-height: 34px;
   min-width: 84px;
   padding-inline: 12px;
+}
+.action[data-compact] .subscribe {
+  color: var(--accent);
+  background: var(--button-muted);
+}
+@media (hover: hover) {
+  .subscribe:enabled:hover { filter: brightness(.92); }
+  .subscribed:enabled:hover { border-color: var(--accent); }
+  .action[data-compact] .subscribe:enabled:hover {
+    color: var(--accent-foreground);
+    background: var(--accent);
+  }
 }
 .subscribe:disabled,
 .subscribed:disabled,
@@ -47,4 +60,10 @@
 .action > p[role="alert"] {
   color: var(--danger);
   font-size: .8rem;
+}
+.action > p {
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 8px 12px;
+  text-shadow: none;
 }
