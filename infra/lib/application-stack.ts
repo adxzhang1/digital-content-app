@@ -73,6 +73,7 @@ const tableActions = {
   check: ["dynamodb:ConditionCheckItem"],
   checkAndGet: ["dynamodb:ConditionCheckItem", "dynamodb:GetItem"],
   getAndUpdate: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+  getPutUpdate: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
   read,
   write,
   readWrite: [...read, ...write],
@@ -578,13 +579,15 @@ export class ApplicationStack extends cdk.Stack {
       { methods: [PATCH], path: postDetail }
     ]);
     const deletePost = routes("DeletePost", "delete-post", {
-      profiles: "read", posts: "readWrite"
+      profiles: "checkAndGet", posts: "getPutUpdate"
     }, [{ methods: [DELETE], path: postDetail }]);
     deletePost.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
-    mediaBucket.grantRead(deletePost, "posts/*");
-    mediaBucket.grantDelete(deletePost, "posts/*");
     deletePost.addToRolePolicy(new PolicyStatement({
-      actions: ["mediaconvert:CancelJob"], resources: ["*"]
+      actions: ["s3:ListBucket"], resources: [mediaBucket.bucketArn],
+      conditions: { StringLike: { "s3:prefix": "posts/processed/*/hls/*" } }
+    }));
+    deletePost.addToRolePolicy(new PolicyStatement({
+      actions: ["s3:DeleteObject"], resources: [mediaBucket.arnForObjects("posts/*")]
     }));
     const like = routes("LikePost", "like-post", {
       profiles: "read", posts: "readWrite", subscriptions: "read"

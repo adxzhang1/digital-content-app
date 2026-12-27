@@ -174,10 +174,25 @@ export function createContext(withWeb = false) {
         });
       }
       const [creator, viewer] = run.people;
+      let purged = false;
       if (creator?.verifiedOwner && run.postId) {
         await attempt("disposable photo", async () => {
-          const path = "/profiles/" + creator.username + "/posts/" + run.postId;
-          await api(creator, path + "?deleteMode=force", "DELETE");
+          const path = "/profiles/" + creator.username + "/posts/" + run.postId + "?deleteMode=force";
+          // A crash or timeout can interrupt the upload check before READY.
+          // Only retry against this run's authenticated, disposable post.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              const removed = await api(creator, path, "DELETE");
+              check(removed.postId === run.postId && removed.deleteMode === "force", "Unexpected purge response.");
+              purged = true;
+              break;
+            } catch (error) {
+              if (attempt === 3) throw error;
+              await pause(1500 * (attempt + 1));
+            }
+          }
+          const receipt = await api(creator, path, "DELETE");
+          check(receipt.postId === run.postId && receipt.deleteMode === "force", "Purge retry failed.");
         });
       }
       await attempt("disposable DynamoDB records", async () => {
@@ -189,6 +204,17 @@ export function createContext(withWeb = false) {
               ConditionExpression: "attribute_not_exists(PK) OR #owner = :owner",
               ExpressionAttributeNames: { "#owner": field }, ExpressionAttributeValues: { ":owner": value }
             })
+          } });
+        }
+        if (purged) {
+          // The endpoint keeps a short-lived acknowledgement for lost replies.
+          // Never remove unpublished, hidden or incomplete media records here.
+          deletes.push({ Delete: {
+            TableName: stack.posts, Key: metadata("POST#" + run.postId),
+            ConditionExpression: "attribute_not_exists(PK) OR (profileId = :owner AND postId = :post AND " +
+              "#state = :deleted AND attribute_exists(purgedAt) AND attribute_not_exists(#media))",
+            ExpressionAttributeNames: { "#state": "status", "#media": "media" },
+            ExpressionAttributeValues: { ":owner": creator.profileId, ":post": run.postId, ":deleted": "DELETED" }
           } });
         }
         for (const p of run.people.filter(person => person.verifiedOwner)) {

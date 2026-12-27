@@ -232,6 +232,7 @@ test("creator status checks grant just the profile operations each handler needs
   for (const [name, accesses] of [
     ["CreatePostUpload", ["ConditionCheckItem"]],
     ["FinalizePost", ["GetItem"]],
+    ["DeletePost", ["ConditionCheckItem", "GetItem"]],
     ["GetInsights", ["GetItem"]],
     ["ProcessPostMedia", ["ConditionCheckItem", "GetItem"]],
     ["CompletePostVideoProcessing", ["ConditionCheckItem"]],
@@ -244,6 +245,17 @@ test("creator status checks grant just the profile operations each handler needs
       .flatMap(item => item.Action);
     assert.deepEqual(actions.sort(), accesses.map(op => "dynamodb:" + op), name);
   }
+});
+
+test("post purging can replace metadata and remove files without reading media or canceling jobs", () => {
+  const { Statement } = resource("DeletePostHandler/ServiceRole/DefaultPolicy").Properties.PolicyDocument;
+  const actions = Statement.filter(item => JSON.stringify(item.Resource).includes("PostsTable"))
+    .flatMap(item => item.Action);
+  assert.deepEqual(actions.sort(), ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]);
+  assert.doesNotMatch(JSON.stringify(Statement), /mediaconvert:|s3:Get|dynamodb:DeleteItem/);
+  assert.deepEqual(Statement.find(item => item.Action === "s3:ListBucket").Condition,
+    { StringLike: { "s3:prefix": "posts/processed/*/hls/*" } });
+  assert.match(JSON.stringify(Statement.find(item => item.Action === "s3:DeleteObject").Resource), /posts\/\*/);
 });
 
 test("social writes can check actor and target state in the same transaction", () => {
