@@ -36,14 +36,16 @@ const comment = {
 function fixture(options: {
   post?: Partial<typeof published> | null;
   comment?: Partial<typeof comment> | null;
+  target?: "post" | "comment" | "preview";
   conflict?: boolean;
   more?: boolean;
 } = {}) {
   const printed: string[] = [];
   const writes: TransactWriteCommand[] = [];
   const queries: QueryCommand[] = [];
-  const record = options.comment === undefined ? report : {
-    ...report,
+  const selected = { ...report, ...(options.target && { target: options.target }) };
+  const record = options.comment === undefined ? selected : {
+    ...selected,
     commentId: comment.commentId,
     SK: "POST#post_1#COMMENT#" + comment.commentId + "#USER#privateReporter"
   };
@@ -55,6 +57,8 @@ function fixture(options: {
         assert.equal(command.input.Limit, 20);
         assert.equal(command.input.ConsistentRead, true);
         assert.equal(command.input.ExpressionAttributeValues?.[":open"], report.PK);
+        assert.match(command.input.ProjectionExpression!, /#target/);
+        assert.equal(command.input.ExpressionAttributeNames?.["#target"], "target");
         return {
           Items: [record],
           LastEvaluatedKey: options.more && queries.length === 1
@@ -75,6 +79,7 @@ function fixture(options: {
           assert.doesNotMatch(command.input.ProjectionExpression!, /caption|publicPreview/);
         } else {
           assert.match(command.input.ProjectionExpression!, /publicPreview/);
+          if (options.target === "preview") assert.doesNotMatch(command.input.ProjectionExpression!, /caption/);
         }
         return { Item: options.post === null ? undefined : { ...published, ...options.post } };
       }
@@ -135,6 +140,7 @@ test("hide-post atomically checks both versions, archives a restricted decision 
   assert.match(Delete!.ConditionExpression!, /createdAt = :created/);
   assert.equal(Delete?.ExpressionAttributeValues?.[":created"], report.createdAt);
   assert.equal(Delete?.ExpressionAttributeValues?.[":reporter"], report.reporterId);
+  assert.match(Delete!.ConditionExpression!, /attribute_not_exists\(#target\)/);
   assert.equal(Put?.Item?.PK, "MODERATION#CLOSED");
   assert.match(Put?.Item?.SK, /^CASE#case-33#/);
   assert.equal(Put?.Item?.decision, "hide-post");
@@ -146,10 +152,29 @@ test("hide-post atomically checks both versions, archives a restricted decision 
   assert.match(Update!.ConditionExpression!, /#status = :status AND #version = :version/);
   assert.match(Update!.ConditionExpression!, /publicPreview = :preview/);
   assert.equal(Update?.ExpressionAttributeValues?.[":preview"], published.publicPreview);
+  assert.equal(Update?.ExpressionAttributeValues?.[":caption"], published.caption);
+  assert.equal(Update?.ExpressionAttributeValues?.[":visibility"], published.visibility);
   assert.match(Update!.UpdateExpression!, /REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK/);
   assert.doesNotMatch(printed.join(" "), /privateReporter|private-media|\n|\x1b|\u202e/);
   assert.match(printed.join(" "), /Public preview "Signed print +edition"/);
   assert.match(printed.join(" "), /Caption "hello/);
+});
+
+test("preview reports cannot trigger a hide or comment removal and reveal only the public line", async () => {
+  const { run, writes, printed } = fixture({ target: "preview" });
+  await run(["hide-post"], "1");
+  await run(["remove-comment"], "1");
+  assert.equal(writes.length, 0);
+  assert.doesNotMatch(printed.join(" "), /Signed print|hello/);
+  await run(["resolve"], "1", "case-22", "resolve post_1");
+  assert.equal(writes.length, 1);
+  assert.match(printed.join(" "), /Public preview "Signed print +edition"/);
+  assert.doesNotMatch(printed.join(" "), /Caption|hello|private-media|privateReporter/);
+  const actions = writes[0].input.TransactItems!;
+  assert.equal(actions[0].Delete?.ExpressionAttributeValues?.[":target"], "preview");
+  assert.equal(actions[1].Put?.Item?.target, "preview");
+  assert.equal(actions[2].ConditionCheck?.ExpressionAttributeValues?.[":preview"], published.publicPreview);
+  assert.doesNotMatch(JSON.stringify(actions), /hello|private-media|caption/);
 });
 
 test("resolve guards the public line even on a captionless or legacy post", async () => {
