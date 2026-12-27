@@ -1,13 +1,31 @@
-# Web App
+# Orbit web app
 
-Next.js frontend for the digital content app.
+Run commands from the repository root. See [local setup](../../README.md#run-locally) for prerequisites. The web app uses the five public variables in [.env.example](.env.example). Next embeds those values when building. Rebuild after switching stages.
 
-## Local Setup
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Develop with hot reload at localhost port 3000. |
+| `npm run build -w web` | Generate the static export at `apps/web/out`. |
+| `npm run start -w web` | Preview the last export on 127.0.0.1 port 3000. Set `PORT` to change the port. |
+| `npm run test:web` | Run local unit tests. |
+| `npm run test:e2e` | Run installed Chrome against the local dev server on port 3030. |
+| `npm run test:export` | Run the same suite against a fresh preview server on port 3031 after building. |
 
-Copy `.env.example` to `.env.local` and fill in the deployed API URL and Firebase web app config.
+## Routes and data
 
-```sh
-npm run dev --workspace=web
-```
+The feed at `/` supports vertical snap scrolling and arrow keys. Photo sets also scroll horizontally. `/?tab=following` selects the personal feed. Explore searches loaded posts and starter galleries and can look up an exact creator handle. Topic filters apply to the curated galleries.
 
-The app runs on `http://localhost:3000`.
+CloudFront serves exported profile and post shells for `/profiles/{username}/` and `/profiles/{username}/posts/{postId}/`. The browser resolves the actual URL on hydration. The local preview loads the [same routing function](../../infra/lib/web-router.js). Keep these rewrites in sync with static route generation.
+
+Studio lives at `/me/`. Drafts are saved explicitly to IndexedDB for the current creator. They survive sign-out on that browser and can be lost if the browser clears storage. Originals use local storage scoped by account or guest. Interactions on real posts go to the API. Memberships and following are at `/me/subscriptions/`.
+
+## Mobile checks
+
+Use an iPhone simulator with Safari and a local build accessible from the simulator. See the [XCUITest guide](../../e2e/ios/README.md) for the automated rotation and app switching checks. The guest links `/?post=orbit-1` and `/?post=orbit-motion` exercise the photo and video viewers without publishing media.
+
+- Swipe horizontally and vertically, rotate in both directions and check that the same post stays visible. Check the top and bottom actions with Safari's toolbars visible.
+- Switch through Home and another app, then return to a playing clip. Repeat with a manually paused clip. Verify that reduced motion prevents automatic playback of the sample.
+- Try the Explore keyboard and filters, browser history, sign-in return routes and a long caption. Open and dismiss a sheet with the keyboard shown.
+- With a development account, save a draft, reload, reopen it, change the audience and verify access with a second account. Test real uploads sparingly because processing can incur cloud charges.
+
+Never put Firebase Admin credentials, Stripe keys or CloudFront signing keys into public environment variables. Use [the release procedure](../../infra/README.md) to publish an export.

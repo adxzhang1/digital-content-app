@@ -1,52 +1,57 @@
-# Digital Content App
+# Orbit
 
-TypeScript monorepo with a Next.js frontend, AWS Lambda backend, and CDK infrastructure.
+A mobile-first web app for independent creators to publish photo sets and short videos, build a following and offer exclusive posts.
 
-- `apps/web`: frontend.
-- `packages/backend`: API handlers. See the [backend docs](packages/backend/README.md) for the data model.
-- `infra`: AWS infrastructure.
+[Development site](https://d35094fq173bqe.cloudfront.net/) · [Original video](https://d35094fq173bqe.cloudfront.net/?post=orbit-motion) · [Creator Studio](https://d35094fq173bqe.cloudfront.net/me/) · [Guidelines](https://d35094fq173bqe.cloudfront.net/about/)
 
-## Local Development
+The development site uses the existing AWS and Firebase development environment. Uploads, follows and comments on real accounts persist. **Billing is disabled.** Orbit Originals are fictional starter galleries with separate browser-local reactions, follows, notes and saves.
 
-Requires Node.js 22 or later.
+## Product
 
-Copy `apps/web/.env.example` to `apps/web/.env.local` and fill in the API URL and Firebase configuration.
+- Browse by swiping up and down, swipe across a photo set, explore creators by handle, follow for free and save posts privately.
+- Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, check processing, update captions and remove posts.
+- The API checks public, followers-only and members-only access before returning captions, signing media or allowing interaction. Older posts without an audience stay restricted to signed-in viewers with completed profiles and are excluded from discovery.
+- Stripe Connect, hosted Checkout and the customer portal support a USD 5 monthly plan per creator when configured. Only the server can grant membership. A free follow never grants members-only access.
+
+## Run locally
+
+Use Node 22 or newer and npm 11. From the repository root, run `npm ci`. For a new checkout, copy `apps/web/.env.example` to `apps/web/.env.local` and set the deployed API URL and matching public Firebase web app settings. Enable email/password sign-in in that Firebase project. Keep service accounts and private keys out of the web workspace.
 
 ```sh
-npm install
 npm run dev
 ```
 
-Open http://localhost:3000. Sign in or create an account at `/auth`.
+Open [localhost](http://localhost:3000/). The web app calls the configured backend directly. Use a development stage and test accounts. Verification is required for media upload grants and creator payout setup.
 
-## Creator membership demo
-
-Sign in and choose **Support** from another creator’s profile or from Following. The demo uses a $5 USD monthly plan. Choose the approval or decline card and select **Simulate payment**. Open **Subscriptions** to see initial checkouts, cancel at the end of a billing period, or resume before the end date.
-
-The simulator in `apps/web/src/features/billing/demo-billing.ts` uses account-scoped local storage. It calculates renewal dates without creating recurring transactions. Clearing site data removes the demo history. Free subscriptions and access to posts are independent of the demo.
-
-There are no Stripe credentials, SDK calls, webhooks, charges or payouts. For a future Stripe integration, replace the browser simulator with authenticated server-created Checkout sessions, server-managed subscription changes and verified webhook updates. Never use demo records to grant paid access.
-
-## Checks
+## Verify a release
 
 ```sh
 npm run lint
 npm run typecheck
+npm test
+npm test -w @digital-content/infra
 npm run build
+npm run test:e2e
+npm run test:export
 ```
 
-## Deploy
+The two browser runs exercise the same Playwright scenarios against Next development mode and the static release respectively. Both use installed Chrome, with test fixtures for account, billing and media flows. The infrastructure suite synthesizes a template, then checks configuration, routing and deployment safeguards. See the [web guide](apps/web/README.md) for previews and mobile checks.
 
-Configure AWS credentials for the target account and region. The CDK app deploys `DigitalContentApp-dev`. Create these SSM parameters under `/digital-content/dev/` before deploying.
+## Architecture and operations
 
-- `firebase-service-account`: service account JSON (`SecureString`).
-- `media-signing-public-key`: public key (`String`).
-- `media-signing-private-key`: private key (`SecureString`).
+| Area | Implementation |
+| --- | --- |
+| [Web](apps/web/README.md) | Next.js static export in a private S3 bucket behind CloudFront. Firebase sessions and TanStack Query in the browser. |
+| [API and media](packages/backend/README.md) | API Gateway HTTP API, Lambda, on-demand DynamoDB, direct S3 uploads, SQS workers, Sharp images, MediaConvert HLS, signed CloudFront delivery. |
+| [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index and bounded follow queries. Includes a local benchmark with 100,000 synthetic profiles. |
+| [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, reports and an operator review command. |
+| [Payments](packages/backend/BILLING.md) | Secure configuration, Stripe Connect onboarding, signed webhooks and entitlement reconciliation. |
+| [AWS release](infra/README.md) | CDK stages, deployment checks, static publishing, rollback, cost controls and incident response. |
 
-```sh
-npm run deploy
-```
+## Before opening production
 
-The post API signs one CloudFront policy for each video's HLS folder. The manifest Lambda copies the signature onto playlist and segment links, which share the initial playback URL's expiration.
-
-Set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` to the stack's `ApiUrl` output.
+1. Provision an isolated production stage with its own Firebase project, service credentials, signing keys and authorized web origin. Review the CDK diff and test backup recovery, rollback and alert delivery.
+2. Assign operators for support, account deletion requests, abuse reports and appeals. Review privacy, retention, terms, rights, prohibited content, tax and refund policies. The current content policy is for non-explicit creative work.
+3. Obtain provider approval for the business model. Complete the [sandbox checklist](packages/backend/BILLING.md) before enabling live payments. Never rely on a browser redirect for access.
+4. Configure an AWS Budget with a monitored recipient. Verify actual spend per upload, minute of video and feed session. Storage, queue polling and traffic can incur costs. The default daily site-wide video reservation limit is 20. Alerts and throttles cannot guarantee a dollar ceiling.
+5. Run cost-bounded load tests on an isolated stage before raising quotas. Validate hot creators, skewed follower counts, media delivery, p95 latency, throttles, retry rates and queue backlog. A synthetic benchmark cannot establish live capacity. Following currently merges groups of 12 creators in sequence. Revisit this tradeoff for accounts following many active creators.
