@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -10,14 +10,18 @@ import { collections, uniqueCreators, editorialUrl, type FeedPost } from "./cata
 import { CreatorRow } from "./creator";
 import styles from "./home.module.css";
 
+const sidebarViewport = "(min-width: 1021px)";
+function watchSidebar(notify: () => void) {
+  const media = matchMedia(sidebarViewport);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+}
+
 export function Suggestions({ posts }: { posts: FeedPost[] }) {
   const { account } = useAuth();
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
-  const suggestions = uniqueCreators([
-    ...posts.filter(post => !post.location).map(post => post.profile),
-    ...[2, 1, 5, 3, 4, 6, 0].map(i => collections[i]),
-  ]).filter(creator => creator.profileId !== account?.profileId).slice(0, 5);
+  const visible = useSyncExternalStore(watchSidebar, () => matchMedia(sidebarViewport).matches, () => false);
 
   useEffect(() => {
     function handle(event: KeyboardEvent) {
@@ -31,6 +35,13 @@ export function Suggestions({ posts }: { posts: FeedPost[] }) {
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   }, [router]);
+
+  // A CSS-hidden sidebar would still request every creator's follow state.
+  if (!visible) return null;
+  const suggestions = uniqueCreators([
+    ...posts.filter(post => !post.location).map(post => post.profile),
+    ...[2, 1, 5, 3, 4, 6, 0].map(i => collections[i]),
+  ]).filter(creator => creator.profileId !== account?.profileId).slice(0, 5);
 
   return (
     <aside className={styles.suggestions} aria-label="Discover">

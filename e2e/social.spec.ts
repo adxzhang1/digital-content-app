@@ -90,6 +90,11 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   await actions.getByRole("button", { name: "Private notes" }).tap();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("Bring the 35mm lens.");
+  await page.setViewportSize({ width: 874, height: 293 });
+  await expect(dialog.getByRole("textbox")).not.toBeFocused();
+  await expect(dialog.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("textbox")).toHaveValue("Bring the 35mm lens.");
   await dialog.getByRole("button", { name: "Save note" }).tap();
   await expect(dialog.getByText("Bring the 35mm lens.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).tap();
@@ -137,4 +142,27 @@ test("member can react, manage comments, report a post and review saved items", 
   await page.getByRole("button", { name: /Remove @trails/ }).tap();
   await expect(card).toHaveCount(0);
   expect(state.saved).toBe(false);
+});
+
+test("a phone skips follow-state reads for the hidden recommendation list", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  const profiles = Array.from({ length: 5 }, (_, i) => ({
+    ...post, postId: "post_" + i, profileId: "p_" + i,
+    profile: { ...post.profile, username: "artist" + i, profileId: "p_" + i },
+  }));
+  const reads = new Set<string>();
+  await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: profiles } }));
+  await page.route("**/subscriptions/profile/*", route => {
+    if (route.request().method() === "GET") reads.add(new URL(route.request().url()).pathname.split("/").pop()!);
+    return route.fulfill({ headers: cors, json: { subscribed: false } });
+  });
+  await login(page, "/");
+  await expect(page.getByRole("article").first()).toContainText("@artist0");
+  // The timeline mounts the active and next post. Recommendations should
+  // fetch no additional creators until the viewport actually shows them.
+  await expect.poll(() => [...reads].sort()).toEqual(["p_0", "p_1"]);
+  await expect(page.locator('aside[aria-label="Discover"]')).toHaveCount(0);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await expect(page.getByRole("heading", { name: "Suggested creators" })).toBeVisible();
+  await expect.poll(() => reads.size).toBe(5);
 });

@@ -104,10 +104,11 @@ function Directory({ initial, focus, topic, people }: {
         <h1>Explore</h1>
         <form role="search" className={styles.search} onSubmit={event => {
           event.preventDefault();
+          event.currentTarget.querySelector("input")?.blur();
           router.replace(url(topic, people), { scroll: false });
         }}>
           <Search size={20} />
-          <input autoFocus={focus} autoComplete="off" maxLength={60} spellCheck="false" autoCapitalize="none"
+          <input autoFocus={focus} autoComplete="off" maxLength={60} spellCheck="false" autoCapitalize="none" enterKeyHint="search"
             aria-label="Search creators and posts" placeholder="Try a username, topic or caption"
             value={search} onChange={event => setSearch(event.target.value)} />
           {search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X size={18} /></button>}

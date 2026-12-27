@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -65,6 +65,19 @@ export function Navigation() {
   const [open, setOpen] = useState(false);
   const signIn = session.status === "needs_onboarding" ? "Finish setup" : "Sign in";
   const profilePath = account ? `/profiles/${account.username}/` : signInLink(session.status === "checking_firebase" ? "/" : pathname);
+  useEffect(() => {
+    if (!navigator.maxTouchPoints) return;
+    // Safari can leave the virtual keyboard over a dialog after rotation.
+    // Dismiss the keyboard while keeping the draft and dialog intact.
+    const orientation = screen.orientation ?? matchMedia("(orientation: landscape)");
+    const dismissKeyboard = () => {
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement ||
+          (field instanceof HTMLInputElement && /^(text|search|email|url|password|tel|number)$/.test(field.type))) field.blur();
+    };
+    orientation.addEventListener("change", dismissKeyboard);
+    return () => orientation.removeEventListener("change", dismissKeyboard);
+  }, []);
   return (
     <>
       <nav aria-label="Main" className={styles.sidebar}>

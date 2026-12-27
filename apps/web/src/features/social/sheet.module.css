@@ -204,3 +204,13 @@
 
   .sheet > section { padding-bottom: env(safe-area-inset-bottom); }
 }
+
+@media (min-width: 540px) and (max-height: 500px) {
+  .sheet { max-height: calc(100dvh - 18px - env(safe-area-inset-bottom)); }
+  .sheet header { padding-block: 6px; }
+  .info { padding-top: 6px; }
+  .comments { min-height: 52px; padding-block: 10px; }
+  .comments .empty { margin: 0; padding: 0; }
+  .comments .empty svg { display: none; }
+  .composer { margin-bottom: 8px; }
+}

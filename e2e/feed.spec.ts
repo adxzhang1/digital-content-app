@@ -53,9 +53,14 @@ test("a topic and the mobile creator search work during paging", async ({ page }
   }));
   await page.goto("/explore/?topic=Music");
   await expect(page.getByRole("link", { name: /@mileswest/ }).first()).toBeVisible();
-  await page.getByRole("link", { name: "All posts" }).click();
+  const all = page.getByRole("link", { name: "All posts" });
+  await all.click();
+  await expect(all).toHaveAttribute("aria-current", "page");
   const input = page.getByRole("textbox", { name: "Search creators and posts" });
   await input.fill("miareyes");
+  await input.press("Enter");
+  await expect(input).not.toBeFocused();
+  await expect(page).toHaveURL(/q=miareyes/);
   expect((await input.boundingBox())!.width).toBeGreaterThan(150);
   await page.getByRole("link", { name: "Mia Reyes @miareyes" }).click();
   await expect(page.getByRole("heading", { name: "Mia Reyes" })).toBeVisible();
@@ -101,4 +106,34 @@ test("rotation keeps the playing post and all phone controls in view", async ({ 
     const nav = page.getByRole("navigation", { name: "Mobile" });
     await expect(nav.getByRole("button", { name: "More" })).toBeInViewport({ ratio: 1 });
   }
+});
+
+test("reduced motion keeps the original video paused until explicitly played", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [] },
+  }));
+  await page.goto("/?post=orbit-motion");
+  const play = page.getByRole("button", { name: "Play clip" });
+  const video = page.getByRole("article", { name: "Post by Nia James" }).locator("video");
+  await expect(page.getByRole("article").getByRole("button", { name: "Follow" })).toBeEnabled();
+  await expect(video).toHaveJSProperty("paused", true);
+  await play.tap();
+  await expect(video).toHaveJSProperty("paused", false);
+});
+
+test("a failed discovery request recovers on explicit retry without a refresh loop", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" },
+    status: ++attempts === 1 ? 503 : 200, json: { posts: [hero] },
+  }));
+  await page.goto("/");
+  const retry = page.getByRole("button", { name: "Retry live feed" });
+  await expect(retry).toBeVisible();
+  expect(attempts).toBe(1);
+  await retry.tap();
+  await expect(page.getByRole("article").first()).toContainText(hero.caption);
+  await expect(retry).toHaveCount(0);
+  expect(attempts).toBe(2);
 });
