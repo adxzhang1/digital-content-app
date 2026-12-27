@@ -75,7 +75,8 @@ test("video playback requests signed HLS resources and supports sound and transp
   test.skip(!supported, "The synthetic stream requires Chromium with fragmented MP4 recording.");
   const video = await testVideo(page);
   const origin = new URL(baseURL!).origin;
-  const signed = "https://media.example.test/hls/main.m3u8?Policy=example&Signature=test&Key-Pair-Id=key";
+  let signature = "test";
+  let renewals = 0;
   const requests: URL[] = [];
   const thumbnail = { mediaId: "media", type: "VIDEO", position: 0, url: "/editorial/01.webp" };
   const post = {
@@ -90,7 +91,10 @@ test("video playback requests signed HLS resources and supports sound and transp
     likeCount: 0,
     thumbnail,
   };
-  const detail = { ...post, media: [{ ...thumbnail, sources: { hls: { url: signed } } }] };
+  const detail = () => {
+    const url = `https://media.example.test/hls/main.m3u8?Policy=example&Signature=${signature}&Key-Pair-Id=key`;
+    return { ...post, media: [{ ...thumbnail, sources: { hls: { url } } }] };
+  };
 
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
@@ -98,16 +102,23 @@ test("video playback requests signed HLS resources and supports sound and transp
     const headers = { "Access-Control-Allow-Origin": "*" };
     if (url.pathname === "/discover") {
       const profile = { profileId: "creator", username: "mira", displayName: "Mira Chen" };
-      return route.fulfill({ json: { posts: [{ ...detail, profile }] }, headers });
+      return route.fulfill({ json: { posts: [{ ...detail(), profile }] }, headers });
     }
     if (url.pathname === "/public/profiles/mira/posts") {
       return route.fulfill({ json: { posts: [post] }, headers });
     }
     if (url.pathname === "/public/profiles/mira/posts/video") {
-      return route.fulfill({ json: { post: detail }, headers });
+      if (signature === "renewed") renewals++;
+      return route.fulfill({ json: { post: detail() }, headers });
     }
     if (url.hostname !== "media.example.test") return route.abort();
     requests.push(url);
+    // Expire the credential after loading the manifest and initialization
+    // segment. The player should refresh once and retry just this fragment.
+    if (url.pathname.endsWith("segment.m4s") && url.searchParams.get("Signature") === "test") {
+      signature = "renewed";
+      return route.fulfill({ status: 403, headers });
+    }
     if (url.pathname.endsWith(".m3u8")) {
       return route.fulfill({
         headers,
@@ -129,9 +140,12 @@ test("video playback requests signed HLS resources and supports sound and transp
   const player = page.locator("video");
   await expect.poll(() => player.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
   await expect(player).toHaveJSProperty("muted", true);
-  expect(requests.some(url => url.pathname.endsWith("segment.m4s"))).toBe(true);
+  expect(renewals).toBe(1);
+  expect(requests.filter(url => url.pathname.endsWith(".m3u8"))).toHaveLength(1);
+  expect(requests.filter(url => url.pathname.endsWith("segment.m4s"))
+    .map(url => url.searchParams.get("Signature"))).toEqual(["test", "renewed"]);
   for (const request of requests) {
-    expect(request.searchParams.get("Signature")).toBe("test");
+    if (!request.pathname.endsWith("segment.m4s")) expect(request.searchParams.get("Signature")).toBe("test");
     expect(request.searchParams.get("Policy")).toBe("example");
     expect(request.searchParams.get("Key-Pair-Id")).toBe("key");
   }
