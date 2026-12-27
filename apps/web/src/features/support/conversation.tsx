@@ -4,7 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import {
-  supportKey, topics, updateCase, type Category, type Submission, type SupportCase,
+  ownsSupportSession, SupportAccessError, supportKey, topics, updateCase,
+  type Category, type Submission, type SupportCase,
 } from "./support-api";
 import styles from "./support.module.css";
 
@@ -31,10 +32,11 @@ type Props = {
   userId: string;
   refreshing: boolean;
   onRefresh: () => Promise<SupportCase[] | undefined>;
+  onDenied: () => void;
   onBack: () => void;
 };
 
-export function Conversation({ category, item, user, userId, refreshing, onRefresh, onBack }: Props) {
+export function Conversation({ category, item, user, userId, refreshing, onRefresh, onDenied, onBack }: Props) {
   const client = useQueryClient();
   const [body, setBody] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -46,7 +48,9 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
     gcTime: 0,
     retry: false,
     networkMode: "always",
+    onError: error => { if (error instanceof SupportAccessError) onDenied(); },
     onSuccess: updated => {
+      if (!ownsSupportSession(user)) return;
       // Update only an existing inbox. A sign-out may already have removed it.
       client.setQueriesData<SupportCase[]>({ queryKey: supportKey(userId), exact: true },
         existing => existing && [updated, ...existing.filter(entry => entry.category !== category)]);
@@ -144,7 +148,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               </label>
               <textarea
                 id="support-message" aria-describedby="support-privacy" value={body} maxLength={1200}
-                autoComplete="off" rows={5} disabled={busy}
+                autoComplete="off" rows={5} disabled={action.isPending}
                 onChange={event => setBody(event.target.value)}
               />
               <p id="support-privacy">Never include passwords, sign-in codes, card numbers or bank details.

@@ -17,8 +17,9 @@
   line-height: 1.1;
 }
 .intro h1 { font-size: clamp(2rem, 5.6vw, 3.8rem); }
+.intro p { margin-top: 12px; font-size: .9rem; line-height: 1.5; color: var(--text-muted); text-wrap: pretty; }
 .page h2 { font-size: clamp(1.5rem, 2.5vw, 1.75rem); }
-.stamp { width: clamp(62px, 17vw, 150px); }
+.stamp { width: clamp(62px, 17vw, 150px); align-self: start; }
 .columns {
   margin-top: clamp(20px, 3vw, 34px);
   display: grid;

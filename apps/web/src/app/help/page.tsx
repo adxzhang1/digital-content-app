@@ -10,7 +10,10 @@ export default function HelpPage() {
   return (
     <main className={styles.page}>
       <header className={styles.intro}>
-        <h1>Help &amp; support</h1>
+        <div>
+          <h1>Help &amp; support</h1>
+          <p>We can’t guarantee a response time. Please don’t use this page for emergencies.</p>
+        </div>
         <Postcard />
       </header>
       <div className={styles.columns}>

@@ -24,6 +24,8 @@ async function services(page: Page, baseURL?: string) {
     submissions: [] as Submission[],
     withdrawals: [] as string[],
     failPost: 0,
+    failRead: 0,
+    failWithdrawal: 0,
     reads: 0,
   };
   await page.route("**/*", async route => {
@@ -43,6 +45,7 @@ async function services(page: Page, baseURL?: string) {
     if (!request.headers().authorization?.startsWith("Bearer ")) return send({}, 401);
     if (request.method() === "GET") {
       state.reads++;
+      if (state.failRead) return send({}, state.failRead);
       return send({ cases: state.cases });
     }
     let updated: SupportCase;
@@ -59,6 +62,7 @@ async function services(page: Page, baseURL?: string) {
         { author: "YOU", body: input.message, createdAt: updated.createdAt },
       ];
     } else if (request.method() === "DELETE") {
+      if (state.failWithdrawal) return send({}, state.failWithdrawal);
       const previous = state.cases.find(item => item.category === url.pathname.split("/").at(-1));
       if (!previous || previous.revision !== url.searchParams.get("revision")) return send({}, 409);
       state.withdrawals.push(previous.revision);
@@ -199,4 +203,91 @@ test("refresh reconciles a lost response without sending a duplicate follow-up",
   await page.getByRole("button", { name: "All requests" }).click();
   await expect(page).toHaveURL("/help/");
   expect(state.submissions).toHaveLength(1);
+});
+
+test("a transient refresh preserves the draft, then a denied focus check clears it", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.cases = [conversation("SAFETY", "REPLIED")];
+  await login(page, "/help/?category=SAFETY");
+  const message = page.getByRole("textbox");
+  await message.fill("Sensitive draft");
+  await expect(page.getByText(/can’t guarantee a response time/)).toBeVisible();
+  state.failRead = 503;
+  await page.getByRole("button", { name: "Refresh requests" }).click();
+  await expect(page.getByText(/Couldn’t refresh/)).toBeVisible();
+  await expect(message).toHaveValue("Sensitive draft");
+  await expect(page.getByText("A private reply")).toBeVisible();
+
+  state.failRead = 401;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const reauthenticate = page.getByRole("button", { name: "Sign out and sign in again" });
+  await expect(reauthenticate).toBeVisible();
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+  await expect(message).toHaveCount(0);
+  await reauthenticate.click();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  state.failRead = 0;
+  state.cases = [];
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL("/help/?category=SAFETY");
+  await expect(message).toHaveValue("");
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+});
+
+test("access loss on send or withdrawal clears private content immediately", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.cases = [conversation("ACCOUNT", "REPLIED")];
+  await login(page, "/help/?category=ACCOUNT");
+  await page.getByRole("textbox").fill("Sensitive follow-up");
+  state.failPost = 403;
+  await page.getByRole("button", { name: "Send follow-up" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in again" })).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveValue("");
+  state.failWithdrawal = 401;
+  await page.getByRole("button", { name: "Withdraw request" }).click();
+  await page.getByRole("button", { name: "Confirm withdrawal" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in again" })).toBeVisible();
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+});
+
+test("a delayed send cannot restore messages after signing into a new session", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/me/support", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await pending;
+    await route.fulfill({ headers: cors, json: { case: conversation("ACCOUNT", "REPLIED") } });
+  });
+  await login(page, "/help/?category=ACCOUNT");
+  await page.getByRole("textbox").fill("Send from the old session");
+  const started = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/me/support"));
+  await page.getByRole("button", { name: "Send request" }).click();
+  const request = await started;
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/");
+  await more.click();
+  await page.getByRole("link", { name: "Help & support" }).click();
+  await page.getByRole("link", { name: "Sign in for support" }).click();
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Account access" }).click();
+  await page.getByRole("textbox").fill("New session draft");
+  expect(state.reads).toBeGreaterThan(1);
+  release();
+  await (await request.response())?.finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByRole("textbox")).toHaveValue("New session draft");
+  await expect(page.getByText("A private reply")).toHaveCount(0);
 });

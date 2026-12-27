@@ -36,11 +36,22 @@ export function isCategory(value: unknown): value is Category {
 
 const endpoint = publicConfig.apiBaseUrl + "/me/support";
 
+export class SupportAccessError extends Error {}
+
+// An account can change while Firebase refreshes a token or while a request
+// is in flight. Re-signing into the same UID also starts a new session.
+export function ownsSupportSession(user: User) {
+  return firebaseAuth.currentUser === user;
+}
+
+function checkSession(user: User) {
+  if (!ownsSupportSession(user)) throw new SupportAccessError();
+}
+
 async function request(user: User, path: string, options: RequestInit) {
-  // Bind pending work to the user who opened this inbox, even if the account
-  // changes while Firebase is refreshing the token.
+  checkSession(user);
   const token = await user.getIdToken();
-  if (user.uid !== firebaseAuth.currentUser?.uid) throw new Error("Your account changed. Sign in again.");
+  checkSession(user);
   const response = await fetch(endpoint + path, {
     ...options,
     signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(options.signal ? [options.signal] : [])]),
@@ -50,13 +61,18 @@ async function request(user: User, path: string, options: RequestInit) {
       ...(options.body ? { "content-type": "application/json" } : {}),
     },
   });
+  checkSession(user);
+  if (response.status === 401 || response.status === 403) throw new SupportAccessError();
   if (response.status === 409) throw new Error("This request has changed. Refresh to see the latest conversation.");
   if (response.status === 429) throw new Error("Wait a minute before sending another message on this topic.");
   if (!response.ok) {
     const data = await response.json().catch(() => null);
+    checkSession(user);
     throw new Error(data?.message || "Couldn’t complete this request. Refresh and try again.");
   }
-  return response.json();
+  const data = await response.json();
+  checkSession(user);
+  return data;
 }
 
 export async function getCases(user: User, signal: AbortSignal): Promise<SupportCase[]> {

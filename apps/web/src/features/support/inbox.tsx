@@ -1,15 +1,18 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronRight, LockKeyhole, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";
-import { getCases, isCategory, supportKey, topics, type Category } from "./support-api";
+import { signOutCurrentUser } from "@/lib/auth-client";
+import {
+  getCases, isCategory, ownsSupportSession, SupportAccessError, supportKey, topics, type Category,
+} from "./support-api";
 import { Conversation, Status } from "./conversation";
 import styles from "./support.module.css";
 
@@ -20,7 +23,7 @@ export function SupportInbox() {
   if (isAuthSessionLoading(session)) return <p role="status">Checking your account…</p>;
   if (session.status === "ready") {
     return (
-      <Inbox key={session.account.userId} selected={initial}
+      <PrivateRequests key={session.account.userId} selected={initial}
         user={session.firebaseUser} account={session.account} />
     );
   }
@@ -46,19 +49,83 @@ function ClosureNotice() {
   );
 }
 
-function Inbox({ user, account, selected }: { user: User; account: AppAccount; selected?: Category }) {
+type InboxProps = { user: User; account: AppAccount; selected?: Category };
+
+function PrivateRequests(props: InboxProps) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const [locked, setLocked] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  function lock() {
+    // Drop the mounted editor (including unsent text) and all cached messages.
+    // A delayed failure must never clear a newer session's inbox.
+    if (!ownsSupportSession(props.user)) return;
+    setLocked(true);
+    client.removeQueries({ queryKey: supportKey(props.account.userId), exact: true });
+  }
+
+  async function signInAgain() {
+    if (!ownsSupportSession(props.user)) return;
+    setPending(true);
+    try {
+      await signOutCurrentUser();
+      router.replace(signInLink(props.selected ? "/help/?category=" + props.selected : "/help/"));
+    } catch {
+      setFailed(true);
+      setPending(false);
+    }
+  }
+
+  if (!locked) return <Inbox {...props} onDenied={lock} />;
+  return (
+    <section className={styles.card} aria-label="Private support">
+      <h2>Sign in again</h2>
+      <p role="alert">We couldn’t verify access to your requests. Sign out and sign back in to continue.</p>
+      <button type="button" className={styles.primary} onClick={signInAgain} disabled={pending}>
+        {pending ? "Signing out…" : "Sign out and sign in again"}
+      </button>
+      {failed && <p role="alert">Couldn’t sign out. Check your connection and try again.</p>}
+    </section>
+  );
+}
+
+function Inbox({ user, account, selected, onDenied }: InboxProps & { onDenied: () => void }) {
   const router = useRouter();
   const panel = useRef<HTMLElement>(null);
   const previous = useRef(selected);
   const requests = useQuery({
     queryKey: supportKey(account.userId),
-    queryFn: ({ signal }) => getCases(user, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getCases(user, signal);
+      } catch (error) {
+        if (error instanceof SupportAccessError && !signal.aborted) onDenied();
+        throw error;
+      }
+    },
     gcTime: 0,
     networkMode: "always",
-    refetchOnReconnect: false,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnMount: "always",
     retry: false,
   });
+
+  // TanStack observes visibility changes. Also cover switching windows
+  // without hiding the tab and restoring a page from the browser's history.
+  const { refetch } = requests;
+  useEffect(() => {
+    const check = () => void refetch({ cancelRefetch: false });
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) check(); };
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [refetch]);
 
   useLayoutEffect(() => {
     if (previous.current === selected) return;
@@ -107,6 +174,7 @@ function Inbox({ user, account, selected }: { user: User; account: AppAccount; s
           userId={account.userId}
           refreshing={requests.isFetching}
           onRefresh={async () => (await requests.refetch()).data}
+          onDenied={onDenied}
           onBack={() => open()}
         />
       ) : (
