@@ -21,7 +21,7 @@ const guidance = {
   BILLING: <>For payment details or cancellations, open <Link href="/me/subscriptions/">Memberships</Link>.
     Sending a message won’t change your billing.</>,
   SAFETY: "Tell us what happened. Include a post link or username if it helps us find the issue.",
-  APPEAL: "Describe the decision and why you want us to review it. Include a post link if available.",
+  APPEAL: "Tell us why we should review the decision. If you have a case ID, paste it here from Activity → Notices.",
   CLOSURE: <>Sending this request won’t close your account, delete data or cancel payments.
     {" "}<Link href="/me/subscriptions/">Manage memberships</Link> separately.</>,
 };
@@ -119,7 +119,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
       {item?.status === "OPEN" && (
         <p>Check back here for a reply from Orbit support. You can follow up after a reply.</p>
       )}
-      {category === "CLOSURE" && active && <p>{guidance.CLOSURE}</p>}
+      {category === "CLOSURE" && active && <p id="support-guidance">{guidance.CLOSURE}</p>}
       {confirmingWithdrawal ? (
         <section className={styles.withdraw} aria-label="Confirm withdrawal">
           <h3>Withdraw this request?</h3>
@@ -143,13 +143,13 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
                   Sending a new request will replace the previous {item.status === "CLOSED" ? "conversation" : "withdrawn request"}.
                 </p>
               )}
-              {(!followUp || category !== "CLOSURE") && <p>{guidance[category]}</p>}
+              {(!followUp || category !== "CLOSURE") && <p id="support-guidance">{guidance[category]}</p>}
               <label htmlFor="support-message">
                 {followUp ? "Your follow-up" : "Your message"}
                 <span>{body.length} / 1,200</span>
               </label>
               <textarea
-                id="support-message" aria-describedby="support-privacy" value={body} maxLength={1200}
+                id="support-message" aria-describedby="support-guidance support-privacy" value={body} maxLength={1200}
                 autoComplete="off" rows={5} disabled={action.isPending}
                 onChange={event => setBody(event.target.value)}
               />

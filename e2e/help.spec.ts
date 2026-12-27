@@ -103,6 +103,29 @@ test("guests see guidance and sign in to explicitly request a closure review", a
   expect(state.reads).toBe(1);
 });
 
+test("an appeal shares the case ID only in the private message after the author sends it", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const caseId = "0193eeda-036f-7048-82ab-4f927c129aba";
+  const content = `Please review case ${caseId}. I took this photograph.`;
+  const destinations: string[] = [];
+  page.on("request", request => destinations.push(request.url()));
+  await login(page, "/help/?category=APPEAL");
+  const message = page.getByRole("textbox");
+  await expect(message).toHaveAccessibleDescription(/case ID.*Activity → Notices.*Never include passwords/);
+  const send = page.getByRole("button", { name: "Send request" });
+  await expect(send).toBeDisabled();
+  await message.fill(content);
+  expect(state.submissions).toEqual([]);
+  await send.click();
+  await expect(page.getByText("Message sent for manual review.")).toBeVisible();
+  await expect(page.getByText(content)).toBeVisible();
+  expect(state.submissions).toEqual([{
+    category: "APPEAL", message: content, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  }]);
+  expect(destinations.every(url => !url.includes(caseId))).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(caseId);
+});
+
 test("Studio account settings link to a review request without submitting it", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   await login(page);
