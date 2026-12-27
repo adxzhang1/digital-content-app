@@ -9,8 +9,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Follow your favorite creators and discover exclusive work.",
     start_url: "/",
     display: "standalone",
-    background_color: "#0b0b0e",
-    theme_color: "#0b0b0e",
+    background_color: "#f7f5ef",
+    theme_color: "#f7f5ef",
     icons: [192, 512].map(size => ({
       src: `/orbit-${size}.png`, sizes: `${size}x${size}`, type: "image/png",
     })),

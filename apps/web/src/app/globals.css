@@ -1,20 +1,23 @@
 :root {
-  color-scheme: dark;
-  --background: #0b0b0e;
-  --foreground: #f8f8fb;
-  --surface: #151519;
-  --surface-muted: #1e1e24;
-  --border: #2a2a31;
-  --text-muted: #a4a4ae;
-  --accent: #ff5278;
+  color-scheme: light;
+  --background: #f7f5ef;
+  --foreground: #241d32;
+  --surface: #fff;
+  --surface-muted: #efecf4;
+  --border: #ded9d2;
+  --text-muted: #686175;
+  --accent: #6141c8;
   --accent-foreground: #fff;
-  --danger: #ff9097;
-  --success: #62e5b7;
-  --button-muted: #24242b;
-  --shadow: 0 16px 80px #0005;
-  --sidebar: clamp(226px, 18.8vw, 282px);
+  --coral: #f46c48;
+  --danger: #ae2940;
+  --success: #137152;
+  --button-muted: #eeebf5;
+  --shadow: 0 20px 72px #241d3224;
+  --sidebar: 0px;
   --bottom-nav: 0px;
+  --masthead: calc(75px + env(safe-area-inset-top));
   --font-geist-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-display: 'Fraunces Variable', Georgia, serif;
 }
 * { box-sizing: border-box; padding: 0; margin: 0; }
 body {
@@ -22,7 +25,7 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans);
   -webkit-font-smoothing: antialiased;
-  padding-left: var(--sidebar);
+  padding-top: var(--masthead);
   padding-bottom: var(--bottom-nav);
   -webkit-tap-highlight-color: transparent;
 }
@@ -34,21 +37,20 @@ button:disabled { cursor: default; }
 button, a { touch-action: manipulation; }
 svg { flex-shrink: 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-::selection { background: #ff527866; }
+::selection { background: #bba9ff77; }
 html:has(dialog[open]) { overflow: hidden; }
-@media (max-width: 1150px) { :root { --sidebar: 84px; } }
 @media (max-width: 760px) {
   :root {
-    --sidebar: 0px;
-    --bottom-nav: calc(61px + env(safe-area-inset-bottom));
+    --masthead: calc(56px + env(safe-area-inset-top));
+    --bottom-nav: calc(60px + env(safe-area-inset-bottom));
   }
 }
 @media (min-width: 540px) and (max-width: 1020px) and (max-height: 500px) {
   :root {
-    --sidebar: calc(64px + env(safe-area-inset-left));
+    --masthead: calc(46px + env(safe-area-inset-top));
     --bottom-nav: 0px;
   }
-  body { padding-right: env(safe-area-inset-right); }
+  body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
