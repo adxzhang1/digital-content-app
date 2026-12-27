@@ -97,7 +97,10 @@ export function Comments({ postId, userId, report, onReport }: {
 
   return (
     <>
-      {local && <p className={styles.info}>Notes on Orbit Originals stay in this browser.</p>}
+      {local && <p className={styles.info}>
+        {userId ? "Notes on Orbit Originals stay in this browser." :
+          "Anyone signed out in this browser can see guest notes."}
+      </p>}
       <div className={styles.comments} ref={feed}>
         {!ready && !query.isError && <p role="status">Loading comments…</p>}
         {!comments.length && ready && !query.hasNextPage && (

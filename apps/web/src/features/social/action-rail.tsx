@@ -104,7 +104,11 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
 
   const like = useMutation({
     mutationFn: async () => {
-      if (local) return editorial.update(postId, { liked: !liked });
+      if (local) {
+        editorial.update(postId, { liked: !liked });
+        if (!liked && !userId) setNotice("Liked as a guest in this browser");
+        return;
+      }
       const next = await setPostLike(profile.username, postId, !liked);
       client.setQueryData(likeKey, next);
       client.setQueryData<ProfilePostDetail>(
@@ -124,7 +128,8 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
         client.setQueryData(saveKey, result.saved);
         void client.invalidateQueries({ queryKey: savedKey(userId) });
       }
-      setNotice(saved ? "Removed from saved" : local ? "Saved on this device" : "Post saved");
+      const confirmation = userId ? "Saved on this device" : "Saved as a guest in this browser";
+      setNotice(saved ? "Removed from saved" : local ? confirmation : "Post saved");
     },
     onError: error => setNotice(error.message),
   });

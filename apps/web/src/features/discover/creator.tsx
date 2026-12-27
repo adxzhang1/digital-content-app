@@ -28,10 +28,12 @@ export function Follow({ creator }: { creator: Creator }) {
     return <ProfileSubscriptionButton username={creator.username} profileId={creator.profileId} only="follow" compact />;
   }
   const followed = Boolean(local.collection[creator.profileId]?.saved);
+  const scope = account ? "This browser only" : "Guest · this browser";
   return (
     <button
       type="button" disabled={isAuthSessionLoading(session)}
-      aria-pressed={followed} title="Follow this Orbit Original on this device"
+      aria-pressed={followed} title={scope}
+      data-followed={followed && !error ? true : undefined}
       className={styles.follow} onClick={() => {
         try {
           local.update(creator.profileId, { saved: !followed });
@@ -41,7 +43,12 @@ export function Follow({ creator }: { creator: Creator }) {
         }
       }}
     >
-      {error ? "Retry" : followed ? <><Check size={15} />Following</> : <><Plus size={15} />Follow</>}
+      {error ? "Retry" : followed ? (
+        <>
+          <span><Check size={14} />Following</span>
+          <small aria-hidden>{scope}</small>
+        </>
+      ) : <><Plus size={15} />Follow</>}
     </button>
   );
 }

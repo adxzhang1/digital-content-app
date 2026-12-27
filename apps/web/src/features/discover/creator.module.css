@@ -30,6 +30,9 @@
   min-height: 36px;
 }
 .follow[aria-pressed="true"] { background-color: var(--surface-muted); color: var(--foreground); }
+.follow[data-followed] { gap: 1px; min-height: 42px; flex-direction: column; }
+.follow span { display: flex; align-items: center; gap: 3px; }
+.follow small { font-size: 11px; line-height: 1.2; font-weight: 500; color: var(--text-muted); }
 .row .follow:not([aria-pressed="true"]) { background: #6141c813; color: var(--accent); }
 .row .follow svg { display: none; }
 .row a:hover strong { text-decoration: underline; }
