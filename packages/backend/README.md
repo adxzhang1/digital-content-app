@@ -2,6 +2,8 @@
 
 The [CDK stack](../../infra/lib/application-stack.ts) connects API Gateway to Lambda handlers, DynamoDB tables, private S3 media storage, CloudFront and asynchronous media workers. See [discovery and following](DISCOVERY.md), [comments, saves and moderation](SOCIAL.md) and [Stripe memberships](BILLING.md) for the other routes and operating procedures.
 
+Start with [moderator access](MODERATOR-ACCESS.md) to authorize a verified reviewer, then follow the [web review and appeal workflow](SOCIAL.md#web-reviewers). A deploy alone grants no accounts access.
+
 ## Session checks
 
 The Lambda authorizer uses [Firebase Admin revocation checks](https://firebase.google.com/docs/reference/admin/node/firebase-admin.auth.baseauth#baseauthverifyidtoken) on every invocation. It rejects disabled accounts, revoked or invalid ID tokens and failed verification attempts before reading the DynamoDB account record. The Firebase service account needs [`firebaseauth.users.get`](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/projects.accounts/lookup) in the correct project. Test an authenticated request with that stage's service account before release. Missing permission or a Firebase outage can block protected API requests.

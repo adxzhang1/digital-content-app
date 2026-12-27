@@ -14,6 +14,7 @@ The development site uses the existing AWS and Firebase development environment.
 - Get help in the [private inbox](https://d35094fq173bqe.cloudfront.net/help/), appeal a decision or request account closure for manual review. The dev inbox has no assigned staff or response guarantee. A request leaves billing and account data unchanged.
 - Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, recover interrupted uploads, check processing, update captions and remove posts. Studio Insights compares the current like and comment counts on up to 100 published posts.
 - For follower and member posts, creators can review an optional public preview of up to 100 characters before publishing. This line appears in discovery, search and galleries while the photo, video and private caption stay locked. Fans can report a visible preview independently of access to the underlying work.
+- Approved reviewers can open **More → Moderation** to inspect individual reports, take action, and review decisions. An operator must [grant access](packages/backend/MODERATOR-ACCESS.md) first.
 - The API checks public, followers-only and members-only access before returning captions, signing media or allowing interaction. Older posts without an audience stay restricted to signed-in viewers with completed profiles and are excluded from discovery.
 - Stripe Connect, hosted Checkout and the customer portal support a USD 5 monthly plan per creator when configured. Only the server can grant membership. A free follow never grants members-only access.
 
@@ -50,7 +51,7 @@ The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises AWS 
 | [Web](apps/web/README.md) | Next.js static export in a private S3 bucket behind CloudFront. Firebase sessions and TanStack Query in the browser. |
 | [API and media](packages/backend/README.md) | API Gateway HTTP API, Lambda, on-demand DynamoDB, direct S3 uploads, SQS workers, Sharp images, MediaConvert HLS, signed CloudFront delivery. |
 | [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index, bounded follow queries and local benchmarks with up to 120,000 synthetic profiles. |
-| [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, reports and an operator review command. |
+| [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, the report queue, web decisions, restoration and an operator CLI. |
 | [Support](packages/backend/SUPPORT.md) | Private requests, replies, withdrawal, expiry and operator access. |
 | [Payments](packages/backend/BILLING.md) | Secure configuration, Stripe Connect onboarding, signed webhooks and entitlement reconciliation. |
 | [AWS release](infra/README.md) | CDK stages, deployment checks, static publishing, rollback, cost controls and incident response. |
