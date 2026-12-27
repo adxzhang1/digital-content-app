@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
 import { Modal } from "@/app/modal";
+import { postHeadline } from "@/features/profile/profile-data";
 import { Avatar } from "./creator";
 import type { FeedPost } from "./catalog";
 import styles from "./contents.module.css";
@@ -31,6 +32,7 @@ export function Contents({ posts, index, step, close }: {
         {posts.slice(offset, end).map((post, position) => {
           const number = offset + position;
           const restricted = post.visibility === "MEMBERS" ? "Members only" : "Followers only";
+          const title = postHeadline(post);
           return (
             <button
               className={styles.row} type="button" key={post.postId}
@@ -41,7 +43,7 @@ export function Contents({ posts, index, step, close }: {
               <Avatar creator={post.profile} size={37} />
               <span>
                 <strong>{post.profile.displayName}</strong>
-                <small>{post.locked ? restricted : post.caption || "@" + post.profile.username}</small>
+                <small>{post.locked ? [restricted, title].filter(Boolean).join(" · ") : title || "@" + post.profile.username}</small>
               </span>
               {post.locked ? <LockKeyhole size={16} /> : <ArrowRight size={16} />}
             </button>

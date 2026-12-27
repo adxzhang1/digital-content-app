@@ -477,6 +477,13 @@ video.mediaElement {
   color: #564963;
 }
 
+.publicPreview {
+  max-width: min(32ch, 100%);
+  font: 500 clamp(1.18rem, 2.6dvh, 1.58rem)/1.25 var(--font-display);
+  letter-spacing: -.02em;
+  text-wrap: balance;
+}
+
 .locked > a, .locked > button {
   background: var(--accent);
   color: var(--accent-foreground);

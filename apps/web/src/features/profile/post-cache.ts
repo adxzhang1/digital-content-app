@@ -30,7 +30,7 @@ type Post = ProfilePostSummary | ProfilePostDetail;
 type Timeline = InfiniteData<{ posts: Post[] }>;
 type Revocation =
   | { kind: "unfollow"; profileId: string }
-  | { kind: "locked"; profileId: string; postId: string; visibility?: PostVisibility }
+  | { kind: "locked"; profileId: string; postId: string; visibility?: PostVisibility; publicPreview?: string }
   | { kind: "deleted"; postId: string };
 
 // Invalidation alone leaves the old data visible while fetching, or indefinitely
@@ -55,6 +55,7 @@ export function revokePostAccess(
   const redact = (post: Post) => ({
     ...post,
     visibility: change.kind === "locked" ? change.visibility ?? post.visibility : post.visibility,
+    ...(change.kind === "locked" && post.postId === change.postId && { publicPreview: change.publicPreview }),
     locked: true,
     caption: "",
     likeCount: 0,

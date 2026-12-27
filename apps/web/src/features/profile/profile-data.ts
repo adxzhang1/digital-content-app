@@ -45,6 +45,7 @@ export type ProfilePostSummary = {
   postId: string;
   profileId: string;
   caption: string;
+  publicPreview?: string;
   status: string;
   thumbnail: ProfilePostMedia | null;
   mediaCount: number;
@@ -60,3 +61,11 @@ export type ProfilePostDetail = Omit<ProfilePostSummary, "thumbnail"> & {
   media: ProfilePostMedia[];
   updatedAt?: string;
 };
+
+// A public preview is chosen independently by the creator. Never derive one
+// from a private caption, even when the client still has an older response.
+export function postHeadline(post: Pick<ProfilePostSummary, "caption" | "publicPreview" | "locked" | "visibility">) {
+  if (!post.locked) return post.caption;
+  if (post.visibility !== "MEMBERS" && post.visibility !== "FOLLOWERS") return "";
+  return post.publicPreview?.trim() ?? "";
+}

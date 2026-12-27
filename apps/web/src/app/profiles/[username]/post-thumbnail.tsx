@@ -3,7 +3,7 @@ import Image from "next/image";
 import { memo, useCallback, useState } from "react";
 import { observeThumbnail } from "@/features/profile/observe-thumbnail";
 import { isMediaExpired } from "@/features/profile/media-refresh";
-import type { ProfilePostSummary } from "@/features/profile/profile-data";
+import { postHeadline, type ProfilePostSummary } from "@/features/profile/profile-data";
 import styles from "./page.module.css";
 
 type Props = {
@@ -24,11 +24,13 @@ export const PostThumbnail = memo(function PostThumbnail({ post, username, renew
   const video = post.thumbnail?.type === "VIDEO";
   const createdAt = new Date(post.createdAt);
   const date = Number.isNaN(createdAt.getTime()) ? "" : dateFormat.format(createdAt);
-  const label = post.locked ? audience : post.caption || (video ? "Play video" : "Open post");
+  const headline = postHeadline(post);
+  const label = post.locked ? [audience, headline, date].filter(Boolean).join(" · ")
+    : headline || (video ? "Play video" : "Open post");
 
   return (
     <a
-      aria-label={post.locked && date ? `${label} · ${date}` : label}
+      aria-label={label}
       className={styles.post}
       href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}/`}
     >
@@ -52,7 +54,7 @@ export const PostThumbnail = memo(function PostThumbnail({ post, username, renew
         <time dateTime={post.createdAt}>{date}</time>
         {!post.locked && <span><Heart size={14} aria-hidden /> {post.likeCount.toLocaleString("en")}</span>}
       </span>
-      {!post.locked && post.caption && <span className={styles.caption}>{post.caption}</span>}
+      {headline && <span className={styles.caption} dir="auto">{headline}</span>}
     </a>
   );
 });

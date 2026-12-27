@@ -7,6 +7,7 @@ import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound 
 import { useAuth } from "@/features/auth/auth-provider";
 import { activePostRefreshOptions, hasExpiredMedia, refreshDelay } from "@/features/profile/media-refresh";
 import { detailOptions } from "@/features/profile/profile-post-api";
+import { postHeadline } from "@/features/profile/profile-data";
 import { PostMedia } from "@/features/post-feed/post-media";
 import { MediaLoading } from "@/features/post-feed/post-media-image-layer";
 import { PostMediaVideoManager } from "@/features/post-feed/post-media-video-manager";
@@ -37,7 +38,8 @@ function Locked({ post }: { post: FeedPost }) {
 }
 
 function Caption({ post }: { post: FeedPost }) {
-  const { caption, location, profile } = post;
+  const { location, profile } = post;
+  const caption = postHeadline(post);
   const [expanded, setExpanded] = useState(false);
   const long = caption.length > 92 || caption.split("\n").length > 2;
   return (
@@ -53,7 +55,7 @@ function Caption({ post }: { post: FeedPost }) {
         {!post.locked && <Follow creator={profile} />}
       </div>
       {caption && (
-        <p data-expanded={expanded || undefined}>
+        <p data-expanded={expanded || undefined} dir="auto">
           {long && !expanded ? caption.replace(/\s+/g, " ").slice(0, 88) + "…" : caption}
           {long && <button onClick={() => setExpanded(!expanded)}>{expanded ? "Less" : "More"}</button>}
         </p>

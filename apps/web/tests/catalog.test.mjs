@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { creatorUrl, matches, orderedFeed, originals, uniqueCreators } from "../src/features/discover/catalog.ts";
 
+test("a locked entry can be found by public preview without matching the private caption", () => {
+  const post = { ...originals[0], locked: true, caption: "Private letterpress", publicPreview: "Inside the print shop" };
+  assert.equal(matches(post, "Print Shop"), true);
+  assert.equal(matches(post, "letterpress"), false);
+});
+
 test("editorial galleries have local assets and separate routes from real creators", () => {
   assert.equal(uniqueCreators(originals.map(item => item.profile)).length, 7);
   for (const { postId, media, profile } of originals) {

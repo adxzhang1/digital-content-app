@@ -77,7 +77,7 @@ export function uniqueCreators(profiles: Creator[]) {
 
 export function matches(post: FeedPost, search: string) {
   const { username, displayName, topic } = post.profile;
-  return [username, displayName, topic, post.location, post.caption]
+  return [username, displayName, topic, post.location, post.publicPreview, post.locked ? undefined : post.caption]
     .some(value => value?.toLowerCase().includes(search.trim().replace(/^@/, "").toLowerCase()));
 }
 

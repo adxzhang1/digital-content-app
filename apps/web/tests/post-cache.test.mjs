@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { postDetailQueryKey, postsPageKey, revokePostAccess } from "../src/features/profile/post-cache.ts";
+import { postHeadline } from "../src/features/profile/profile-data.ts";
 
 const post = {
   postId: "crew", profileId: "creator", visibility: "FOLLOWERS", caption: "A private note",
@@ -10,6 +11,23 @@ const post = {
 const pages = posts => ({ pages: [{ posts }], pageParams: [undefined] });
 const feedKey = userId => ["feed", userId, false, "1", "revision"];
 const detailKey = userId => [...postDetailQueryKey("mira", post.postId), userId];
+
+test("locked headlines only use an explicit public preview, including on access loss", () => {
+  const privatePost = { ...post, publicPreview: "A screen-printing tutorial" };
+  assert.equal(postHeadline(privatePost), post.caption);
+  assert.equal(postHeadline({ ...privatePost, locked: true }), privatePost.publicPreview);
+  assert.equal(postHeadline({ ...privatePost, locked: true, visibility: "SIGNED_IN" }), "");
+  assert.equal(postHeadline({ ...post, locked: true }), "");
+  const client = new QueryClient();
+  client.setQueryData(feedKey("alice"), pages([privatePost, { ...privatePost, postId: "another" }]));
+  revokePostAccess(client, "mira", "alice", {
+    kind: "locked", postId: post.postId, profileId: post.profileId, visibility: post.visibility,
+  });
+  const [cleared, neighbor] = client.getQueryData(feedKey("alice")).pages[0].posts;
+  assert.equal(postHeadline(cleared), "");
+  assert.equal(postHeadline(neighbor), privatePost.publicPreview);
+  assert.equal(neighbor.caption, "");
+});
 
 test("unfollow redacts only the viewer’s affected account, creator and audience", () => {
   const client = new QueryClient();

@@ -24,6 +24,28 @@ async function mockDiscovery(page: Page, empty = false) {
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+test("Spotlight, Contents and Explore display the public preview of a locked post", async ({ page }) => {
+  const publicPreview = "A contact sheet and the three exposures that made the cut.";
+  const post = {
+    ...hero, visibility: "MEMBERS", locked: true, publicPreview,
+    caption: "This stale private caption must stay hidden", media: [],
+  };
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [post] },
+  }));
+  await page.goto("/");
+  const card = page.getByRole("article").first();
+  await expect(card.getByText(publicPreview)).toBeVisible();
+  await expect(card).not.toContainText(post.caption);
+  await page.getByRole("button", { name: "Open contents" }).click();
+  await expect(page.getByRole("dialog")).toContainText(publicPreview);
+  await expect(page.getByRole("dialog")).not.toContainText(post.caption);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Explore", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Members only · A contact sheet/ })).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText(post.caption);
+});
+
 test("opens at fresh content, fits a long name and stops at a repeated cursor", async ({ page }) => {
   const reads = await mockDiscovery(page);
   await page.goto("/");

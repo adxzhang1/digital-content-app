@@ -3,9 +3,9 @@ import Link from "next/link";
 import { ArrowUpRight, Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { postHeadline, type ProfilePostDetail, type ProfilePostSummary } from "@/features/profile/profile-data";
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
-import type { ProfilePostDetail, ProfilePostSummary } from "@/features/profile/profile-data";
 import { PostMedia } from "./post-media";
 import styles from "./post-feed.module.css";
 
@@ -37,11 +37,13 @@ function LockedPost({ username, post }: { username: string; post: Post }) {
   const { account } = useAuth();
   const members = post.visibility === "MEMBERS";
   const followers = post.visibility === "FOLLOWERS";
+  const preview = postHeadline(post);
 
   return (
     <div className={styles.locked}>
       <LockKeyhole aria-hidden size={32} />
       <h2>{members ? "Members only" : followers ? "Followers only" : "Sign in to view"}</h2>
+      {preview && <div className={styles.publicPreview} dir="auto">{preview}</div>}
       <p>
         {members
           ? `This post is exclusive to @${username}’s members.`

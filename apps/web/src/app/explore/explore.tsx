@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Play, Search, X } from "l
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
+import { postHeadline } from "@/features/profile/profile-data";
 import { collections, creatorUrl, matches, originals, uniqueCreators, type Creator, type FeedPost } from "@/features/discover/catalog";
 import { postLink } from "@/features/social/editorial";
 import styles from "./explore.module.css";
@@ -39,7 +40,9 @@ function Artwork({ post, eager = false }: { post: FeedPost; eager?: boolean }) {
 
 function Tile({ post, eager }: { post: FeedPost; eager?: boolean }) {
   const { username, displayName, topic } = post.profile;
-  const content = post.locked ? (post.visibility === "MEMBERS" ? "Members only" : "Followers only") : post.caption;
+  const audience = post.visibility === "MEMBERS" ? "Members only" : "Followers only";
+  const headline = postHeadline(post);
+  const content = post.locked ? [audience, headline].filter(Boolean).join(" · ") : headline;
   return (
     <a className={styles.tile} href={postLink(username, post.postId)} aria-label={`@${username} · ${content || "Open post"}`}>
       <Artwork post={post} eager={eager} />

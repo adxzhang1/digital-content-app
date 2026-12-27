@@ -27,6 +27,7 @@ const posts = Array.from({ length: 12 }, (_, index) => {
     status: "READY",
     createdAt: "2026-06-21T14:26:38Z",
     caption: locked ? "" : `Field notes ${index}`,
+    publicPreview: locked ? `Public preview ${index} from the print room` : undefined,
     likeCount: 124,
     mediaCount: 1,
     thumbnail,
@@ -56,7 +57,10 @@ async function mockProfile(page: Page) {
     if (post.locked) {
       return route.fulfill({
         status: 403,
-        json: { code: "POST_LOCKED", visibility: post.visibility, profileId: post.profileId },
+        json: {
+          code: "POST_LOCKED", visibility: post.visibility, profileId: post.profileId,
+          publicPreview: post.publicPreview,
+        },
         headers,
       });
     }
@@ -80,6 +84,7 @@ test("public profiles filter and paginate without loading protected media", asyn
   await expect(grid.getByRole("link")).toHaveCount(8);
   await grid.getByRole("button", { name: "Members only" }).click();
   await expect(grid.getByRole("link")).toHaveCount(2);
+  await expect(grid.getByRole("link", { name: /Members only · Public preview 1 from the print room/ })).toBeVisible();
   await expect(grid.locator("img")).toHaveCount(0);
   await grid.getByRole("button", { name: "Load more posts" }).click();
   await expect(grid.getByRole("link")).toHaveCount(3);
@@ -110,6 +115,7 @@ test("permalinks outside the first page resolve directly and honor access", asyn
   await expect(page.getByText("Field notes 10")).toBeVisible();
   await page.goto("/profiles/mira/posts/p11/");
   await expect(page.getByRole("link", { name: "Sign in to follow" })).toBeVisible();
+  await expect(page.getByText(posts[11].publicPreview!)).toBeVisible();
   expect(details).toContain("p10");
   expect(details).toContain("p11");
   await page.goto("/profiles/missing/");
