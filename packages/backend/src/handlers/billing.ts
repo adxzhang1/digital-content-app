@@ -1,0 +1,103 @@
+import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { z } from "zod";
+import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { connectCreator, getCustomer, getSeller } from "../lib/billing-accounts.js";
+import { startCheckout } from "../lib/checkout.js";
+import { json, parseJsonBody } from "../lib/http.js";
+import { getMembership, listMemberships, membershipSummary } from "../lib/memberships.js";
+import { loadBilling, plan } from "../lib/stripe-config.js";
+
+const target = z.object({ profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/) }).strict();
+const invalidTarget = () => json(400, {
+  code: "INVALID_CREATOR", message: "Choose a valid creator."
+});
+
+async function route(event: APIGatewayProxyEventV2) {
+  const viewer = requireOnboardedUser(event);
+  const billing = await loadBilling();
+  const config = { ...plan, enabled: !!billing, mode: billing?.mode ?? null };
+
+  if (event.routeKey === "GET /me/memberships") {
+    const [customer, seller, memberships] = billing ? await Promise.all([
+      getCustomer(viewer.userId),
+      getSeller(billing, viewer.profileId, "pending"),
+      listMemberships(viewer.userId)
+    ]) : [null, null, []];
+    const creatorStatus = !billing ? "disabled" :
+      !seller ? "unlinked" : seller.ready ? "ready" : "pending";
+    return json(200, { ...config, portalAvailable: !!customer, creatorStatus, memberships });
+  }
+
+  if (event.routeKey === "GET /billing/creators/{profileId}") {
+    const parsed = target.safeParse(event.pathParameters);
+    if (!parsed.success) return invalidTarget();
+    const { profileId } = parsed.data;
+    const [customer, seller, membership] = billing ? await Promise.all([
+      getCustomer(viewer.userId),
+      getSeller(billing, profileId),
+      getMembership(viewer.userId, profileId)
+    ]) : [null, null, null];
+    return json(200, {
+      ...config,
+      portalAvailable: !!customer,
+      available: viewer.profileId !== profileId && !!seller?.ready,
+      membership: membership?.subscriptionId ? membershipSummary(membership) : null
+    });
+  }
+
+  if (!billing) return json(503, {
+    code: "BILLING_DISABLED", message: "Paid memberships are unavailable."
+  });
+
+  switch (event.routeKey) {
+    case "POST /billing/connect": {
+      const { url } = await connectCreator(billing, viewer.profileId);
+      return json(200, { url });
+    }
+    case "POST /billing/portal": {
+      const customer = await getCustomer(viewer.userId);
+      if (!customer) return json(404, {
+        code: "NO_CUSTOMER", message: "There is no billing account yet."
+      });
+      const { url } = await billing.stripe.billingPortal.sessions.create({
+        customer,
+        return_url: `${billing.origin}/me/subscriptions/`
+      });
+      return json(200, { url });
+    }
+    case "POST /billing/checkout": {
+      let body;
+      try {
+        body = parseJsonBody(event);
+      } catch {
+        return invalidTarget();
+      }
+      const parsed = target.safeParse(body);
+      if (!parsed.success || viewer.profileId === parsed.data.profileId) return invalidTarget();
+      return startCheckout(billing, viewer.userId, parsed.data.profileId);
+    }
+    default:
+      return json(404, { code: "UNKNOWN_ROUTE", message: "Route not found." });
+  }
+}
+
+export async function handler(
+  event: APIGatewayProxyEventV2
+): Promise<APIGatewayProxyStructuredResultV2> {
+  try {
+    return await route(event);
+  } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+    if (error instanceof ConditionalCheckFailedException) return json(409, {
+      code: "BILLING_CHANGED", message: "Billing changed. Refresh and try again."
+    });
+    // Do not log tokens, hosted session URLs, payment details or SSM values.
+    console.error("Billing unavailable", event.routeKey, event.requestContext.requestId,
+      error instanceof Error ? error.name : "Unknown");
+    return json(503, {
+      code: "BILLING_UNAVAILABLE", message: "Could not reach billing. Please try again."
+    });
+  }
+}

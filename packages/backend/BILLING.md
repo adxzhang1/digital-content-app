@@ -1,0 +1,62 @@
+# Paid memberships
+
+Billing defaults to **disabled**. Free follows remain available. Without a mode the API cannot initiate a payment, grant member access or publish new members-only posts. The browser never handles card data or writes entitlements.
+
+The plan is USD 5 per creator per month. Stripe Checkout creates a platform subscription with destination charges to that creator's Connect Express account. The platform fee percentage and tax setting are explicit operator decisions. The platform bears fees, refunds and chargeback risk under this model. See [Connect subscriptions](https://docs.stripe.com/connect/subscriptions) and [Stripe Tax for platforms](https://docs.stripe.com/tax/connect).
+
+## Activating a sandbox
+
+1. Use a Stripe sandbox with Connect and hosted Express onboarding enabled. Enable card payments and transfers. Configure the customer portal to support payment method changes and cancellation at period end. Disable product switching, quantity changes and promotions. Use Stripe's default hosted domains.
+2. Deploy the development stack with billing disabled first. Record the HTTPS web origin and API URL. Add a **platform** snapshot webhook destination for `POST {ApiUrl}/billing/webhook`. Match the installed Stripe SDK's API version, currently `2026-12-16.endive`. Select the events listed below.
+3. In AWS Systems Manager Parameter Store, create the SecureString `/digital-content/dev/stripe-config` with JSON in the format below. The placeholders are illustrative. Use the web origin without a trailing slash. Store credentials only in the secure parameter, outside source control, shell history and public environment variables.
+4. Include `-c stage=dev -c stripe=test` on every CDK deployment for that environment. Without the Stripe context, billing turns off. Turning off the API does **not** stop Stripe from renewing subscriptions already created.
+5. Run through onboarding with a test creator, then publish a members-only post. Use a different test account to verify that a free follow leaves the media locked. Complete hosted Checkout with a [Stripe test card](https://docs.stripe.com/testing), confirm a successful webhook delivery and check access again. Verify canceled and declined checkouts, the customer portal, end-of-period cancellation, renewal failure, a full refund and replaying an older event. Inspect the destination transfer, fees, currency, tax and returned URLs before live use.
+
+```json
+{
+  "secretKey": "sk_test_REPLACE",
+  "webhookSecret": "whsec_REPLACE",
+  "origin": "https://app.example.org",
+  "platformFeePercent": 10,
+  "automaticTax": false
+}
+```
+
+The example fee and tax settings are for sandbox exercises. Production requires reviewed pricing, tax and refund policies. Account and webhook secrets reload after up to one minute.
+
+## Webhook and authorization
+
+Subscribe to these platform events.
+
+- `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused` and `customer.subscription.resumed`
+- `invoice.paid`, `invoice.payment_failed`, `invoice.voided` and `invoice.marked_uncollectible`
+- `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`
+
+All routes except the webhook require the Firebase authorizer and a completed profile.
+
+| Route | Purpose |
+| --- | --- |
+| GET /me/memberships | List my memberships and refresh creator onboarding status |
+| GET /billing/creators/{profileId} | Check creator availability and my current membership |
+| POST /billing/connect | Return a hosted onboarding or Express dashboard link for my profile |
+| POST /billing/checkout | Accept only a profile ID and create or reuse that creator's hosted Checkout session |
+| POST /billing/portal | Return a portal session for my customer ID |
+| POST /billing/webhook | Verify the raw payload, retrieve current state and reconcile access |
+
+The SubscriptionsTable stores `USER#id / CUSTOMER#mode`, `PROFILE#id / CONNECT#mode` and `USER#id / MEMBERSHIP#mode#profileId` separately from free follows. Each purchase starts with a conditional reservation. The attempt ID is both the Stripe idempotency key suffix and a binding in subscription metadata. The API decides the price, payer, destination, fee and return URLs. Creator readiness is cached for at most one hour and checked with Stripe on each checkout.
+
+Only a [signed webhook](https://docs.stripe.com/webhooks/signature) can activate a reservation. Reconciliation reads current Stripe data and checks the attempt, customer, recipient, price, subscription status and paid invoice. It requires a captured payment covering the current billing period. Full refunds and disputes invalidate the payment check. Every read rechecks mode, payment verification and expiry. A future cancellation shortens access to the earlier of cancellation and period end. Already-issued signed media links can remain valid until they expire.
+
+Concurrent webhook writes use conditional revisions. A conflict returns 503 for Stripe to retry. Monitor Stripe deliveries and Lambda errors. Correct configuration failures and resend affected events from Stripe. Never fix a failing callback by issuing an entitlement manually. Refund handling and transfer reversals remain operator actions. Review disputes and cancel affected subscriptions if future renewal is inappropriate.
+
+## Before live use
+
+Obtain [Stripe approval for a content creation platform](https://stripe.com/legal/restricted-businesses). Stripe prohibits sales of adult content. Implement and operate content review, creator eligibility, customer support, dispute and tax processes before enabling live charges.
+
+Production uses separate live Stripe credentials and a separate webhook destination. Configure `/digital-content/prod/stripe-config` using the live secret and production HTTPS origin, then deploy with `-c stage=prod -c stripe=live`. Never mix sandbox and live credentials or users. Test and live membership records use different keys.
+
+Run local mocked tests without any Stripe or AWS calls from the repository root.
+
+```sh
+node --import tsx --test packages/backend/src/handlers/billing.test.ts
+```
