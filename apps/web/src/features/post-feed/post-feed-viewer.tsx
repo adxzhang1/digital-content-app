@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { revokePostAccess } from "@/features/profile/post-cache";
+import { insightsKey } from "@/features/create-post/create-post-api";
 import { activePostRefreshOptions, isMediaExpired } from "@/features/profile/media-refresh";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -40,6 +43,7 @@ export function PostFeedViewer({
   loadMore,
 }: PostFeedViewerProps) {
   const { account } = useAuth();
+  const router = useRouter();
   const userId = account?.userId;
   const queryClient = useQueryClient();
   const [activePostId, setActivePostId] = useState(initialPostId);
@@ -111,11 +115,14 @@ export function PostFeedViewer({
 
   const { isPending: isDeletingPost, mutate: mutateDeletePost } = useMutation({
     mutationFn: deletePost,
-    onSuccess: (_data, { post, username }) => {
+    onSuccess: ({ incomplete }, { post, username }) => {
+      revokePostAccess(queryClient, username, userId, { kind: "deleted", postId: post.postId });
+      queryClient.removeQueries({ queryKey: insightsKey(post.profileId), type: "inactive" });
       void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
       void queryClient.invalidateQueries({ queryKey: profilePostsQueryKey(username) });
       queryClient.removeQueries({ queryKey: postDetailQueryKey(username, post.postId) });
-      onPostDeleted(post.postId);
+      if (incomplete) router.replace("/me/");
+      else onPostDeleted(post.postId);
     },
     onError: (error) => setDeleteError(error.message || "Could not delete post."),
   });
@@ -138,7 +145,7 @@ export function PostFeedViewer({
         : "Remove this post from your profile?";
       if (!window.confirm(question)) return;
       setDeleteError(null);
-      mutateDeletePost({ deleteMode, post, username });
+      mutateDeletePost({ deleteMode, post: { postId: post.postId, profileId: post.profileId }, username });
     },
     [account?.profileId, mutateDeletePost],
   );

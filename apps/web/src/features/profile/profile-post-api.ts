@@ -3,6 +3,7 @@ import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscription-api";
 import { fetchFreshMedia } from "./media-refresh";
+import { recordMediaDeletion } from "./pending-media-deletions";
 import { checkPostAccess, withPostAccess } from "./post-access";
 import { postDetailQueryKey, restoreFollowerPost, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
@@ -169,7 +170,7 @@ export async function deletePost({
   username,
 }: {
   deleteMode?: "soft" | "force";
-  post: Pick<ProfilePostDetail, "postId">;
+  post: Pick<ProfilePostDetail, "postId" | "profileId">;
   username: string;
 }) {
   const idToken = await getCurrentIdToken();
@@ -178,12 +179,24 @@ export async function deletePost({
     `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}${query}`,
     {
       method: "DELETE",
+      signal: AbortSignal.timeout(30_000),
       headers: { authorization: `Bearer ${idToken}` },
     },
   );
 
   if (!response.ok) {
-    const data = await response.json() as { message?: string };
+    const data = await response.json() as {
+      message?: string; code?: string; postId?: string; deleteMode?: string;
+    };
+    // Only this receipt confirms withdrawal despite a storage failure.
+    // A generic outage must leave the post visible and must not queue a purge.
+    if (response.status === 503 && data.code === "MEDIA_DELETE_INCOMPLETE" &&
+      deleteMode === "force" && data.deleteMode === "force" && data.postId === post.postId) {
+      recordMediaDeletion(post.profileId, post.postId, true);
+      return { incomplete: true };
+    }
     throw new Error(data.message ?? "Could not delete post.");
   }
+  if (deleteMode === "force") recordMediaDeletion(post.profileId, post.postId, false);
+  return { incomplete: false };
 }

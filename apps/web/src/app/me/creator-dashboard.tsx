@@ -20,6 +20,7 @@ import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts
 import { AccountSettings } from "./account-settings";
 import { CreatePostForm, readPending } from "./create-post-form";
 import { storePending } from "./pending-post";
+import { PendingDeletions } from "./pending-deletions";
 import { EditProfileForm } from "./profile-editor/edit-profile-form";
 import { EditProfilePicture } from "./profile-editor/edit-profile-picture";
 import { StudioLibrary } from "./studio-library";
@@ -160,6 +161,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
         </div>
       </header>
       {!emailVerified && <VerifyEmail user={user} onVerified={() => setEmailVerified(true)} />}
+      <PendingDeletions profileId={profileId} username={username} />
       <section className={styles.overview} aria-label="Your profile">
         <div className={styles.identity}>
           <button className={styles.avatar} disabled={!emailVerified} aria-label="Edit profile picture"

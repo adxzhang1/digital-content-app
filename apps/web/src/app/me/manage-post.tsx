@@ -48,7 +48,7 @@ export function ManagePost({ username, post, onClose }: Props) {
       }
       // A removed preview is absent in the response. Replace it explicitly in
       // the owner's library so a failed refresh can't resurrect the old text.
-      if (updated && account?.profileId === post.profileId) {
+      if ("caption" in updated && account?.profileId === post.profileId) {
         client.setQueriesData<InfiniteData<PostsPage>>(
           { queryKey: postsPageKey(username, account.userId), exact: true },
           current => current && {

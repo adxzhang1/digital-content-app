@@ -19,6 +19,8 @@ async function services(page: Page, baseURL?: string) {
     submissions: [] as string[],
     edits: [] as { caption?: string; publicPreview?: string }[],
     deleted: false,
+    deleteAttempts: 0,
+    partialDelete: false,
     permanent: false,
     visibility: "",
     caption: "",
@@ -96,9 +98,18 @@ async function services(page: Page, baseURL?: string) {
       case "/posts/post_test":
         return send({ post: { postId, status: state.visibility ? "READY" : "UPLOADING" } });
       case "/profiles/tester/posts/post_test":
+        if (request.method() === "GET") {
+          if (!posts.length) return send({}, 404);
+          return send({ post: { ...posts[0], media: [posts[0].thumbnail], liked: false } });
+        }
         if (request.method() === "DELETE") {
+          state.deleteAttempts++;
           state.deleted = true;
           state.permanent = url.searchParams.get("deleteMode") === "force";
+          if (state.partialDelete && state.permanent) {
+            return send({ code: "MEDIA_DELETE_INCOMPLETE", postId, deleteMode: "force", message: "Retry deletion." }, 503);
+          }
+          return send({ postId, deleteMode: state.permanent ? "force" : "soft" });
         }
         if (request.method() === "PATCH") {
           const edit = request.postDataJSON();
@@ -152,6 +163,65 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   await expect(page.getByText("A third take")).toBeVisible();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await expect(page.getByText("No drafts yet")).toBeVisible();
+});
+
+for (const source of ["Studio", "post viewer"]) {
+  test(`an incomplete permanent deletion in ${source} hides the post and allows only an explicit retry`,
+    async ({ page, baseURL }) => {
+      const state = await services(page, baseURL);
+      state.visibility = "FOLLOWERS";
+      state.caption = "Hidden archive";
+      state.partialDelete = true;
+      page.on("dialog", prompt => prompt.accept());
+      await login(page, source === "Studio" ? "/me/" : "/profiles/tester/posts/post_test/");
+      await page.getByRole("button", { name: "Manage post", exact: true }).click();
+      if (source === "Studio") {
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await dialog.getByRole("checkbox", { name: /media files/ }).check();
+      }
+      await page.getByRole("button", { name: "Delete permanently", exact: true }).click();
+      await expect(page).toHaveURL("/me/");
+      const panel = page.getByRole("region", { name: "Incomplete media deletion" });
+      await expect(panel.getByText("post_test")).toBeVisible();
+      await expect(page.getByText("Hidden archive")).toHaveCount(0);
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Hidden archive");
+      await page.reload();
+      const retry = panel.getByRole("button", { name: "Retry permanent deletion" });
+      await expect(retry).toBeVisible();
+      expect(state.deleteAttempts).toBe(1);
+      await retry.click();
+      await expect(panel.getByRole("alert")).toContainText("still unconfirmed");
+      state.partialDelete = false;
+      await retry.click();
+      await expect(panel).toHaveCount(0);
+      expect(state.deleteAttempts).toBe(3);
+      expect(state.permanent).toBe(true);
+      await page.reload();
+      await expect(page.getByText("Share your first post")).toBeVisible();
+      await expect(panel).toHaveCount(0);
+    });
+}
+
+test("a generic deletion outage cannot withdraw a post or expose another owner's reminder", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "Still visible";
+  await page.addInitScript(() => localStorage.setItem("orbit:media-deletions:someone-else", "post_private"));
+  await page.route("**/posts/post_test?deleteMode=force", route => route.request().method() === "DELETE"
+    ? route.fulfill({ status: 503, headers: cors, json: { message: "Temporary outage." } })
+    : route.fallback());
+  await login(page);
+  await page.getByRole("button", { name: "Manage post" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: /media files/ }).check();
+  await dialog.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Temporary outage.");
+  await dialog.getByRole("button", { name: "Close delete post?" }).click();
+  await expect(page.getByText("Still visible")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Incomplete media deletion" })).toHaveCount(0);
+  expect(state.deleted).toBe(false);
 });
 
 test("public previews are separate, reviewed, restored and editable without changing the caption", async ({ page, baseURL }) => {
