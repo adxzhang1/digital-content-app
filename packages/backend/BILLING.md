@@ -18,11 +18,18 @@ The plan is USD 5 per creator per month. Stripe Checkout creates a platform subs
   "webhookSecret": "whsec_REPLACE",
   "origin": "https://app.example.org",
   "platformFeePercent": 10,
+  "acceptingNewMemberships": true,
   "automaticTax": false
 }
 ```
 
 The example fee and tax settings are for sandbox exercises. Production requires reviewed pricing, tax and refund policies. Account and webhook secrets reload after up to one minute.
+
+## Pausing new sales
+
+Keep the billing deployment mode and credentials in place while any subscriptions remain open. To pause new sales, set `acceptingNewMemberships` to `false` in the same SecureString. This optional setting defaults to `true` when Stripe is configured. Allow up to one minute for cached settings to refresh. The app then stops offering and issuing Checkout links. Existing membership access, webhook reconciliation, payouts and the cancellation portal continue to work.
+
+A sales pause or a profile suspension cannot invalidate a hosted link that Stripe already issued. Expire open Checkout sessions in Stripe if they must no longer accept payments. Review existing renewals, transfers, refunds and customer notices separately. A suspended creator cannot request new Connect links, and suspended profiles cannot request new Checkout links. Account owners retain the ability to cancel purchases while signed in. Removing billing credentials also removes their portal access.
 
 ## Webhook and authorization
 
@@ -52,13 +59,15 @@ Only a [signed webhook](https://docs.stripe.com/webhooks/signature) can activate
 
 | Situation | Access decision |
 | --- | --- |
-| Initial charge or renewal | Require a captured payment and invoice line covering the current subscription item and period. An old invoice cannot extend access. |
+| Initial charge or renewal | Require a captured card payment allocated to the correct invoice, currency and buyer, with a line covering the subscription item and period. Access starts at the period boundary. An old invoice cannot extend access. |
 | Failed renewal or paused collection | Deny access until Stripe confirms an active, paid period again. Use the portal to update payment details. |
 | Future cancellation | Keep access through the earlier of cancellation and paid period end. A canceled or expired subscription cannot reactivate via a stale event. |
-| Full refund | Withdraw current access. A partial refund alone leaves access unchanged. Refunds do not themselves stop future renewals. |
+| Full refund | Withdraw access for that charge. A later paid renewal has its own charge. A partial refund alone leaves access unchanged. Refunds do not themselves stop future renewals. |
 | Dispute on the current charge | Withdraw access while pending or lost. Restore after Stripe confirms all disputes on that charge were won, prevented or closed warnings and the period is still paid. |
 
 Concurrent webhook writes use conditional revisions. A conflict returns 503 for Stripe to retry. Each membership remembers eight recent event IDs. Older deliveries trigger a fresh check of current Stripe state. Monitor Stripe deliveries and Lambda errors. Correct configuration failures and resend affected failed events from Stripe. Never fix a failing callback by issuing an entitlement manually. Refund handling and transfer reversals remain operator actions. Review disputes and cancel affected subscriptions if future renewal is inappropriate.
+
+When a paid invoice lacks a verifiable payment or a reported dispute cannot yet be confirmed, the handler saves a denial and returns 503. It leaves the event eligible for retry. If a renewal is ahead of the subscription read or an older period would replace a newer one, it preserves the stored period and requests redelivery. Invoices without Orbit purchase metadata are ignored. A charge with no invoice association may be unrelated, so the handler requests retries only during the first hour after the event. Investigate persistent lookup failures in Stripe. Until the invoice can be identified, an existing entitlement can survive to its recorded expiry.
 
 ## Before live use
 
@@ -70,4 +79,7 @@ Run local mocked tests without any Stripe or AWS calls from the repository root.
 
 ```sh
 node --import tsx --test packages/backend/src/handlers/billing.test.ts
+node --test apps/web/tests/billing.test.mjs
 ```
+
+These tests use the installed SDK to sign and verify synthetic events. They simulate DynamoDB and provider responses, including adjacent periods, conflicting webhook revisions, stale refunds and delayed dispute updates. They cannot verify live Connect eligibility, portal settings, account permissions or provider delivery timing. Complete the sandbox checklist before enabling charges.

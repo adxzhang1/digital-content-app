@@ -13,6 +13,7 @@ import {
   checkoutStatus,
   membershipLabel,
   monthlyPrice,
+  needsBillingReview,
   type BillingAction,
   type BillingConfig,
   type Offer,
@@ -50,6 +51,10 @@ function TestMode({ mode }: Pick<BillingConfig, "mode">) {
   return <span className={styles.badge}>Stripe test mode</span>;
 }
 
+function BillingHelp() {
+  return <Link className={styles.help} href="/help/?category=BILLING">Get billing help</Link>;
+}
+
 function StripeLink({
   action,
   profileId,
@@ -77,7 +82,8 @@ function StripeLink({
         <p role="alert">
           {request.error instanceof TypeError || request.error instanceof SyntaxError
             ? "Could not reach Stripe. Check your connection and try again."
-            : request.error.message}
+            : request.error.message}{" "}
+          <BillingHelp />
         </p>
       )}
     </div>
@@ -88,7 +94,8 @@ function BillingError({ retry }: { retry: () => void }) {
   return (
     <p className={styles.message} role="alert">
       Couldn’t load memberships.{" "}
-      <button type="button" onClick={retry}>Try again</button>
+      <button type="button" onClick={retry}>Try again</button>{" "}
+      <BillingHelp />
     </p>
   );
 }
@@ -110,6 +117,7 @@ export function CreatorBilling({ emailVerified }: { emailVerified: boolean }) {
         </div>
         {data.enabled ? (
           <>
+            {data.acceptingNewMemberships === false && <p>New memberships are temporarily paused.</p>}
             <p>
               {ready
                 ? "Payouts connected. You can publish members-only posts."
@@ -242,9 +250,7 @@ export function Memberships({
   const records = new Map(query.data?.pages.flatMap(page =>
     page.memberships.map(item => [item.profileId, item] as const),
   ));
-  const reviewRenewals = Array.from(records.values()).some(item =>
-    item.accessIssue === "disputed" || item.accessIssue === "refunded"
-  );
+  const reviewRenewals = Array.from(records.values()).some(needsBillingReview);
   const status = checkoutStatus(data, target);
   return (
     <section className={styles.list} aria-label="Paid memberships">
@@ -255,7 +261,16 @@ export function Memberships({
           <TestMode mode={data.mode} />
         </div>
         {!data.enabled ? (
-          <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
+          checkout === "success" ? (
+            <p role="status">
+              Billing is unavailable. We can’t confirm this payment. Check your Stripe receipt before trying again.{" "}
+              <BillingHelp />
+            </p>
+          ) : (
+            <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
+          )
+        ) : data.acceptingNewMemberships === false ? (
+          <p>New memberships are temporarily paused. Existing subscriptions can still renew.</p>
         ) : !records.size && !status && !query.hasNextPage && (
           <p>Join a creator to unlock their members-only posts.</p>
         )}
@@ -272,7 +287,8 @@ export function Memberships({
           minutes.{" "}
           <button type="button" disabled={isFetching} onClick={() => void refetch()}>
             {isFetching ? "Checking…" : "Check again"}
-          </button>
+          </button>{" "}
+          <BillingHelp />
         </p>
       )}
       {data.enabled && Array.from(records.values(), item => (
@@ -295,8 +311,11 @@ export function Memberships({
           {query.isFetchingNextPage ? "Loading…" : "Load more memberships"}
         </button>
       )}
-      {reviewRenewals && data.portalAvailable && (
-        <p>After a refund or dispute, your subscription may still renew. Open Manage billing to review or cancel it.</p>
+      {reviewRenewals && (
+        <p>
+          A subscription can still renew while access is unavailable.{" "}
+          {data.portalAvailable ? "Open Manage billing to review or cancel it." : <BillingHelp />}
+        </p>
       )}
       {data.enabled && data.portalAvailable && (
         <StripeLink label="Manage billing" action="portal" />

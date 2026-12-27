@@ -30,6 +30,7 @@ export async function readBillingItem(Key: { PK: string; SK: string }) {
 /** Only a reconciled, paid subscription from this deployment grants access. */
 export function isMember(record: Record<string, unknown> | undefined): boolean {
   const mode = billingMode();
+  const now = Date.now() / 1000;
   return mode !== null &&
     record?.mode === mode &&
     record.provider === "stripe" &&
@@ -38,9 +39,14 @@ export function isMember(record: Record<string, unknown> | undefined): boolean {
     record.status === "active" &&
     record.paymentVerified === true &&
     record.accessIssue === undefined &&
+    // Older verified records only stored the end of the period.
+    (record.currentPeriodStart === undefined ||
+      (typeof record.currentPeriodStart === "number" &&
+        Number.isSafeInteger(record.currentPeriodStart) &&
+        record.currentPeriodStart > 0 && record.currentPeriodStart <= now)) &&
     typeof record.currentPeriodEnd === "number" &&
     Number.isSafeInteger(record.currentPeriodEnd) &&
-    record.currentPeriodEnd > Date.now() / 1000;
+    record.currentPeriodEnd > now;
 }
 
 export async function hasMembership(userId: string, profileId: string) {

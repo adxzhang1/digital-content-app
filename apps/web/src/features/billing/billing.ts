@@ -1,5 +1,6 @@
 export type BillingConfig = {
   enabled: boolean;
+  acceptingNewMemberships?: boolean;
   mode: "live" | "test" | null;
   amountCents: number;
   currency: "usd";
@@ -73,6 +74,8 @@ export function membershipLabel(membership: Membership) {
     case "incomplete":
     case "pending":
       return "Awaiting payment";
+    case "active":
+      return "Access pending";
     default:
       return "Inactive";
   }
@@ -81,10 +84,16 @@ export function membershipLabel(membership: Membership) {
 // Never suggest another subscription while a payment may be outstanding.
 export function canJoin(offer: Offer) {
   const membership = offer.membership;
-  return offer.enabled && offer.available && (
+  return offer.enabled && offer.acceptingNewMemberships !== false && offer.available && (
     !membership ||
     (!membership.active && ["incomplete_expired", "canceled"].includes(membership.status))
   );
+}
+
+export function needsBillingReview(membership: Membership) {
+  return !membership.active &&
+    !["canceled", "incomplete_expired"].includes(membership.status) &&
+    (membership.status === "active" || !!membership.accessIssue);
 }
 
 const stripeHosts = {

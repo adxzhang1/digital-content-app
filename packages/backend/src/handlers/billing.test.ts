@@ -47,10 +47,14 @@ async function setup(t: TestContext) {
     }
   }));
   const records = new Map<string, Record<string, unknown>>();
+  const profiles = new Map<string, Record<string, unknown>>([
+    ["PROFILE#creator", { ...creator, status: "ACTIVE", username: "artist", displayName: "Artist" }],
+    ["PROFILE#reader", { ...viewer, status: "ACTIVE", username: "reader", displayName: "Reader" }]
+  ]);
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
       if (command.input.TableName === "profiles") {
-        return { Item: { ...creator, username: "artist", displayName: "Artist" } };
+        return { Item: profiles.get(command.input.Key!.PK) };
       }
       assert.equal(command.input.ConsistentRead, true);
       return { Item: records.get(dbKey(command.input.Key!)) };
@@ -94,14 +98,16 @@ async function setup(t: TestContext) {
   const config = await loadBilling();
   assert.ok(config);
   const { stripe } = config;
-  t.mock.method(stripe.getApiField("httpClient"), "makeRequest", () => {
+  // Guard every SDK instance, including a replacement after config rotation.
+  const network = t.mock.method(Object.getPrototypeOf(stripe.getApiField("httpClient")), "makeRequest", () => {
     assert.fail("A Stripe request escaped the local mocks.");
   });
+  t.after(() => assert.equal(network.mock.callCount(), 0));
   t.mock.method(stripe.accounts, "retrieve", async (id: string) => ({
     id, payouts_enabled: true, charges_enabled: true, details_submitted: true,
     capabilities: { transfers: "active" }
   }));
-  return { records, stripe, config };
+  return { records, stripe, config, profiles };
 }
 
 test("disabled endpoints require login and cannot contact Stripe or grant access", async () => {
@@ -110,6 +116,12 @@ test("disabled endpoints require login and cannot contact Stripe or grant access
   assert.equal((await billing({ ...event, requestContext: {} } as APIGatewayProxyEventV2)).statusCode, 401);
   const result = JSON.parse((await billing(event)).body!);
   assert.equal(result.enabled, false);
+  assert.equal(result.acceptingNewMemberships, false);
+  assert.equal(result.platformFeePercent, null);
+  assert.equal(result.portalAvailable, false);
+  const offer = JSON.parse((await billing(request("GET /billing/creators/{profileId}"))).body!);
+  assert.equal(offer.available, false);
+  assert.equal(offer.membership, null);
   assert.equal(result.creatorStatus, "disabled");
   assert.equal((await billing(request("POST /billing/connect"))).statusCode, 503);
   assert.equal(await hasMembership("viewer", "creator"), false);
@@ -124,9 +136,11 @@ test("only verified payments within the current paid period and mode unlock post
     provider: "stripe", mode: "test", paymentVerified: true
   };
   assert.equal(isMember(valid), true);
+  assert.equal(isMember({ ...valid, currentPeriodStart: periodEnd - 172800 }), true);
   assert.equal(isMember({ ...valid, cancelAtPeriodEnd: true }), true);
   for (const change of [
     { paymentVerified: false }, { currentPeriodEnd: 1 }, { currentPeriodEnd: Infinity },
+    { currentPeriodStart: periodEnd - 3600 }, { currentPeriodStart: 0 }, { currentPeriodStart: NaN },
     { status: "ACTIVE" }, { status: "past_due" }, { status: "trialing" },
     { provider: "demo" }, { subscriptionId: "" }, { mode: "live" }, { accessIssue: "disputed" }
   ]) assert.equal(isMember({ ...valid, ...change }), false);
@@ -301,19 +315,24 @@ async function lifecycle(t: TestContext) {
   const retrieve = t.mock.method(stripe.subscriptions, "retrieve", async () => subscription);
   const charge = {
     id: "ch_1", payment_intent: "pi_1", paid: true, captured: true,
-    refunded: false, disputed: false
+    refunded: false, disputed: false, currency: "usd", amount_captured: 500
   };
-  const dispute = { charge: charge.id, payment_intent: "pi_1", status: "under_review" };
-  t.mock.method(stripe.disputes, "list", async () => ({ data: [dispute], has_more: false }));
+  const dispute = { id: "dp_1", charge: charge.id, payment_intent: "pi_1", status: "under_review" };
+  const disputes = t.mock.method(stripe.disputes, "list", async () => ({ data: [dispute], has_more: false }));
   t.mock.method(stripe.invoices, "retrieve", async () => invoice);
-  t.mock.method(stripe.invoicePayments, "list", async () => ({
-    data: [{
-      amount_paid: 500, invoice,
-      payment: { payment_intent: { status: "succeeded", latest_charge: charge } }
-    }]
+  const intent = { id: "pi_1", customer: "cus_1", status: "succeeded", latest_charge: charge };
+  const allocation = {
+    amount_paid: 500, invoice, currency: "usd", status: "paid",
+    payment: { type: "payment_intent", payment_intent: intent }
+  };
+  const payments = t.mock.method(stripe.invoicePayments, "list", async () => ({
+    data: [allocation]
   }));
-  function signed(id: string, type = "customer.subscription.updated", object: unknown = subscription) {
-    const payload = JSON.stringify({ id, type, livemode: false, data: { object } });
+  function signed(
+    id: string, type = "customer.subscription.updated", object: unknown = subscription,
+    created = Math.floor(Date.now() / 1000)
+  ) {
+    const payload = JSON.stringify({ id, type, created, livemode: false, data: { object } });
     const signature = stripe.webhooks.generateTestHeaderString({
       payload, secret: config.webhookSecret
     });
@@ -328,14 +347,14 @@ async function lifecycle(t: TestContext) {
   const summary = async () => {
     const result = await billing(request("GET /me/memberships"));
     assert.equal(result.statusCode, 200);
-    assert.doesNotMatch(result.body!, /cus_1|acct_1|sub_1|attemptId|checkoutTerms/);
+    assert.doesNotMatch(result.body!, /cus_1|acct_1|sub_1|ch_1|pi_1|attemptId|checkoutTerms/);
     return JSON.parse(result.body!).memberships[0];
   };
   const key = dbKey(membershipKey(viewer.userId, "creator"));
   const completed = { ...session, metadata, status: "complete", subscription: subscription.id };
   return {
     signed, active, summary, completed, records, key, retrieve,
-    invoice, line, period, subscription, charge, dispute
+    invoice, line, period, subscription, charge, dispute, allocation, payments, intent, disputes
   };
 }
 
@@ -431,4 +450,165 @@ test("a stale reconciliation cannot overwrite a concurrent revocation", async t 
   assert.equal((await webhook(stale)).statusCode, 200);
   assert.equal(records.get(key)?.revision, "newer");
   assert.equal(await active(), false);
+});
+
+test("suspension stops new Checkout and Connect links but still permits cancellation", async t => {
+  const fixture = await setup(t);
+  const { stripe, profiles } = fixture;
+  const { sessions } = checkoutMocks(t, fixture);
+  const offer = async () => JSON.parse((await billing(request("GET /billing/creators/{profileId}"))).body!);
+  assert.equal((await offer()).available, true);
+  assert.equal((await checkout()).statusCode, 200);
+  const target = profiles.get("PROFILE#creator")!;
+  target.status = "SUSPENDED";
+  assert.equal((await offer()).available, false);
+  assert.equal((await checkout()).statusCode, 409);
+  assert.equal((await billing(request("POST /billing/connect", {}, creator))).statusCode, 403);
+  target.status = "ACTIVE";
+  profiles.get("PROFILE#reader")!.deletedAt = new Date().toISOString();
+  assert.equal((await offer()).available, false);
+  assert.equal((await checkout()).statusCode, 403);
+  assert.equal((await billing(request("POST /billing/connect"))).statusCode, 403);
+  assert.equal(sessions.mock.callCount(), 1);
+  const data = JSON.parse((await billing(request("GET /me/memberships"))).body!);
+  assert.equal(data.creatorStatus, "unavailable");
+  assert.equal(data.portalAvailable, true);
+  t.mock.method(stripe.billingPortal.sessions, "create", async () => ({ url: "https://billing.stripe.com/" }));
+  assert.equal((await billing(request("POST /billing/portal"))).statusCode, 200);
+});
+
+test("a sales pause blocks new links while webhooks, access and the portal keep working", async t => {
+  const { signed, active } = await lifecycle(t);
+  const config = await loadBilling();
+  assert.ok(config);
+  const original = config.acceptingNewMemberships;
+  t.after(() => { config.acceptingNewMemberships = original; });
+  config.acceptingNewMemberships = false;
+  const offer = JSON.parse((await billing(request("GET /billing/creators/{profileId}"))).body!);
+  assert.equal(offer.enabled, true);
+  assert.equal(offer.available, false);
+  assert.equal(offer.acceptingNewMemberships, false);
+  assert.equal(JSON.parse((await checkout()).body!).code, "SALES_PAUSED");
+  assert.equal((await webhook(signed("evt_paid"))).statusCode, 200);
+  assert.equal(await active(), true);
+  t.mock.method(config.stripe.billingPortal.sessions, "create", async () => ({ url: "https://billing.stripe.com/" }));
+  assert.equal((await billing(request("POST /billing/portal"))).statusCode, 200);
+});
+
+test("paid notice retries until both invoice and captured card payment become visible", async t => {
+  const { signed, active, invoice, payments, charge, intent, allocation, retrieve } = await lifecycle(t);
+  t.mock.method(console, "error", () => {});
+  const paid = signed("evt_paid", "invoice.paid", invoice);
+  invoice.status = "open";
+  assert.equal((await webhook(paid)).statusCode, 503);
+  invoice.status = "paid";
+  payments.mock.mockImplementationOnce(async () => ({ data: [] }));
+  assert.equal((await webhook(paid)).statusCode, 503);
+  assert.equal(await active(), false);
+  charge.amount_captured = 100;
+  assert.equal((await webhook(paid)).statusCode, 503);
+  charge.amount_captured = 500;
+  intent.customer = "cus_other";
+  assert.equal((await webhook(paid)).statusCode, 503);
+  intent.customer = "cus_1";
+  allocation.currency = "eur";
+  assert.equal((await webhook(paid)).statusCode, 503);
+  allocation.currency = "usd";
+  assert.equal(await active(), false);
+  assert.equal((await webhook(paid)).statusCode, 200);
+  assert.equal(await active(), true);
+  const calls = retrieve.mock.callCount();
+  assert.equal((await webhook(paid)).statusCode, 200);
+  assert.equal(retrieve.mock.callCount(), calls);
+});
+
+test("a late or repeated refund only affects the charge in its own paid period", async t => {
+  const {
+    signed, active, summary, charge, invoice, line, intent, period, allocation, payments,
+    retrieve, subscription
+  } = await lifecycle(t);
+  t.mock.method(console, "error", () => {});
+  const first = structuredClone(allocation);
+  const oldSubscription = structuredClone(subscription);
+  const lateRefund = { ...charge, refunded: true };
+  const refund = signed("evt_refund_first", "charge.refunded", lateRefund);
+  assert.equal((await webhook(signed("evt_first"))).statusCode, 200);
+  assert.equal(await active(), true);
+  // The signed full refund is authoritative even if the expanded charge is stale.
+  assert.equal((await webhook(refund)).statusCode, 200);
+  assert.equal(await active(), false);
+  await webhook(signed("evt_delayed_update"));
+  assert.equal((await summary()).accessIssue, "refunded");
+  assert.equal(await active(), false);
+
+  const nextInvoice = structuredClone(invoice);
+  nextInvoice.id = "in_2";
+  const nextPeriod = { start: period.end, end: period.end + 30 * 86400 };
+  nextInvoice.lines.data[0].period = nextPeriod;
+  const paid = signed("evt_second", "invoice.paid", nextInvoice);
+  // A fresh invoice can precede the subscription API's new period.
+  assert.equal((await webhook(paid)).statusCode, 503);
+  assert.equal((await summary()).currentPeriodEnd, periodEnd);
+  Object.assign(period, nextPeriod);
+  invoice.id = nextInvoice.id;
+  line.current_period_start = period.start;
+  line.current_period_end = period.end;
+  intent.id = "pi_2";
+  Object.assign(charge, { id: "ch_2", payment_intent: intent.id });
+  assert.equal((await webhook(paid)).statusCode, 200);
+  assert.equal(await active(), false, "future period must not grant early access");
+  retrieve.mock.mockImplementationOnce(async () => oldSubscription);
+  const stale = signed("evt_stale", "customer.subscription.updated", oldSubscription);
+  assert.equal((await webhook(stale)).statusCode, 503);
+  assert.equal((await summary()).currentPeriodEnd, nextPeriod.end);
+  assert.equal((await webhook(stale)).statusCode, 200);
+  payments.mock.mockImplementationOnce(async () => ({ data: [first] }));
+  assert.equal((await webhook(signed("evt_delayed_refund", "charge.refunded", lateRefund))).statusCode, 200);
+  assert.equal((await summary()).currentPeriodEnd, nextPeriod.end);
+  t.mock.timers.enable({ apis: ["Date"], now: (period.start + 1) * 1000 });
+  assert.equal(await active(), true);
+  t.mock.timers.tick(30 * 86400 * 1000);
+  assert.equal(await active(), false);
+});
+
+test("unrelated invoices are acknowledged and missing charge lookups only retry briefly", async t => {
+  const { signed, payments, retrieve, charge } = await lifecycle(t);
+  t.mock.method(console, "error", () => {});
+  assert.equal((await webhook(signed("evt_other", "invoice.paid", { id: "in_other" }))).statusCode, 200);
+  payments.mock.mockImplementation(async () => ({ data: [] }));
+  const recent = signed("evt_missing", "charge.refunded", charge);
+  assert.equal((await webhook(recent)).statusCode, 503);
+  const old = signed("evt_missing", "charge.refunded", charge, Math.floor(Date.now() / 1000) - 3601);
+  assert.equal((await webhook(old)).statusCode, 200);
+  assert.equal(retrieve.mock.callCount(), 0);
+});
+
+test("a dispute blocks access before charge and dispute reads converge, then a win restores it", async t => {
+  const { signed, active, dispute, disputes, summary } = await lifecycle(t);
+  t.mock.method(console, "error", () => {});
+  await webhook(signed("evt_first"));
+  const created = signed("evt_new", "charge.dispute.created", dispute);
+  disputes.mock.mockImplementationOnce(async () => ({ data: [], has_more: false }));
+  assert.equal((await webhook(created)).statusCode, 503);
+  assert.equal(await active(), false);
+  assert.equal((await summary()).accessIssue, "disputed");
+  assert.equal((await webhook(created)).statusCode, 200);
+  assert.equal(await active(), false);
+  const won = signed("evt_won", "charge.dispute.closed", { ...dispute, status: "won" });
+  assert.equal((await webhook(won)).statusCode, 503);
+  assert.equal(await active(), false);
+  dispute.status = "won";
+  assert.equal((await webhook(won)).statusCode, 200);
+  assert.equal(await active(), true);
+});
+
+test("a signed final cancellation wins over a stale active API response", async t => {
+  const { signed, subscription, active, summary } = await lifecycle(t);
+  await webhook(signed("evt_first"));
+  assert.equal(await active(), true);
+  const final = signed("evt_deleted", "customer.subscription.deleted", { ...subscription, status: "canceled" });
+  assert.equal((await webhook(final)).statusCode, 200);
+  assert.equal(await active(), false);
+  await webhook(signed("evt_active_replay"));
+  assert.equal((await summary()).status, "canceled");
 });

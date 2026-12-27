@@ -5,6 +5,7 @@ import {
   checkoutStatus,
   membershipLabel,
   monthlyPrice,
+  needsBillingReview,
   stripeDestination,
 } from "../src/features/billing/billing.ts";
 
@@ -35,6 +36,7 @@ test("checkout requires an enabled offer and no open subscription", () => {
   const offer = { enabled: true, available: true, membership: null };
   assert.equal(canJoin(offer), true);
   assert.equal(canJoin({ ...offer, enabled: false }), false);
+  assert.equal(canJoin({ ...offer, acceptingNewMemberships: false }), false);
   assert.equal(canJoin({ ...offer, available: false }), false);
   for (const status of ["active", "incomplete", "pending", "past_due", "unpaid", "paused", "unknown"]) {
     assert.equal(canJoin({ ...offer, membership: { active: false, status } }), false);
@@ -71,7 +73,15 @@ test("prices and period labels come from server amounts, dates and active flags"
   assert.match(membershipLabel({ ...item, cancelAtPeriodEnd: true }), /^Ends /);
   assert.equal(membershipLabel({ active: false, status: "past_due" }), "Payment required");
   assert.equal(membershipLabel({ active: false, status: "canceled" }), "Ended");
-  assert.equal(membershipLabel({ active: false, status: "active" }), "Inactive");
+  assert.equal(membershipLabel({ active: false, status: "active" }), "Access pending");
+});
+
+test("denied access does not imply automatic cancellation", () => {
+  const waiting = { active: false, status: "active" };
+  assert.equal(needsBillingReview(waiting), true);
+  assert.equal(needsBillingReview({ ...waiting, active: true }), false);
+  assert.equal(needsBillingReview({ ...waiting, accessIssue: "disputed" }), true);
+  assert.equal(needsBillingReview({ ...waiting, accessIssue: "refunded", status: "canceled" }), false);
 });
 
 test("denied access never prompts a second purchase or indefinite confirmation", () => {

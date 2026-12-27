@@ -187,6 +187,13 @@
   padding-block: 4px;
 }
 
+.help {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 @media (hover: hover) {
   .trigger:hover { border-color: var(--accent); }
   .primary:hover { filter: brightness(.9); }

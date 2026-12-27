@@ -15,6 +15,8 @@ const configSchema = z.object({
     return url.protocol === "https:" && url.origin === value;
   }),
   platformFeePercent: z.number().min(0).max(100),
+  // Pause new Checkouts while continuing to reconcile and service subscribers.
+  acceptingNewMemberships: z.boolean().default(true),
   automaticTax: z.boolean()
 }).strict();
 

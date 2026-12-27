@@ -21,10 +21,12 @@ export type Membership = {
   status: string;
   sessionId?: string;
   subscriptionId?: string;
+  currentPeriodStart?: number;
   currentPeriodEnd?: number;
   cancelAtPeriodEnd?: boolean;
   paymentVerified?: boolean;
   accessIssue?: "refunded" | "disputed" | "paused";
+  issueChargeId?: string;
   recentEvents?: string[];
 };
 

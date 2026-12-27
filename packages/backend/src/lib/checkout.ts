@@ -45,14 +45,16 @@ async function openSession(billing: Billing, item: Membership) {
 }
 
 export async function startCheckout(billing: Billing, userId: string, profileId: string) {
+  if (!billing.acceptingNewMemberships) return json(409, {
+    code: "SALES_PAUSED", message: "New memberships are temporarily paused."
+  });
   const previous = await getMembership(userId, profileId);
   if (previous && !["pending", "canceled", "incomplete_expired"].includes(previous.status)) {
     return busy();
   }
-  const [profile, seller] = await Promise.all([
-    getProfileById(requireEnv("PROFILES_TABLE_NAME"), profileId),
-    getSeller(billing, profileId, "always")
-  ]);
+  const profile = await getProfileById(requireEnv("PROFILES_TABLE_NAME"), profileId);
+  const seller = profile && profile.userId !== userId
+    ? await getSeller(billing, profileId, "always") : undefined;
   if (!profile || profile.userId === userId || !seller?.ready) {
     return json(409, {
       code: "CREATOR_UNAVAILABLE",
