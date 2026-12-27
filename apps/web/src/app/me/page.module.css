@@ -494,4 +494,10 @@
   .intro .title { margin-top: 0; }
   .eyebrow { display: none; }
   .showcase { max-width: min(30vw, 52svh); }
+  .swatch figcaption { display: none; }
+}
+@media (min-width: 540px) and (max-height: 310px) {
+  .welcome { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  .intro ul { display: none; }
+  .intro .actions { margin-top: 18px; }
 }
