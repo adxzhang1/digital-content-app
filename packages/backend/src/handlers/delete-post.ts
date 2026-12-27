@@ -1,296 +1,209 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
-import { CancelJobCommand } from "@aws-sdk/client-mediaconvert";
-import { DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
-import { DeleteCommand, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
-  authErrorResponse,
-  requireOnboardedUser,
-  userOwnsProfile
-} from "../lib/auth.js";
+  GetCommand, PutCommand, TransactWriteCommand, UpdateCommand, type GetCommandOutput
+} from "@aws-sdk/lib-dynamodb";
+import { authErrorResponse, requireOnboardedUser, type OnboardedUser } from "../lib/auth.js";
+import { deletePostMedia, legacyPublishedMedia } from "../lib/delete-post-media.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
-import { mediaConvertClient } from "../lib/mediaconvert.js";
+import { activeOwnerCondition } from "../lib/profile-state.js";
 import { getProfileByUsername } from "../lib/profiles.js";
-import { s3Client } from "../lib/s3.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
+const leaseSeconds = 60;
+const receiptSeconds = 24 * 60 * 60;
+type Post = NonNullable<GetCommandOutput["Item"]>;
 
-type PostMedia = {
-  previewImage?: { key?: unknown };
-  gridPreview?: { key?: unknown }; // Earlier uploads
-  hlsPrefix?: unknown;
-  originalKey?: unknown;
-  inputKey?: unknown;
-  playlistKey?: unknown;
-  processedKey?: unknown;
-  thumbnailKey?: unknown;
-};
+const denied = () => json(403, {
+  code: "POST_DELETE_DENIED", message: "Only the profile owner can delete posts."
+});
+const changed = () => json(409, {
+  code: "POST_CHANGED", message: "The post changed. Refresh and try again."
+});
+const inProgress = () => json(409, {
+  code: "PURGE_IN_PROGRESS", message: "Media removal is already in progress. Try again in a minute."
+});
+const validDate = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
+const validId = (value: string) => /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
-type DeleteMode = "soft" | "force";
+function validTombstone(post: Post) {
+  return validDate(post.deletedAt) && Number.isSafeInteger(post.version) && post.version > 0 &&
+    ["GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK"].every(field => post[field] === undefined);
+}
 
-const getPostMediaKeys = (media: unknown) => {
-  if (!Array.isArray(media)) {
-    return [];
-  }
+function canResume(post: Post) {
+  if (post.deletedFrom === "READY" || post.deletedFrom === "HIDDEN") return true;
+  if (post.deletedFrom !== undefined && post.deletedFrom !== "LEGACY_PUBLISHED") return false;
+  return legacyPublishedMedia(post.media);
+}
 
-  return [
-    ...new Set(
-      (media as PostMedia[])
-        .flatMap((item) => [
-          item.originalKey,
-          item.inputKey,
-          item.processedKey,
-          item.playlistKey,
-          item.thumbnailKey,
-          item.previewImage?.key,
-          item.gridPreview?.key
-        ])
-        .filter((key): key is string => typeof key === "string" && key.length > 0)
-    )
-  ];
-};
+// Compare the exact revision we authorized, including media on older rows
+// without a version. An expired claim can only be replaced by a new version.
+function revision(post: Post) {
+  return {
+    ConditionExpression:
+      "profileId = :profile AND postId = :post AND createdAt = :created AND #status = :status AND " +
+      "#media = :media AND attribute_not_exists(purgedAt) AND attribute_not_exists(expiresAt) AND " +
+      "attribute_not_exists(failedAt) AND attribute_not_exists(failureReason) AND " +
+      (post.deletedFrom === undefined ? "attribute_not_exists(deletedFrom)" : "deletedFrom = :priorOrigin") + " AND " +
+      (post.version === undefined ? "attribute_not_exists(#version)" : "#version = :version") +
+      (post.deletedAt === undefined ? " AND attribute_not_exists(deletedAt)" : " AND deletedAt = :deletedAt"),
+    ExpressionAttributeNames: { "#status": "status", "#media": "media", "#version": "version" },
+    ExpressionAttributeValues: {
+      ":profile": post.profileId, ":post": post.postId, ":created": post.createdAt,
+      ":status": post.status, ":media": post.media,
+      ...(post.deletedFrom === undefined ? {} : { ":priorOrigin": post.deletedFrom }),
+      ...(post.version === undefined ? {} : { ":version": post.version }),
+      ...(post.deletedAt === undefined ? {} : { ":deletedAt": post.deletedAt })
+    }
+  };
+}
 
-const getPostMediaPrefixes = (media: unknown) => {
-  if (!Array.isArray(media)) {
-    return [];
-  }
-
-  return [
-    ...new Set(
-      (media as PostMedia[])
-        .map((item) => item.hlsPrefix)
-        .filter(
-          (prefix): prefix is string =>
-            typeof prefix === "string" && prefix.length > 0
-        )
-    )
-  ];
-};
-
-const getDeleteMode = (event: APIGatewayProxyEventV2): DeleteMode =>
-  event.queryStringParameters?.deleteMode === "force" ||
-  event.queryStringParameters?.forceDelete === "true"
-    ? "force"
-    : "soft";
-
-async function deleteMediaObjects(media: unknown) {
-  const mediaKeys = new Set(getPostMediaKeys(media));
-  const prefixes = getPostMediaPrefixes(media);
-
-  for (const prefix of prefixes) {
-    let continuationToken: string | undefined;
-
-    do {
-      const result = await s3Client.send(
-        new ListObjectsV2Command({
-          Bucket: mediaBucketName,
-          ContinuationToken: continuationToken,
-          Prefix: prefix
-        })
-      );
-
-      result.Contents?.forEach((object) => {
-        if (object.Key) {
-          mediaKeys.add(object.Key);
+async function withdraw(post: Post, owner: OnboardedUser, force: boolean) {
+  const now = new Date();
+  const seconds = Math.floor(now.getTime() / 1000);
+  const claim = {
+    ...post, status: "DELETED", deletedAt: post.deletedAt ?? now.toISOString(),
+    deletedFrom: post.status === "DELETED" ? post.deletedFrom ?? "LEGACY_PUBLISHED" : post.status,
+    version: (post.version ?? 0) + 1, purgeLeaseUntil: seconds + leaseSeconds
+  };
+  const match = revision(post);
+  await documentClient.send(new TransactWriteCommand({
+    TransactItems: [
+      { Update: {
+        TableName: postsTableName,
+        Key: { PK: "POST#" + post.postId, SK: "METADATA" },
+        ConditionExpression: match.ConditionExpression +
+          " AND (attribute_not_exists(purgeLeaseUntil) OR purgeLeaseUntil <= :seconds)",
+        UpdateExpression:
+          "SET #status = :deleted, deletedAt = :removedAt, updatedAt = :now, #version = :next, " +
+          "deletedFrom = :origin" + (force ? ", purgeLeaseUntil = :lease" : "") +
+          " REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK",
+        ExpressionAttributeNames: match.ExpressionAttributeNames,
+        ExpressionAttributeValues: {
+          ...match.ExpressionAttributeValues, ":deleted": claim.status, ":removedAt": claim.deletedAt,
+          ":now": now.toISOString(), ":next": claim.version, ":seconds": seconds,
+          ":origin": claim.deletedFrom,
+          ...(force ? { ":lease": claim.purgeLeaseUntil } : {})
         }
-      });
-
-      continuationToken = result.NextContinuationToken;
-    } while (continuationToken);
-  }
-
-  if (mediaKeys.size === 0) {
-    return;
-  }
-
-  const keys = [...mediaKeys];
-  for (let i = 0; i < keys.length; i += 1000) {
-    const result = await s3Client.send(new DeleteObjectsCommand({
-      Bucket: mediaBucketName,
-      Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true }
-    }));
-    if (result.Errors?.length) throw new Error("Failed to remove all media.");
-  }
+      } },
+      { ConditionCheck: {
+        TableName: profilesTableName, Key: { PK: "PROFILE#" + owner.profileId, SK: "METADATA" },
+        ...activeOwnerCondition(owner)
+      } }
+    ]
+  }));
+  return claim;
 }
 
-async function cancelMediaConvertJob(jobId: unknown) {
-  if (typeof jobId !== "string" || jobId.length === 0) {
-    return;
-  }
-
+async function purge(claim: Post) {
+  const { profileId, postId, createdAt, deletedAt, version, purgeLeaseUntil } = claim;
+  const key = { PK: "POST#" + postId, SK: "METADATA" };
+  const match = revision(claim);
+  const condition = {
+    TableName: postsTableName,
+    ConditionExpression: match.ConditionExpression + " AND purgeLeaseUntil = :lease",
+    ExpressionAttributeNames: match.ExpressionAttributeNames,
+    ExpressionAttributeValues: { ...match.ExpressionAttributeValues, ":lease": purgeLeaseUntil }
+  };
   try {
-    await mediaConvertClient.send(
-      new CancelJobCommand({
-        Id: jobId
-      })
-    );
-  } catch {
-    // The job may already be complete; force delete should still remove records.
+    await deletePostMedia(mediaBucketName, profileId, postId, claim.media);
+    // Replace the payload only after all deletes succeeded. A lost response
+    // can be replayed by this owner without touching storage again.
+    await documentClient.send(new PutCommand({
+      ...condition,
+      Item: {
+        ...key, postId, profileId, createdAt, deletedAt, version, status: "DELETED",
+        purgedAt: new Date().toISOString(), expiresAt: Math.floor(Date.now() / 1000) + receiptSeconds
+      }
+    }));
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") return changed();
+    // A failed or interrupted release is recoverable after the short lease.
+    try {
+      await documentClient.send(new UpdateCommand({
+        ...condition, Key: key, UpdateExpression: "REMOVE purgeLeaseUntil"
+      }));
+    } catch (releaseError) {
+      if (releaseError instanceof Error && releaseError.name === "ConditionalCheckFailedException") return changed();
+      console.warn("Post removal lease release deferred.");
+    }
+    return json(503, {
+      postId, deleteMode: "force", code: "MEDIA_DELETE_INCOMPLETE",
+      message: "Your post is hidden. Retry permanent deletion to finish removing its media."
+    });
   }
+  return json(200, { postId, deleteMode: "force" });
 }
 
-async function forceDeletePost({
-  media,
-  mediaConvertJobId,
-  postId,
-  profileId
-}: {
-  media: unknown;
-  mediaConvertJobId: unknown;
-  postId: string;
-  profileId: string;
-}) {
-  await cancelMediaConvertJob(mediaConvertJobId);
-  await deleteMediaObjects(media);
-
-  await documentClient.send(
-    new DeleteCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      },
-      ConditionExpression: "profileId = :profileId",
-      ExpressionAttributeValues: {
-        ":profileId": profileId
-      }
-    })
-  );
-}
-
-async function softDeletePost(postId: string, profileId: string) {
-  const now = new Date().toISOString();
-
-  await documentClient.send(
-    new UpdateCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      },
-      ConditionExpression: "profileId = :profileId AND #status <> :deleted",
-      UpdateExpression:
-        "SET #status = :deleted, deletedAt = :now, updatedAt = :now, version = if_not_exists(version, :zero) + :one REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK",
-      ExpressionAttributeNames: {
-        "#status": "status"
-      },
-      ExpressionAttributeValues: {
-        ":profileId": profileId,
-        ":deleted": "DELETED",
-        ":now": now,
-        ":zero": 0,
-        ":one": 1
-      }
-    })
-  );
-}
-
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
+export async function handler(event: APIGatewayProxyEventV2) {
   const username = event.pathParameters?.username?.trim().toLowerCase();
   const postId = event.pathParameters?.postId;
-
-  if (!username) {
-    return json(400, {
-      code: "USERNAME_REQUIRED",
-      message: "Username is required."
-    });
-  }
-
-  if (!postId) {
-    return json(400, {
-      code: "POST_ID_REQUIRED",
-      message: "Post id is required."
-    });
-  }
-
-  const profile = await getProfileByUsername(profilesTableName, username);
-
-  if (!profile) {
-    return json(404, {
-      code: "PROFILE_NOT_FOUND",
-      message: "Profile not found."
-    });
-  }
-
-  const profileId = String(profile.profileId);
-  let authenticatedUser;
+  if (!username) return json(400, { code: "USERNAME_REQUIRED", message: "Username is required." });
+  if (!postId || !validId(postId)) return json(400, { code: "POST_ID_REQUIRED", message: "A valid post id is required." });
 
   try {
-    authenticatedUser = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
+    const owner = requireOnboardedUser(event);
+    const profile = await getProfileByUsername(profilesTableName, username);
+    if (!profile) return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
+    if (profile.profileId !== owner.profileId || profile.userId !== owner.userId || !validId(owner.profileId)) {
+      return denied();
     }
 
-    throw error;
-  }
+    const { Item: post } = await documentClient.send(new GetCommand({
+      TableName: postsTableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true
+    }));
+    if (!post || post.profileId !== owner.profileId || post.postId !== postId) {
+      return json(404, { code: "POST_NOT_FOUND", message: "Post not found." });
+    }
 
-  if (!userOwnsProfile(authenticatedUser, profileId)) {
-    return json(403, {
-      code: "POST_DELETE_DENIED",
-      message: "Only the profile owner can delete posts."
-    });
-  }
+    const force = event.queryStringParameters?.deleteMode === "force" ||
+      event.queryStringParameters?.forceDelete === "true";
+    const success = () => json(200, { postId, deleteMode: force ? "force" : "soft" });
 
-  const result = await documentClient.send(
-    new GetCommand({
-      ConsistentRead: true,
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
+    if (post.status === "UPLOADING" || post.status === "PROCESSING") {
+      return json(409, { code: "POST_BUSY", message: "Wait for the upload to finish before deleting this post." });
+    }
+    if (post.status === "FAILED" || post.failedAt !== undefined || post.failureReason !== undefined) {
+      return json(409, { code: "POST_NOT_PUBLISHED", message: "Failed uploads cannot be deleted as published posts." });
+    }
+    if (!validDate(post.createdAt)) return changed();
+    if (post.status === "DELETED") {
+      if (!validTombstone(post)) return changed();
+      if (post.purgedAt !== undefined) {
+        return validDate(post.purgedAt) && post.media === undefined && post.purgeLeaseUntil === undefined &&
+          Number.isSafeInteger(post.expiresAt)
+          ? success() : changed();
       }
-    })
-  );
-
-  const post = result.Item;
-
-  if (!post || post.profileId !== profileId) {
-    return json(404, {
-      code: "POST_NOT_FOUND",
-      message: "Post not found."
-    });
-  }
-
-  try {
-    const deleteMode = getDeleteMode(event);
-
-    if (deleteMode === "force") {
-      await forceDeletePost({
-        media: post.media,
-        mediaConvertJobId: post.mediaConvertJobId,
-        postId,
-        profileId
-      });
-    } else {
-      await softDeletePost(postId, profileId);
+      if (!canResume(post)) return changed();
+      if (post.purgeLeaseUntil > Math.floor(Date.now() / 1000)) return inProgress();
+    } else if (!["READY", "HIDDEN"].includes(post.status) || post.deletedAt !== undefined ||
+        post.deletedFrom !== undefined || post.purgeLeaseUntil !== undefined) {
+      return changed();
     }
+    if (!Array.isArray(post.media) || !post.media.length || post.expiresAt !== undefined ||
+        post.purgedAt !== undefined || (post.version !== undefined &&
+          (!Number.isSafeInteger(post.version) || post.version < 0 || post.version >= Number.MAX_SAFE_INTEGER))) {
+      return changed();
+    }
+    if (post.status === "DELETED" && !force) return success();
 
-    return json(200, {
-      postId,
-      deleteMode
-    });
+    const claim = await withdraw(post, owner, force);
+    return force ? purge(claim) : success();
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.name === "ConditionalCheckFailedException"
-    ) {
-      return json(404, {
-        code: "POST_NOT_FOUND",
-        message: "Post not found."
-      });
+    const authError = authErrorResponse(error);
+    if (authError) return authError;
+    if (error instanceof TransactionCanceledException) {
+      if (error.CancellationReasons?.[1]?.Code === "ConditionalCheckFailed") return denied();
+      if (error.CancellationReasons?.some(reason =>
+        reason.Code === "ConditionalCheckFailed" || reason.Code === "TransactionConflict")) return changed();
     }
-
-    throw error;
+    return json(503, {
+      code: "POST_DELETE_UNCONFIRMED", message: "Could not confirm deletion. Please retry."
+    });
   }
 }

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SQSEvent } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { CopyObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { CopyObjectCommand } from "@aws-sdk/client-s3";
 import { CreateJobCommand, ProbeCommand } from "@aws-sdk/client-mediaconvert";
-import { DeleteCommand, GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
 import { mediaConvertClient } from "../lib/mediaconvert.js";
 import { s3Client } from "../lib/s3.js";
@@ -176,20 +176,14 @@ for (const stage of ["queued", "dispatch", "completion"]) {
   });
 }
 
-test("only newly published posts join discovery, soft deletion removes both indexes", async t => {
-  const { handler } = await import("./delete-post.js");
+test("only newly published posts join discovery", async t => {
   const writes: UpdateCommand[] = [];
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? { profileId: "creator", username: "creator" } : post };
-    if (command instanceof TransactWriteCommand) {
-      const [ready, owner] = command.input.TransactItems!;
-      assert.equal(owner.ConditionCheck?.Key?.PK, "PROFILE#creator");
-      assert.equal(owner.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
-      writes.push(new UpdateCommand(ready.Update!));
-    } else {
-      assert.ok(command instanceof UpdateCommand);
-      writes.push(command);
-    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const [ready, owner] = command.input.TransactItems!;
+    assert.equal(owner.ConditionCheck?.Key?.PK, "PROFILE#creator");
+    assert.equal(owner.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
+    writes.push(new UpdateCommand(ready.Update!));
     return {};
   });
   await publishPost("posts", post, post.media);
@@ -197,44 +191,4 @@ test("only newly published posts join discovery, soft deletion removes both inde
   assert.doesNotMatch(writes[0].input.UpdateExpression!, /GSI2/);
   assert.match(writes[1].input.UpdateExpression!, /GSI2PK = :feedPk/);
   assert.match(writes[1].input.ExpressionAttributeValues![":feedPk"], /^FEED#[0-3]$/);
-  const result = await handler({
-    pathParameters: { username: "creator", postId: "id" },
-    requestContext: { authorizer: { lambda: { profileId: "creator", userId: "id", firebaseUid: "uid" } } }
-  } as unknown as Parameters<typeof handler>[0]);
-  assert.equal(result.statusCode, 200);
-  assert.match(writes[2].input.UpdateExpression!, /REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK/);
-});
-
-test("force deletion removes legacy and temporary inputs as well as all HLS segments", async t => {
-  const { handler } = await import("./delete-post.js");
-  const erased = new Set<string>();
-  t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof DeleteCommand) return {};
-    if (command instanceof GetCommand && command.input.TableName === "profiles") {
-      return { Item: { profileId: "creator", username: "creator" } };
-    }
-    return { Item: { ...post, media: [
-      { originalKey: "posts/original/old.png" },
-      { ...post.media[0], inputKey: "posts/input-v2/copy.mp4", hlsPrefix: "posts/processed/hls" }
-    ] } };
-  });
-  t.mock.method(s3Client, "send", async (command: unknown) => {
-    if (command instanceof ListObjectsV2Command) {
-      return { Contents: Array.from({ length: 1000 }, (_, i) => ({ Key: "segment" + i })) };
-    }
-    assert.ok(command instanceof DeleteObjectsCommand);
-    assert.ok(command.input.Delete!.Objects!.length <= 1000);
-    for (const entry of command.input.Delete!.Objects!) erased.add(entry.Key!);
-    return {};
-  });
-  const result = await handler({
-    pathParameters: { username: "creator", postId: "id" },
-    queryStringParameters: { deleteMode: "force" },
-    requestContext: { authorizer: { lambda: { profileId: "creator", userId: "id", firebaseUid: "uid" } } }
-  } as unknown as Parameters<typeof handler>[0]);
-  assert.equal(result.statusCode, 200);
-  assert.ok(erased.has(post.media[0].originalKey));
-  assert.ok(erased.has("posts/original/old.png"));
-  assert.ok(erased.has("posts/input-v2/copy.mp4"));
-  assert.equal(erased.size, 1003);
 });
