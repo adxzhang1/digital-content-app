@@ -197,6 +197,33 @@ test("an expired feed URL is renewed without spending a request on known-stale m
   expect(fixture.detailReads).toBe(1);
 });
 
+for (const failure of ["unavailable", "expired"] as const) {
+  test(`media renewal stops after ${failure} responses and retries on reconnect`, async ({ page, baseURL }) => {
+    const fixture = await createFixture(page, baseURL!);
+    await page.clock.install();
+    fixture.expires = Math.floor(Date.now() / 1000) + 95;
+    await login(page, "/");
+    await expect(privateImage(page)).toBeVisible();
+    fixture.failReload = failure === "unavailable";
+    if (!fixture.failReload) fixture.expires = 1;
+    const reads = fixture.failReload ? 1 : 2;
+    await page.clock.fastForward(40_000);
+    await expect.poll(() => fixture.detailReads).toBe(reads);
+    await page.clock.fastForward(180_000);
+    await page.clock.fastForward(180_000);
+    expect(fixture.detailReads).toBe(reads);
+
+    fixture.failReload = false;
+    fixture.expires = Math.floor(Date.now() / 1000) + 3600;
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await expect(privateImage(page)).toHaveAttribute("src", new RegExp("Expires=" + fixture.expires));
+    expect(fixture.detailReads).toBe(reads + 1);
+  });
+}
+
 test("a repeated empty profile cursor cannot start an unbounded series of background reads", async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const reads: (string | null)[] = [];

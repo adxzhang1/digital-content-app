@@ -20,7 +20,18 @@ test("expired HLS folder policies refresh on return even with a fresh poster", (
   const data = { media: [{ url: "https://cdn.test/p?Expires=4000000000", sources: { hls: { url } } }] };
   const query = { state: { data } };
   assert.equal(activePostRefreshOptions.refetchOnWindowFocus(query), "always");
-  assert.equal(activePostRefreshOptions.refetchInterval(query), 30_000);
+  assert.equal(activePostRefreshOptions.refetchInterval(query), false);
+});
+
+test("a failed renewal stops the timer while focus, remount and reconnect can recover", () => {
+  const data = { media: [{ url: "https://cdn.test/p?Expires=4000000000" }] };
+  for (const previous of [data, undefined]) {
+    const query = { state: { status: "error", data: previous } };
+    assert.equal(activePostRefreshOptions.refetchInterval(query), false);
+    assert.equal(activePostRefreshOptions.refetchOnWindowFocus(query), "always");
+    assert.equal(activePostRefreshOptions.refetchOnMount(query), "always");
+    assert.equal(activePostRefreshOptions.refetchOnReconnect(query), "always");
+  }
 });
 
 test("unsigned or malformed links do not trigger polling", () => {
@@ -35,10 +46,10 @@ test("an expired first response is replaced before rendering and retries are bou
   assert.equal(result, fresh);
   assert.equal(calls, 2);
   calls = 0;
-  await fetchFreshMedia(async () => {
+  await assert.rejects(fetchFreshMedia(async () => {
     calls++;
     return expired;
-  });
+  }), /expired/);
   assert.equal(calls, 2);
 });
 
