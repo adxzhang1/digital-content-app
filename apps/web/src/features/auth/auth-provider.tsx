@@ -16,14 +16,7 @@ import {
   fetchAccount,
   type AppAccount,
 } from "@/features/auth/account-api";
-import {
-  postDetailQueryRoot,
-  profilePostsQueryRoot,
-} from "@/features/profile/profile-post-api";
-import {
-  profileSubscriptionQueryRoot,
-  subscriptionsQueryKey,
-} from "@/features/subscriptions/subscription-api";
+import { clearSessionCache } from "./session-cache";
 
 export type AccountState = "unauthenticated" | "needs_onboarding" | "ready";
 
@@ -97,14 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     return onAuthStateChanged(firebaseAuth, (nextUser) => {
-      queryClient.removeQueries({ queryKey: ["account"] });
-      queryClient.removeQueries({ queryKey: profilePostsQueryRoot });
-      queryClient.removeQueries({ queryKey: postDetailQueryRoot });
-      queryClient.removeQueries({ queryKey: profileSubscriptionQueryRoot });
-      queryClient.removeQueries({ queryKey: subscriptionsQueryKey });
-      for (const key of ["feed", "social", "billing", "memberships", "orbits", "activity", "insights", "support"]) {
-        queryClient.removeQueries({ queryKey: [key] });
-      }
+      clearSessionCache(queryClient);
       setFirebaseUser(nextUser);
       setIsCheckingFirebase(false);
     });

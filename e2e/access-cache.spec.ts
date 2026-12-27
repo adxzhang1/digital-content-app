@@ -19,6 +19,7 @@ async function createFixture(page: Page, baseURL: string) {
     listReads: 0,
     detailReads: 0,
     publicReads: 0,
+    insightReads: 0,
   };
   await page.route("**/*", async route => {
     const request = route.request();
@@ -42,6 +43,12 @@ async function createFixture(page: Page, baseURL: string) {
     const detail = { ...summary, liked: false, saved: false, media: locked ? [] : [media] };
     switch (url.pathname) {
       case "/me": return send({ status: "ready", user: viewer });
+      case "/profiles/tester": return send({ profile: { ...viewer, counts: { posts: 0, likes: "0" } } });
+      case "/profiles/tester/posts": return send({ posts: [] });
+      case "/me/memberships": return send({ enabled: false, memberships: [], creatorStatus: "disabled" });
+      case "/me/insights":
+        viewerState.insightReads++;
+        return send({ asOf: new Date().toISOString(), partial: false, posts: [] });
       case "/profiles/mira": return send({ profile });
       case "/subscriptions/profile/creator":
         if (request.method() === "DELETE") viewerState.follows = false;
@@ -137,6 +144,30 @@ test("sign-out and browser Back use the public view for the same creator", async
   await expect(page.getByText("Followers only")).toBeVisible();
   await expect(privateImage(page)).toHaveCount(0);
   await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+test("Studio checks insights again across a second tab's sign-out and sign-in", async ({ page, context, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await login(page);
+  const insights = page.getByRole("button", { name: "Insights", exact: true });
+  const report = page.getByRole("region", { name: "Post insights" });
+  await insights.click();
+  await expect(report).toBeVisible();
+  expect(fixture.insightReads).toBe(1);
+
+  const other = await context.newPage();
+  await createFixture(other, baseURL!);
+  await other.goto("/");
+  await expect(other.getByRole("link", { name: "@tester" })).toBeVisible();
+  await other.getByRole("button", { name: "More", exact: true }).click();
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Create account" })).toBeVisible();
+  await expect(report).toHaveCount(0);
+  await login(other, "/");
+  await page.bringToFront();
+  await insights.click();
+  await expect(report).toBeVisible();
+  expect(fixture.insightReads).toBe(2);
 });
 
 test("a deleted post cannot stay visible through a stale feed after a failed renewal", async ({ page, baseURL }) => {
