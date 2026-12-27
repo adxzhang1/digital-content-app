@@ -65,10 +65,13 @@ export interface ApplicationStackProps extends cdk.StackProps {
   imageUploadMiBPerDay: number;
 }
 
-type TableAccess = "read" | "write" | "readWrite" | "put" | "update" | "batchGet";
 const read = ["dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query"];
 const write = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"];
-const tableActions: Record<TableAccess, string[]> = {
+const tableActions = {
+  get: ["dynamodb:GetItem"],
+  check: ["dynamodb:ConditionCheckItem"],
+  checkAndGet: ["dynamodb:ConditionCheckItem", "dynamodb:GetItem"],
+  getAndUpdate: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
   read,
   write,
   readWrite: [...read, ...write],
@@ -76,6 +79,8 @@ const tableActions: Record<TableAccess, string[]> = {
   update: ["dynamodb:UpdateItem"],
   batchGet: ["dynamodb:BatchGetItem"]
 };
+
+type TableAccess = keyof typeof tableActions;
 
 interface HandlerOptions {
   users?: TableAccess;
@@ -291,7 +296,7 @@ export class ApplicationStack extends cdk.Stack {
     mediaBucket.grantPut(mediaConvertRole, "posts/processed/*");
 
     const processPost = handler("ProcessPostMedia", "process-post-media", {
-      posts: "readWrite", mediaWorker: true
+      posts: "readWrite", profiles: "checkAndGet", mediaWorker: true
     });
     processPost.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
     processPost.addEnvironment("MEDIACONVERT_ROLE_ARN", mediaConvertRole.roleArn);
@@ -319,7 +324,7 @@ export class ApplicationStack extends cdk.Stack {
     mediaBucket.grantReadWrite(processPicture, "profiles/*");
 
     const completeVideo = handler("CompletePostVideoProcessing", "complete-post-video-processing", {
-      posts: "readWrite", mediaWorker: true
+      posts: "readWrite", profiles: "check", mediaWorker: true
     });
     completeVideo.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
     mediaBucket.grantRead(completeVideo, "posts/processed/*/thumbnail.0000000.jpg");
@@ -446,14 +451,14 @@ export class ApplicationStack extends cdk.Stack {
     tables.profiles.grant(pictureUpload, "dynamodb:ConditionCheckItem");
     mediaBucket.grantPut(pictureUpload, "profiles/original-v2/*");
     const completePicture = routes("CompleteProfilePictureUpload", "complete-profile-picture-upload", {
-      profiles: "update"
+      profiles: "getAndUpdate"
     }, [{ methods: [POST], path: "/me/profile-picture/complete" }]);
     connectQueue("ProfilePictureProcessingQueue", "PROFILE_PICTURE_PROCESSING_QUEUE_URL", completePicture, processPicture);
     routes("GetProfilePictureStatus", "get-profile-picture-status", { profiles: "read" }, [
       { methods: [GET], path: "/me/profile-picture/{imageId}" }
     ]);
 
-    const postUpload = routes("CreatePostUpload", "create-post-upload", { posts: "write" }, [
+    const postUpload = routes("CreatePostUpload", "create-post-upload", { profiles: "check", posts: "write" }, [
       { methods: [POST], path: "/posts/upload" }
     ]);
     postUpload.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
@@ -463,7 +468,7 @@ export class ApplicationStack extends cdk.Stack {
     }
     mediaBucket.grantPut(postUpload, "posts/original-v2/*");
     const finalizePost = routes("FinalizePost", "finalize-post", {
-      posts: "update", subscriptions: "read", signMedia: true
+      profiles: "get", posts: "update", subscriptions: "read", signMedia: true
     }, [{ methods: [POST], path: "/posts" }]);
     connectQueue("PostProcessingQueue", "POST_PROCESSING_QUEUE_URL", finalizePost, processPost);
     routes("GetPostStatus", "get-post-status", { posts: "read" }, [
@@ -481,7 +486,7 @@ export class ApplicationStack extends cdk.Stack {
     routes("SearchCreators", "search-creators", { profiles: "read", signMedia: true }, [
       { methods: [GET], path: "/creators/search", public: true }
     ]);
-    routes("GetInsights", "get-insights", { posts: "read", signMedia: true }, [
+    routes("GetInsights", "get-insights", { posts: "read", profiles: "get", signMedia: true }, [
       { methods: [GET], path: "/me/insights" }
     ]);
     routes("GetProfilePosts", "get-profile-posts", readFeed, [

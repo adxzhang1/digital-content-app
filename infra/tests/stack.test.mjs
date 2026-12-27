@@ -71,7 +71,7 @@ test("personal routes require Firebase and only the directory is publicly search
   for (const [name, tables] of [
     ["SearchCreators", ["PROFILES"]],
     ["Activity", ["POSTS", "PROFILES", "SUBSCRIPTIONS"]],
-    ["GetInsights", ["POSTS"]],
+    ["GetInsights", ["POSTS", "PROFILES"]],
     ["Orbits", ["PROFILES", "USERS"]]
   ]) {
     const env = resource(name + "Handler").Properties.Environment.Variables;
@@ -162,4 +162,22 @@ test("default dev has no billing secret access, capped video uploads, and bounde
     assert.deepEqual(Properties.FunctionResponseTypes, ["ReportBatchItemFailures"]);
   }
   assert.ok(Object.keys(template.Resources).length < 500);
+});
+
+test("creator status checks grant just the profile operations each handler needs", () => {
+  for (const [name, accesses] of [
+    ["CreatePostUpload", ["ConditionCheckItem"]],
+    ["FinalizePost", ["GetItem"]],
+    ["GetInsights", ["GetItem"]],
+    ["ProcessPostMedia", ["ConditionCheckItem", "GetItem"]],
+    ["CompletePostVideoProcessing", ["ConditionCheckItem"]],
+    ["CompleteProfilePictureUpload", ["GetItem", "UpdateItem"]]
+  ]) {
+    const env = resource(name + "Handler").Properties.Environment.Variables;
+    assert.ok(env.PROFILES_TABLE_NAME, name);
+    const { Statement } = resource(name + "Handler/ServiceRole/DefaultPolicy").Properties.PolicyDocument;
+    const actions = Statement.filter(item => JSON.stringify(item.Resource).includes("ProfilesTable"))
+      .flatMap(item => item.Action);
+    assert.deepEqual(actions.sort(), accesses.map(op => "dynamodb:" + op), name);
+  }
 });
