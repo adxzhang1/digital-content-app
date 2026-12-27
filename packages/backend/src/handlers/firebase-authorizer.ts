@@ -9,7 +9,7 @@ import {
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { validate, version } from "uuid";
+import { isAccountId, isModeratorKey, mappingKey } from "../lib/account-mapping.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import type { AuthenticatedUser } from "../lib/auth.js";
@@ -68,23 +68,15 @@ function getBearerToken(headers: APIGatewayRequestAuthorizerEventV2["headers"]) 
   return values[0][1]?.match(/^Bearer +([a-zA-Z0-9._-]+)$/i)?.[1];
 }
 
-function isAccountId(value: unknown, prefix: "u_" | "p_"): value is string {
-  if (typeof value !== "string" || !value.startsWith(prefix)) return false;
-  const id = value.slice(prefix.length);
-  return validate(id) && version(id) === 7 && id === id.toLowerCase();
-}
-
 const resolveInternalUser = async (
-  firebaseUid: string
-): Promise<Pick<AuthenticatedUser, "userId" | "profileId">> => {
+  firebaseUid: string,
+  emailVerified: boolean
+): Promise<Pick<AuthenticatedUser, "userId" | "profileId" | "canModerate">> => {
   const result = await documentClient.send(
     new GetCommand({
       TableName: usersTableName,
       ConsistentRead: true,
-      Key: {
-        PK: `FIREBASE_UID#${firebaseUid}`,
-        SK: "METADATA"
-      }
+      Key: mappingKey(firebaseUid)
     })
   );
 
@@ -98,7 +90,11 @@ const resolveInternalUser = async (
   if (!isAccountId(userId, "u_") || !isAccountId(profileId, "p_")) {
     throw new Error("Invalid account mapping.");
   }
-  return { userId, profileId };
+  return {
+    userId,
+    profileId,
+    ...(emailVerified && isModeratorKey(result.Item.moderatorKey) && { canModerate: true })
+  };
 };
 
 export async function handler(
@@ -116,14 +112,15 @@ export async function handler(
     // API Gateway caches this identity for one minute across protected
     // routes. On every cache miss check disabled users and revoked sessions.
     const decodedToken = await getAuth().verifyIdToken(token, true);
-    const internalUser = await resolveInternalUser(decodedToken.uid);
+    const emailVerified = Boolean(decodedToken.email) && decodedToken.email_verified === true;
+    const internalUser = await resolveInternalUser(decodedToken.uid, emailVerified);
 
     return {
       isAuthorized: true,
       context: {
         firebaseUid: decodedToken.uid,
         email: decodedToken.email ?? "",
-        emailVerified: Boolean(decodedToken.email) && decodedToken.email_verified === true,
+        emailVerified,
         ...internalUser
       }
     };

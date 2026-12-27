@@ -7,6 +7,7 @@ import { getAuthenticatedUser } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
+import { isActiveProfile } from "../lib/profile-state.js";
 
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
@@ -61,7 +62,9 @@ export async function handler(
       userId: user.userId,
       profileId: user.profileId,
       username: String(username),
-      displayName: String(displayName)
+      displayName: String(displayName),
+      ...(user.emailVerified === true && user.canModerate === true &&
+        isActiveProfile(profile, user.profileId) && { canModerate: true })
     }
   });
 }

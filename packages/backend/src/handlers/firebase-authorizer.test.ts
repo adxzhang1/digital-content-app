@@ -10,6 +10,37 @@ import { documentClient } from "../lib/dynamodb.js";
 const userId = "u_" + uuidv7();
 const profileId = "p_" + uuidv7();
 
+test("only a verified token with a valid mapping grant adds a moderator menu hint", async t => {
+  process.env.FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME = "service-account";
+  process.env.USERS_TABLE_NAME = "users";
+  const app = initializeApp({ projectId: "test-project" });
+  t.after(() => deleteApp(app));
+  const { handler } = await import("./firebase-authorizer.js");
+  const grant = "a1".repeat(32);
+  let moderatorKey: unknown = grant;
+  t.mock.method(documentClient, "send", async () => ({
+    Item: { userId, profileId, moderatorKey, canModerate: true }
+  }));
+  t.mock.method(getAuth(), "verifyIdToken", async (token: string) => ({
+    uid: "uid", email: "viewer@example.org", email_verified: token === "verified", canModerate: true
+  }));
+  const authorize = (token: string) => handler({
+    headers: { authorization: "Bearer " + token, canModerate: "true" }
+  } as unknown as APIGatewayRequestAuthorizerEventV2);
+  const verified = await authorize("verified");
+  assert.deepEqual(verified.context, {
+    firebaseUid: "uid", userId, profileId, email: "viewer@example.org", emailVerified: true, canModerate: true
+  });
+  assert.equal(Object.hasOwn((await authorize("unverified")).context, "canModerate"), false);
+  for (moderatorKey of [undefined, null, true, [grant], grant.toUpperCase(), grant.slice(2), grant + "00", "z".repeat(64)]) {
+    const result = await authorize("verified");
+    assert.equal(result.isAuthorized, true);
+    assert.deepEqual(result.context, {
+      firebaseUid: "uid", userId, profileId, email: "viewer@example.org", emailVerified: true
+    });
+  }
+});
+
 test("malformed and duplicate credentials stop before verification or table reads", async t => {
   process.env.FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME = "service-account";
   process.env.USERS_TABLE_NAME = "users";

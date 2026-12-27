@@ -8,6 +8,8 @@ export type AuthenticatedUser = {
   firebaseUid: string;
   email?: string;
   emailVerified?: boolean;
+  // Menu hint only. Moderator routes recheck the current grant in DynamoDB.
+  canModerate?: true;
   userId?: string;
   profileId?: string;
 };
