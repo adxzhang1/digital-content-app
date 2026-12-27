@@ -1,0 +1,144 @@
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowUp, MessageCircle, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { useEditorial } from "./editorial";
+import { commentsKey, socialApi, type Comment } from "./social-api";
+import styles from "./sheet.module.css";
+
+type Change = { body: string } | { deleteId: string };
+
+export function Comments({ postId, userId }: { postId: string; userId?: string }) {
+  const [draft, setDraft] = useState("");
+  const [confirm, setConfirm] = useState<string>();
+  const local = postId.startsWith("orbit-");
+  const feed = useRef<HTMLDivElement>(null);
+  const editorial = useEditorial(userId);
+  const queryKey = commentsKey(userId, postId);
+  const client = useQueryClient();
+  const query = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => socialApi.comments(postId, pageParam, signal),
+    enabled: !local && Boolean(userId),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => page.nextCursor,
+    staleTime: 0,
+  });
+  const comments = local
+    ? editorial.collection[postId]?.comments ?? []
+    : query.data?.pages.flatMap(page => page.comments) ?? [];
+
+  function changeNote(change: Change) {
+    if ("deleteId" in change) {
+      editorial.update(postId, { comments: comments.filter(c => c.commentId !== change.deleteId) });
+      return;
+    }
+    const note: Comment = {
+      body: change.body,
+      createdAt: new Date().toISOString(),
+      commentId: String(Date.now()),
+      canDelete: true,
+      displayName: "You",
+    };
+    editorial.update(postId, { comments: [note, ...comments] });
+  }
+
+  const mutation = useMutation({
+    mutationFn: async (change: Change) => {
+      if (local) return changeNote(change);
+      if ("deleteId" in change) return socialApi.deleteComment(postId, change.deleteId);
+      return socialApi.comment(postId, change.body);
+    },
+    onSuccess: async (_, change) => {
+      setConfirm(undefined);
+      if ("body" in change) {
+        setDraft("");
+        feed.current?.scrollTo({ top: 0 });
+      }
+      if (!local) await client.invalidateQueries({ queryKey });
+    },
+  });
+  const noun = local ? "note" : "comment";
+  const error = mutation.error || query.error;
+  const busy = mutation.isPending;
+
+  return (
+    <>
+      {local && <p className={styles.info}>Notes on Orbit Originals stay in this browser.</p>}
+      <div className={styles.comments} ref={feed}>
+        {!local && query.isPending && <p role="status">Loading comments…</p>}
+        {!comments.length && (local || query.isSuccess) && (
+          <div className={styles.empty}>
+            <MessageCircle size={32} aria-hidden />
+            <strong>{local ? "No notes yet" : "No comments yet"}</strong>
+            <p>{local ? "Save a thought for later." : "Be the first to leave a comment."}</p>
+          </div>
+        )}
+        {comments.map(item => (
+          <article className={styles.comment} key={item.commentId}>
+            <div className={styles.initial} aria-hidden>{item.displayName.slice(0, 1)}</div>
+            <div>
+              {item.username ? (
+                <a href={"/profiles/" + encodeURIComponent(item.username) + "/"}>@{item.username}</a>
+              ) : <strong>{item.displayName}</strong>}
+              <time dateTime={item.createdAt}>
+                {new Date(item.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+              </time>
+              <p>{item.body}</p>
+              {confirm === item.commentId && (
+                <div className={styles.confirm}>
+                  <button disabled={busy} onClick={() => mutation.mutate({ deleteId: item.commentId })}>
+                    Delete {noun}
+                  </button>
+                  <button disabled={busy} onClick={() => setConfirm(undefined)}>Cancel</button>
+                </div>
+              )}
+            </div>
+            {item.canDelete && (
+              <button
+                className={styles.delete}
+                aria-label={"Delete " + noun}
+                onClick={() => setConfirm(item.commentId)}
+                disabled={busy}
+              >
+                <Trash2 size={16} aria-hidden />
+              </button>
+            )}
+          </article>
+        ))}
+        {query.hasNextPage && (
+          <button className={styles.row} disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
+            {query.isFetching ? "Loading…" : "Older comments"}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert" className={styles.error}>{error.message}</p>}
+      {query.isError && (
+        <button className={styles.row} disabled={query.isFetching} onClick={() => void query.refetch()}>
+          Try again
+        </button>
+      )}
+      <form className={styles.composer} onSubmit={event => {
+        event.preventDefault();
+        if (draft.trim() && !busy) mutation.mutate({ body: draft.trim() });
+      }}>
+        <input
+          type="text"
+          autoComplete="off"
+          placeholder={local ? "Add a private note…" : "Add a comment…"}
+          aria-label={"Add a " + noun}
+          maxLength={500}
+          value={draft}
+          readOnly={busy}
+          onChange={event => setDraft(event.target.value)}
+        />
+        <button
+          type="submit"
+          aria-label={local ? "Save note" : "Post comment"}
+          disabled={!draft.trim() || busy}
+        >
+          <ArrowUp size={20} aria-hidden />
+        </button>
+      </form>
+    </>
+  );
+}

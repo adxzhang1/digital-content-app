@@ -1,0 +1,113 @@
+.library {
+  display: grid;
+  gap: 22px;
+  line-height: 1.5;
+}
+
+.library button {
+  border: 0;
+  background: transparent;
+}
+
+.library button:disabled { opacity: .7; }
+
+.empty {
+  text-align: center;
+  margin-top: clamp(25px, 10dvh, 140px);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+}
+
+.empty > div {
+  display: grid;
+  place-items: center;
+  background: #ff52781c;
+  color: var(--accent);
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  margin-bottom: 10px;
+}
+
+.empty h2 { font-size: 24px; letter-spacing: -.035em; }
+.empty p, .hint { font-size: 14px; color: var(--text-muted); }
+.hint a, .library p button { color: var(--accent); font-weight: 650; }
+.empty + .hint { text-align: center; }
+
+.primary, .library .more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  margin-top: 12px;
+  padding: 12px 22px;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 24px;
+  color: #1a080a;
+  background: var(--accent);
+}
+
+.library .more { background: var(--surface-muted); color: var(--foreground); }
+
+.grid {
+  display: grid;
+  list-style: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(205px, 45%), 1fr));
+  gap: clamp(8px, 1vw, 14px);
+}
+
+.grid li {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  display: grid;
+  text-align: center;
+  place-items: center;
+  border-radius: 16px;
+  font-size: 14px;
+}
+
+.grid a {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  place-items: center;
+  border-radius: inherit;
+}
+
+.grid img { object-fit: cover; transition: transform 240ms ease; }
+@media (hover: hover) { .grid a:hover img { transform: scale(1.04); } }
+
+.grid a span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 40px 12px 14px;
+  background: linear-gradient(transparent, #000a);
+  color: white;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library .remove {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: white;
+  background: #0008;
+  border-radius: 50%;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}

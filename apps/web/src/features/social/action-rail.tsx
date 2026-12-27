@@ -1,0 +1,220 @@
+"use client";
+
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
+import { Bookmark, Ellipsis, Forward, Heart, MessageCircle } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useAuth } from "@/features/auth/auth-provider";
+import { signInLink } from "@/features/auth/flow";
+import { postDetailQueryKey, setPostLike } from "@/features/profile/profile-post-api";
+import type { ProfilePostDetail } from "@/features/profile/profile-data";
+import { Comments } from "./comments";
+import { postLink, useEditorial } from "./editorial";
+import { PostOptions, ReportPost } from "./post-options";
+import { Sheet } from "./sheet";
+import { commentsKey, isSavedKey, savedKey, socialApi, type CommentPage } from "./social-api";
+import styles from "./action-rail.module.css";
+import sheet from "./sheet.module.css";
+
+type ActionProps = {
+  post: Pick<ProfilePostDetail, "postId" | "profileId" | "likeCount" | "caption"> & {
+    liked?: boolean;
+    saved?: boolean;
+    locked?: boolean;
+    commentCount?: number;
+  };
+  profile: { username: string; displayName?: string };
+  locked?: boolean;
+  active?: boolean;
+  shareUrl?: string;
+};
+
+type Panel = "options" | "report" | "comments" | "signin" | "share";
+const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+function Action({ icon, label, caption, pressed, onClick, disabled }: {
+  icon: ReactNode;
+  label: string;
+  caption?: string;
+  pressed?: boolean;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      className={styles.action}
+      onClick={onClick}
+      type="button"
+      aria-pressed={pressed}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+    >
+      <span className={styles.icon} aria-hidden>{icon}</span>
+      {caption && <span>{caption}</span>}
+    </button>
+  );
+}
+
+export function ActionRail(props: ActionProps) {
+  const { account } = useAuth();
+  const userId = account?.userId;
+  const key = [props.post.postId, userId, props.active, props.locked ?? props.post.locked].join(":");
+  return <Rail key={key} userId={userId} {...props} />;
+}
+
+function Rail({ post, profile, active = true, locked = post.locked, shareUrl, userId }:
+  ActionProps & { userId?: string }) {
+  const [panel, setPanel] = useState<Panel>();
+  const [notice, setNotice] = useState("");
+  const client = useQueryClient();
+  const { postId } = post;
+  const url = shareUrl ?? postLink(profile.username, postId);
+  const local = postId.startsWith("orbit-");
+  const editorial = useEditorial(userId);
+  const localPost = editorial.collection[postId];
+  const saveKey = isSavedKey(userId, postId);
+  const bookmark = useQuery({
+    queryKey: saveKey,
+    enabled: Boolean(active && !locked && !local && userId && post.saved === undefined),
+    queryFn: ({ signal }) => socialApi.isSaved(postId, signal),
+  });
+  const saved = local ? Boolean(localPost?.saved) : (bookmark.data ?? post.saved ?? false);
+
+  // Observe existing pages without fetching the discussion until opened.
+  const { data: commentCount } = useQuery({
+    queryKey: commentsKey(userId, postId),
+    queryFn: skipToken,
+    select: (data: InfiniteData<CommentPage>) => data.pages[0]?.commentCount,
+  });
+  const replies = local ? localPost?.comments?.length ?? 0 : commentCount ?? post.commentCount ?? 0;
+
+  const likeKey = ["social", userId, "like", postId];
+  const cached = useQuery<Pick<ProfilePostDetail, "likeCount" | "liked">>({
+    queryKey: likeKey,
+    queryFn: skipToken,
+  });
+  const liked = local ? Boolean(localPost?.liked) : (cached.data?.liked ?? post.liked ?? false);
+  const likes = local ? Number(liked) : (cached.data?.likeCount ?? post.likeCount);
+
+  const like = useMutation({
+    mutationFn: async () => {
+      if (local) return editorial.update(postId, { liked: !liked });
+      const next = await setPostLike(profile.username, postId, !liked);
+      client.setQueryData(likeKey, next);
+      client.setQueryData<ProfilePostDetail>(
+        [...postDetailQueryKey(profile.username, postId), userId],
+        detail => detail && { ...detail, ...next },
+      );
+    },
+    onError: error => setNotice(error.message),
+  });
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (local) {
+        editorial.update(postId, { saved: !saved });
+      } else {
+        const result = await socialApi.save(postId, !saved);
+        client.setQueryData(saveKey, result.saved);
+        void client.invalidateQueries({ queryKey: savedKey(userId) });
+      }
+      setNotice(saved ? "Removed from saved" : local ? "Saved on this device" : "Post saved");
+    },
+    onError: error => setNotice(error.message),
+  });
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(""), 2400);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  function interact(action: () => void) {
+    if (locked) setNotice("Unlock this post to interact.");
+    else if (!local && !userId) setPanel("signin");
+    else action();
+  }
+
+  async function share() {
+    const href = new URL(url, window.location.origin).href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "@" + profile.username + " on Orbit", url: href });
+      } else {
+        await navigator.clipboard.writeText(href);
+        setNotice("Link copied");
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) setPanel("share");
+    }
+  }
+
+  const heart = like.isPending && !local ? !liked : liked;
+  const marked = save.isPending && !local ? !saved : saved;
+  return (
+    <div className={styles.rail} role="group" aria-label="Post actions">
+      <Action
+        icon={<Heart fill={heart ? "currentColor" : "none"} />}
+        caption={likes ? count.format(likes) : "Like"}
+        label={heart ? "Unlike post" : "Like post"}
+        pressed={heart}
+        disabled={like.isPending}
+        onClick={() => interact(() => like.mutate())}
+      />
+      <Action
+        icon={<MessageCircle />}
+        caption={replies ? count.format(replies) : local ? "Notes" : "Reply"}
+        label={local ? "Private notes" : "Comments"}
+        onClick={() => interact(() => setPanel("comments"))}
+      />
+      <Action
+        icon={<Bookmark fill={marked ? "currentColor" : "none"} />}
+        caption={marked ? "Saved" : "Save"}
+        label={marked ? "Remove from saved" : "Save post"}
+        pressed={marked}
+        disabled={save.isPending || bookmark.isFetching}
+        onClick={() => interact(() => save.mutate())}
+      />
+      <Action icon={<Forward />} caption="Share" label="Share post" onClick={share} />
+      <Action icon={<Ellipsis />} label="More options" onClick={() => setPanel("options")} />
+      {notice && <span className={styles.notice} role="status">{notice}</span>}
+      {panel && active && (
+        <Sheet
+          title={{
+            options: "Post options",
+            report: "Report post",
+            share: "Share post",
+            signin: "Sign in to continue",
+            comments: local ? "Private notes" : "Comments",
+          }[panel]}
+          close={() => setPanel(undefined)}
+        >
+          {panel === "signin" && (
+            <div className={sheet.body}>
+              <p>Sign in to like, save and comment on creator posts.</p>
+              <a className={sheet.primary} href={signInLink(url)}>Sign in</a>
+            </div>
+          )}
+          {panel === "comments" && <Comments postId={postId} userId={userId} />}
+          {(panel === "share" || panel === "options") && (
+            <PostOptions
+              local={local}
+              shareUrl={url}
+              share={share}
+              canShare={typeof navigator.share === "function"}
+              showReport={!local && !locked}
+              report={() => interact(() => setPanel("report"))}
+            />
+          )}
+          {panel === "report" && <ReportPost postId={postId} />}
+        </Sheet>
+      )}
+    </div>
+  );
+}
