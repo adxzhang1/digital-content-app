@@ -112,6 +112,78 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   expect(state.socialRequests).toBe(0);
 });
 
+test("importing guest Originals copies only reviewed saves and follows, keeping likes and notes separate", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (/\/(subscriptions|saved|like|comments)(\/|$)/.test(new URL(request.url()).pathname) &&
+      !["GET", "OPTIONS"].includes(request.method())) writes.push(request.url());
+  });
+  const mia = page.getByRole("article", { name: "Post by Mia Reyes" });
+  const dialog = page.getByRole("dialog");
+  const review = page.getByRole("button", { name: "Import guest Originals", exact: true });
+  const copy = dialog.getByRole("button", { name: "Copy selected" });
+  const bookmark = dialog.getByRole("checkbox", { name: /Save post by @miareyes/ });
+  const follow = dialog.getByRole("checkbox", { name: "Follow @miareyes" });
+  const saved = page.getByRole("link", { name: /Open post by @miareyes/ });
+  async function addNote(text: string) {
+    await mia.getByRole("button", { name: "Private notes" }).tap();
+    await dialog.getByRole("textbox").fill(text);
+    await dialog.getByRole("button", { name: "Save note" }).tap();
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).tap();
+  }
+  await page.goto("/?post=orbit-1");
+  await mia.getByRole("button", { name: "Follow", exact: true }).tap();
+  await expect(mia.getByText("Guest · this browser")).toBeVisible();
+  await mia.getByRole("button", { name: "Like post" }).tap();
+  await expect(mia.getByText("Liked as a guest in this browser")).toBeVisible();
+  await mia.getByRole("button", { name: "Save post" }).tap();
+  await expect(mia.getByText("Saved as a guest in this browser")).toBeVisible();
+  await addNote("Guest note");
+
+  await login(page, "/?post=orbit-1");
+  await expect(mia.getByRole("button", { name: "Save post" })).toBeEnabled();
+  await addNote("Signed-in note");
+  await page.goto("/saved/");
+  await review.tap();
+  await expect(dialog).toContainText("shared device");
+  await expect(dialog).not.toContainText("Guest note");
+  await expect(copy).toBeDisabled();
+  await bookmark.check();
+  await dialog.getByRole("button", { name: "Close import guest originals" }).tap();
+  await expect(saved).toHaveCount(0);
+  await review.tap();
+  await expect(copy).toBeDisabled();
+  await bookmark.check();
+  await expect(follow).not.toBeChecked();
+  await copy.tap();
+  await saved.tap();
+  await expect(mia.getByRole("button", { name: "Follow", exact: true })).toBeEnabled();
+  await expect(mia.getByRole("button", { name: "Like post" })).toBeVisible();
+  await mia.getByRole("button", { name: "Private notes" }).tap();
+  await expect(dialog.getByText("Signed-in note")).toBeVisible();
+  await expect(dialog.getByText("Guest note", { exact: true })).toHaveCount(0);
+
+  await page.goto("/saved/");
+  await review.tap();
+  await expect(bookmark).toHaveCount(0);
+  await follow.check();
+  await copy.tap();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Following" })).toHaveAttribute("href", "/?tab=following");
+  await saved.tap();
+  await expect(mia.getByRole("button", { name: "Following", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "More", exact: true }).tap();
+  await page.getByRole("button", { name: "Sign out" }).tap();
+  await expect(page).toHaveURL("/");
+  await expect(mia.getByRole("button", { name: "Remove from saved" })).toBeVisible();
+  await mia.getByRole("button", { name: "Private notes" }).tap();
+  await expect(dialog.getByText("Guest note", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Signed-in note")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("member can react, manage comments, report a post and review saved items", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);
   await login(page, "/");

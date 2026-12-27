@@ -8,13 +8,11 @@ import { useState } from "react";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { postLink, useEditorial } from "./editorial";
+import { GuestOriginals, type OriginalRef } from "./guest-originals";
 import { isSavedKey, savedKey, socialApi, type SavedPage, type SavedPost } from "./social-api";
 import styles from "./saved-grid.module.css";
 
-type Sample = {
-  postId: string;
-  profile: { username: string };
-  caption?: string;
+type Sample = OriginalRef & {
   thumbnail?: { url?: string } | null;
   media?: readonly { url?: string }[];
   shareUrl?: string;
@@ -103,6 +101,7 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
   const empty = !query.isError && !posts.length && !query.hasNextPage;
   return (
     <section className={styles.library} aria-label="Your saved posts">
+      {account && <GuestOriginals key={account.userId} account={account} samples={samples} />}
       {empty && <EmptyLibrary samples={samples} />}
       {posts.length > 0 && (
         <div className={styles.toolbar}>
@@ -169,7 +168,10 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
           {query.isFetching ? "Loading…" : "Load more"}
         </button>
       )}
-      {local.length > 0 && <p className={styles.hint}>Saved Orbit Originals stay on this device.</p>}
+      {local.length > 0 && <p className={styles.hint}>
+        {account ? "Saved Orbit Originals stay on this device." :
+          "Anyone signed out in this browser can see guest saves. After signing in, you can import yours here."}
+      </p>}
       {!account && (
         <p className={styles.hint}>
           <Link href={signInLink("/saved/")}>Sign in</Link> to sync creator posts across devices.

@@ -84,6 +84,12 @@ export default function About() {
               leaving a private note. These actions stay in this browser.
               Sample galleries don’t sell memberships.
             </p>
+            <p>
+              Guest activity stays separate when you sign in. On a shared device,
+              guest items might belong to someone else. In <Link href="/saved/">Saved</Link>,
+              choose <strong>Import guest Originals</strong> to copy only your own
+              saves and follows in this browser. Likes and notes stay separate.
+            </p>
           </section>
           <section id="community">
             <h2>Community guidelines</h2>
