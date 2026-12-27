@@ -7,6 +7,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { activityIdPattern, inboxKey } from "../lib/activity.js";
+import { publicPreviewOf } from "../lib/public-preview.js";
 import { openReports as inbox, reportKey, reportReason } from "../lib/reports.js";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
@@ -30,6 +31,8 @@ const postRow = z.object({
   status: z.enum(["READY", "DELETED", "HIDDEN"]),
   version: z.number().int().nonnegative().optional(),
   createdAt: z.iso.datetime(),
+  visibility: z.string().optional(),
+  publicPreview: z.string().optional(),
   caption: z.string().optional()
 });
 
@@ -94,15 +97,18 @@ async function chooseReport(
 function postGuard(TableName: string, report: Report, post: Post | undefined) {
   const Key = { PK: "POST#" + report.postId, SK: "METADATA" };
   if (!post) return { TableName, Key, ConditionExpression: "attribute_not_exists(PK)" };
+  const previewGuard = report.commentId ? "" : post.publicPreview === undefined
+    ? " AND attribute_not_exists(publicPreview)" : " AND publicPreview = :preview";
   return {
     TableName, Key,
     ConditionExpression:
       "postId = :post AND profileId = :profile AND createdAt = :created AND #status = :status AND " +
-      (post.version === undefined ? "attribute_not_exists(#version)" : "#version = :version"),
+      (post.version === undefined ? "attribute_not_exists(#version)" : "#version = :version") + previewGuard,
     ExpressionAttributeNames: { "#status": "status", "#version": "version" },
     ExpressionAttributeValues: {
       ":post": report.postId, ":profile": report.profileId, ":status": post.status,
-      ":created": post.createdAt, ...(post.version !== undefined && { ":version": post.version })
+      ":created": post.createdAt, ...(post.version !== undefined && { ":version": post.version }),
+      ...(!report.commentId && post.publicPreview !== undefined && { ":preview": post.publicPreview })
     }
   };
 }
@@ -226,8 +232,12 @@ export async function review(
     TableName: table,
     Key: { PK: "POST#" + report.postId, SK: "METADATA" },
     ConsistentRead: true,
-    ProjectionExpression: "postId, profileId, createdAt, #status, #version" + (report.commentId ? "" : ", caption"),
-    ExpressionAttributeNames: { "#status": "status", "#version": "version" }
+    ProjectionExpression: "postId, profileId, createdAt, #status, #version" +
+      (report.commentId ? "" : ", caption, #visibility, publicPreview"),
+    ExpressionAttributeNames: {
+      "#status": "status", "#version": "version",
+      ...(!report.commentId && { "#visibility": "visibility" })
+    }
   }));
   const post = Item && postRow.parse(Item);
   if (post && (post.postId !== report.postId || post.profileId !== report.profileId)) {
@@ -253,8 +263,10 @@ export async function review(
       terminal.print("No changes made. Use resolve to close a stale report.");
       return;
     }
-  } else if (post?.caption) {
-    terminal.print("Caption " + terminalText(post.caption));
+  } else if (post) {
+    const preview = publicPreviewOf(post);
+    if (preview) terminal.print("Public preview " + terminalText(preview));
+    if (post.caption) terminal.print("Caption " + terminalText(post.caption));
   }
   const caseId = await terminal.ask("Internal case ID, or Enter to cancel > ");
   if (!caseId) return;

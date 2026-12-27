@@ -12,12 +12,12 @@ type OptionsProps = {
   local: boolean;
   shareUrl: string;
   report: () => void;
-  showReport: boolean;
+  reportLabel?: string;
   share: () => void;
   canShare: boolean;
 };
 
-export function PostOptions({ profileId, username, local, shareUrl, report, showReport, share, canShare }: OptionsProps) {
+export function PostOptions({ profileId, username, local, shareUrl, report, reportLabel, share, canShare }: OptionsProps) {
   const [copy, setCopy] = useState<"ready" | "copied" | "failed">("ready");
   const [error, setError] = useState("");
   const hint = useId();
@@ -63,8 +63,8 @@ export function PostOptions({ profileId, username, local, shareUrl, report, show
         <Orbit size={18} aria-hidden />Add creator to an orbit
       </a>
       <a className={styles.row} href="/saved/"><Bookmark size={18} aria-hidden />View saved posts</a>
-      {showReport && (
-        <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />Report post</button>
+      {reportLabel && (
+        <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />{reportLabel}</button>
       )}
       {account?.profileId !== profileId && (
         <>
@@ -91,9 +91,10 @@ const reasons = {
 
 export type CommentTarget = { commentId: string; username: string };
 
-export function ReportContent({ postId, comment, back }: {
+export function ReportContent({ postId, comment, preview, back }: {
   postId: string;
   comment?: CommentTarget;
+  preview?: boolean;
   back?: () => void;
 }) {
   const [reason, setReason] = useState("");
@@ -116,7 +117,8 @@ export function ReportContent({ postId, comment, back }: {
       event.preventDefault();
       if (reason && !report.isPending) report.mutate();
     }}>
-      <p>{comment ? "What’s wrong with this comment by @" + comment.username + "?" : "What’s wrong with this post?"}</p>
+      <p>{comment ? "What’s wrong with this comment by @" + comment.username + "?" :
+        preview ? "What’s wrong with this public preview?" : "What’s wrong with this post?"}</p>
       {Object.entries(reasons).map(([key, label]) => (
         <label key={key} className={styles.row}>
           <input

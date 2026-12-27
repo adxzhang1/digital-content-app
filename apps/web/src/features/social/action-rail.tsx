@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { postDetailQueryKey, setPostLike } from "@/features/profile/profile-post-api";
-import type { ProfilePostDetail } from "@/features/profile/profile-data";
+import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
 import { Comments } from "./comments";
 import { postLink, useEditorial } from "./editorial";
 import { PostOptions, ReportContent, type CommentTarget } from "./post-options";
@@ -22,7 +22,7 @@ import styles from "./action-rail.module.css";
 import sheet from "./sheet.module.css";
 
 type ActionProps = {
-  post: Pick<ProfilePostDetail, "postId" | "profileId" | "likeCount" | "caption"> & {
+  post: Pick<ProfilePostDetail, "postId" | "profileId" | "likeCount" | "caption" | "visibility" | "publicPreview"> & {
     liked?: boolean;
     saved?: boolean;
     locked?: boolean;
@@ -64,18 +64,21 @@ function Action({ icon, label, caption, pressed, onClick, disabled }: {
 export function ActionRail(props: ActionProps) {
   const { account } = useAuth();
   const userId = account?.userId;
-  const key = [props.post.postId, userId, props.active, props.locked ?? props.post.locked].join(":");
-  return <Rail key={key} userId={userId} {...props} />;
+  const locked = props.locked ?? props.post.locked;
+  const preview = locked && postHeadline({ ...props.post, locked });
+  const key = [props.post.postId, userId, props.active, locked, preview].join(":");
+  return <Rail key={key} userId={userId} hasPreview={Boolean(preview)} {...props} />;
 }
 
-function Rail({ post, profile, active = true, locked = post.locked, shareUrl, userId }:
-  ActionProps & { userId?: string }) {
+function Rail({ post, profile, active = true, locked = post.locked, shareUrl, userId, hasPreview }:
+  ActionProps & { userId?: string; hasPreview: boolean }) {
   const [panel, setPanel] = useState<Panel>();
   const [notice, setNotice] = useState("");
   const client = useQueryClient();
   const { postId } = post;
   const url = shareUrl ?? postLink(profile.username, postId);
   const local = postId.startsWith("orbit-");
+  const reportLabel = hasPreview ? "Report preview" : "Report post";
   const editorial = useEditorial(userId);
   const localPost = editorial.collection[postId];
   const saveKey = isSavedKey(userId, postId);
@@ -188,12 +191,12 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
       />
       <Action icon={<Forward />} caption="Share" label="Share post" onClick={share} />
       <Action icon={<Ellipsis />} label="More options" onClick={() => setPanel("options")} />
-      {notice && <span className={styles.notice} role="status">{notice}</span>}
+      {notice && !panel && <span className={styles.notice} role="status">{notice}</span>}
       {panel && active && (
         <Sheet
           title={typeof panel === "object" ? "Report comment" : {
             options: "Post options",
-            report: "Report post",
+            report: reportLabel,
             share: "Share post",
             signin: "Sign in to continue",
             comments: local ? "Private notes" : "Comments",
@@ -202,7 +205,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
         >
           {panel === "signin" && (
             <div className={sheet.body}>
-              <p>Sign in to like, save and comment on creator posts.</p>
+              <p>{hasPreview ? "Sign in to report this public preview." : "Sign in to like, save and comment on creator posts."}</p>
               <a className={sheet.primary} href={signInLink(url)}>Sign in</a>
             </div>
           )}
@@ -222,11 +225,11 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
               shareUrl={url}
               share={share}
               canShare={typeof navigator.share === "function"}
-              showReport={!local && !locked}
-              report={() => interact(() => setPanel("report"))}
+              reportLabel={!local && (!locked || hasPreview) ? reportLabel : undefined}
+              report={() => setPanel(userId ? "report" : "signin")}
             />
           )}
-          {panel === "report" && <ReportContent postId={postId} />}
+          {panel === "report" && <ReportContent postId={postId} preview={hasPreview} />}
         </Sheet>
       )}
     </div>

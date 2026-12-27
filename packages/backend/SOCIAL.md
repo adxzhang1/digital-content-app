@@ -1,6 +1,6 @@
 # Social interactions
 
-All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to read or add comments, report, or add a bookmark. New comments, likes and follows check the actor’s active profile and account ownership inside the transaction. A viewer can withdraw a follow even after a creator’s profile becomes inactive. A viewer can always inspect and remove their own bookmarks, including after membership expiry.
+All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to read, add or report comments or add a bookmark. A viewer may report the post itself if they can see the full post or its public preview. New comments, likes and follows check the actor’s active profile and account ownership inside the transaction. A viewer can withdraw a follow even after a creator’s profile becomes inactive. A viewer can always inspect and remove their own bookmarks, including after membership expiry.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -11,7 +11,7 @@ All social endpoints require a Firebase token and completed account setup. The r
 | GET /posts/{postId}/comments | Returns `comments` with current author names and viewer-specific `canDelete`, newest first. |
 | POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters and an optional UUIDv4 `requestId` for retries. Limited to one comment per account per two seconds. |
 | DELETE /posts/{postId}/comments/{commentId} | Allows only the comment author or post owner to delete a known comment from a READY post, including after access expires or a profile becomes inactive. |
-| POST /posts/{postId}/reports | Accepts a `reason` of `spam`, `harassment`, `unsafe`, `rights` or `other`. |
+| POST /posts/{postId}/reports | Accepts a `reason` of `spam`, `harassment`, `unsafe`, `rights` or `other` for a post or its public preview. |
 | POST /posts/{postId}/comments/{commentId}/reports | Accepts the same reasons for another person’s comment on a currently accessible post. |
 
 List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` to continue within the same list.
@@ -48,6 +48,8 @@ Pass the newest seen event ID to `PUT /me/activity/read` as `{"throughId":"…"}
 
 ## Report review
 
+For a locked post, **More options → Report preview** is available when the creator publishes a public line on a `FOLLOWERS` or `MEMBERS` post. Signing in is required. The server checks the stored preview independently of the request. The transaction requires a matching preview and audience, a `READY` post and an active creator. It never fetches the private caption or media. Reporting does not follow the creator, grant access, or send them an activity event.
+
 Assign a reviewer before launch. The operator CLI uses the AWS SDK's normal credential provider chain. Run from the repository root in a private terminal after signing in to the appropriate AWS profile. Set `POSTS_TABLE_NAME` to the **physical name** of the stack's PostsTable. Check the target account, region and table before reviewing reports.
 
 ```sh
@@ -57,11 +59,11 @@ export POSTS_TABLE_NAME=replace-with-the-actual-table-name
 node --import tsx packages/backend/src/ops/moderate.ts
 ```
 
-The default `list` operation reads up to 20 open reports in key order. Type `n` when prompted to load the next page. Press Enter to stop. The list shows the post ID, optional comment ID, report time and reason. Each comment and its parent post have separate reports. Repeated reports from a viewer preserve the first reason for that target while its report is open. Open and closed records contain no copies of captions or comments.
+The default `list` operation reads up to 20 open reports in key order. Type `n` when prompted to load the next page. Press Enter to stop. The list shows the post ID, optional comment ID, report time and reason. Each comment and its parent post have separate reports. Reports about a preview and its post share a single target. Repeated reports from a viewer preserve the first reason for that target while its report is open. Open and closed records contain no copies of previews, captions or comments.
 
 ### Decide one report
 
-Investigate the reported content with authorized review tools and record the reviewer and rationale in a restricted case log. The CLI displays the selected caption or comment in the terminal. It does not retrieve media, grant membership, sign URLs, or reveal reporter IDs. Avoid recording terminal sessions. Both input and output must be interactive.
+Investigate the reported content with authorized review tools and record the reviewer and rationale in a restricted case log. For a post report the CLI displays the current public preview and caption separately in the terminal. They may have changed since the report. A decision checks the post revision and exact preview value or its absence. A comment report displays only the selected comment text. The CLI does not retrieve media, grant membership, sign URLs, or reveal reporter IDs. Avoid recording terminal sessions. Both input and output must be interactive.
 
 Run **one** of these commands depending on the outcome.
 

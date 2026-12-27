@@ -66,8 +66,13 @@ export async function handler(
   } catch {
     return json(400, { message: "Expected a JSON body." });
   }
+  const postReport = event.routeKey === "POST /posts/{postId}/reports";
   const { Item: post } = await documentClient.send(new GetCommand({
-    TableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true
+    TableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true,
+    ...(postReport && {
+      ProjectionExpression: "postId, profileId, #status, #visibility, publicPreview",
+      ExpressionAttributeNames: { "#status": "status", "#visibility": "visibility" }
+    })
   }));
   // The transaction independently enforces authorship or post ownership.
   // A former member with both IDs may withdraw their own comment without
@@ -75,6 +80,16 @@ export async function handler(
   if (deleting && commentId) {
     if (post?.status !== "READY") return json(404, { message: "Post or comment unavailable." });
     return changeComment(viewer, post, { add: false, commentId });
+  }
+  // A public preview only authorizes a reason-only report. Keep that path
+  // separate from all content, bookmark and comment access checks below.
+  if (postReport) {
+    const parsed = report.safeParse(body);
+    if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
+    if (post?.status !== "READY" || post.postId !== postId || typeof post.profileId !== "string") {
+      return json(404, { message: "Post unavailable." });
+    }
+    return reportPost(viewer, post, parsed.data.reason);
   }
   if (!post || post.status !== "READY" || !(await canViewPost(viewer, post)) ||
       !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
@@ -92,15 +107,11 @@ export async function handler(
       if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
       return changeComment(viewer, post, { add: true, ...parsed.data });
     }
-    case "POST /posts/{postId}/comments/{commentId}/reports":
-    case "POST /posts/{postId}/reports": {
+    case "POST /posts/{postId}/comments/{commentId}/reports": {
       const parsed = report.safeParse(body);
       if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
-      if (event.routeKey === "POST /posts/{postId}/comments/{commentId}/reports") {
-        if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
-        return reportComment(viewer, post, commentId, parsed.data.reason);
-      }
-      return reportPost(viewer, post, parsed.data.reason);
+      if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
+      return reportComment(viewer, post, commentId, parsed.data.reason);
     }
     default:
       return json(404, { message: "Unknown route." });

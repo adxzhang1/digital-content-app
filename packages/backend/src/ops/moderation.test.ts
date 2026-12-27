@@ -21,6 +21,7 @@ const report = {
 const published = {
   postId: report.postId, profileId: report.profileId,
   createdAt: "2026-10-01T12:35:35.000Z", status: "READY", version: 3,
+  visibility: "MEMBERS", publicPreview: "Signed print\u202e edition",
   caption: "hello\n\x1b[31mworld\u202e",
   media: [{ processedKey: "private-media" }]
 };
@@ -70,6 +71,11 @@ function fixture(options: {
         assert.deepEqual(command.input.Key, { PK: "POST#post_1", SK: "METADATA" });
         assert.equal(command.input.ConsistentRead, true);
         assert.doesNotMatch(command.input.ProjectionExpression!, /media/i);
+        if (options.comment !== undefined) {
+          assert.doesNotMatch(command.input.ProjectionExpression!, /caption|publicPreview/);
+        } else {
+          assert.match(command.input.ProjectionExpression!, /publicPreview/);
+        }
         return { Item: options.post === null ? undefined : { ...published, ...options.post } };
       }
       assert.ok(command instanceof TransactWriteCommand);
@@ -104,7 +110,7 @@ test("the default inbox reads only requested pages and keeps reporter identities
   assert.deepEqual(queries[1].input.ExclusiveStartKey, { PK: report.PK, SK: report.SK });
   assert.equal(writes.length, 0);
   assert.match(printed.join(" "), /spam/);
-  assert.doesNotMatch(printed.join(" "), /privateReporter|hello|private-media/);
+  assert.doesNotMatch(printed.join(" "), /privateReporter|hello|private-media|Signed print/);
 });
 
 test("selection, case ID and confirmation are all required for a write", async () => {
@@ -132,14 +138,34 @@ test("hide-post atomically checks both versions, archives a restricted decision 
   assert.equal(Put?.Item?.PK, "MODERATION#CLOSED");
   assert.match(Put?.Item?.SK, /^CASE#case-33#/);
   assert.equal(Put?.Item?.decision, "hide-post");
-  assert.doesNotMatch(JSON.stringify(Put?.Item), /privateReporter|hello|private-media/);
+  assert.doesNotMatch(JSON.stringify(Put?.Item), /privateReporter|hello|private-media|Signed print/);
   assert.deepEqual(Update?.Key, { PK: "POST#post_1", SK: "METADATA" });
   assert.equal(Update?.ExpressionAttributeValues?.[":hidden"], "HIDDEN");
   assert.equal(Update?.ExpressionAttributeValues?.[":version"], 3);
   assert.equal(Update?.ExpressionAttributeValues?.[":status"], "READY");
   assert.match(Update!.ConditionExpression!, /#status = :status AND #version = :version/);
+  assert.match(Update!.ConditionExpression!, /publicPreview = :preview/);
+  assert.equal(Update?.ExpressionAttributeValues?.[":preview"], published.publicPreview);
   assert.match(Update!.UpdateExpression!, /REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK/);
   assert.doesNotMatch(printed.join(" "), /privateReporter|private-media|\n|\x1b|\u202e/);
+  assert.match(printed.join(" "), /Public preview "Signed print +edition"/);
+  assert.match(printed.join(" "), /Caption "hello/);
+});
+
+test("resolve guards the public line even on a captionless or legacy post", async () => {
+  for (const publicPreview of [undefined, published.publicPreview]) {
+    const { run, writes, printed } = fixture({ post: { caption: "", version: undefined, publicPreview } });
+    await run(["resolve"], "1", "case-8", "resolve post_1");
+    const guard = writes[0].input.TransactItems![2].ConditionCheck!;
+    assert.match(guard.ConditionExpression!, /attribute_not_exists\(#version\)/);
+    if (publicPreview) {
+      assert.match(printed.join(" "), /Public preview/);
+      assert.equal(guard.ExpressionAttributeValues?.[":preview"], publicPreview);
+    } else {
+      assert.doesNotMatch(printed.join(" "), /Public preview/);
+      assert.match(guard.ConditionExpression!, /attribute_not_exists\(publicPreview\)/);
+    }
+  }
 });
 
 test("refuses to hide missing, removed, or differently owned posts", async () => {
@@ -181,7 +207,7 @@ test("removing one comment checks the reviewed text, decrements once and withdra
   assert.doesNotMatch(printed.join(" "), /Untrusted|privateReporter/);
   await run(["remove-comment"], "1", "case-47", "remove-comment " + comment.commentId);
   assert.match(printed.join(" "), /Untrusted/);
-  assert.doesNotMatch(printed.join(" "), /privateReporter|replyAuthor|hello|\x1b|\u202e/);
+  assert.doesNotMatch(printed.join(" "), /privateReporter|replyAuthor|hello|Signed print|\x1b|\u202e/);
   assert.equal(writes.length, 1);
   const actions = writes[0].input.TransactItems!;
   assert.equal(actions.length, 5);

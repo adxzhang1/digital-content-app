@@ -419,8 +419,39 @@ test("a locked post redacts stale counters, hearts and saves but keeps mute avai
   await expect(actions).not.toContainText(/930|125/);
   await actions.getByRole("button", { name: "More options" }).tap();
   await expect(page.getByRole("button", { name: "Mute @trails" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Report post" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Report / })).toHaveCount(0);
 });
+
+for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
+  test(`a locked ${visibility} preview can be reported without unlocking any private actions`, async ({ page, baseURL }) => {
+    const state = await socialMocks(page, baseURL);
+    const preview = "Public line for review";
+    await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: [{
+      ...post, media: [], publicPreview: preview, visibility, locked: true,
+    }] } }));
+    await login(page, "/");
+    const article = page.getByRole("article", { name: "Post by The Trails" });
+    const dialog = page.getByRole("dialog");
+    await expect(article.getByText(preview)).toBeVisible();
+    await expect(article).not.toContainText(post.caption);
+    for (const name of ["Comments", "Like post", "Save post"]) {
+      await article.getByRole("button", { name }).tap();
+      await expect(article.getByRole("status")).toHaveText("Unlock this post to interact.");
+      await expect(dialog).toHaveCount(0);
+    }
+    await article.getByRole("button", { name: "More options" }).tap();
+    await expect(article.getByRole("status")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Report preview" }).tap();
+    await expect(dialog).toHaveAccessibleName("Report preview");
+    await dialog.getByLabel("Unsafe or inappropriate content").check();
+    const submission = page.waitForRequest(req => req.url().endsWith("/posts/post_record/reports") && req.method() === "POST");
+    await dialog.getByRole("button", { name: "Submit report" }).tap();
+    expect((await submission).postDataJSON()).toEqual({ reason: "unsafe" });
+    await expect(dialog.getByText("Report received")).toBeVisible();
+    expect(state.socialRequests).toBe(1);
+    expect(state.reported).toBe("unsafe");
+  });
+}
 
 test("muting hides a creator in both home feeds and preserves deliberate visits and follows", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);

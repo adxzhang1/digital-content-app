@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   DeleteCommand,
@@ -46,7 +46,7 @@ test("social routes require onboarding and reject injected cursor keys before re
   assert.equal((await handler(request)).statusCode, 401);
 });
 
-test("only accessible published posts accept saves, reports, or comment reads/writes", async t => {
+test("a locked post without a preview rejects saves, reports and comment reads/writes", async t => {
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof BatchGetCommand) {
       assert.ok(command.input.RequestItems?.subscriptions.ConsistentRead);
@@ -161,16 +161,85 @@ test("only the comment author or post owner can remove a comment with a matching
 test("reports accept only known reasons and preserve the first report per user", async t => {
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? creator : post };
-    assert.ok(command instanceof PutCommand);
-    assert.equal(command.input.Item?.PK, "MODERATION#OPEN");
-    assert.equal(command.input.Item?.SK, "POST#abc#USER#viewer");
-    assert.equal(command.input.Item?.reason, "spam");
-    assert.equal(command.input.ConditionExpression, "attribute_not_exists(PK)");
-    throw new ConditionalCheckFailedException({ $metadata: {}, message: "duplicate" });
+    assert.ok(command instanceof TransactWriteCommand);
+    const [target, , report] = command.input.TransactItems!;
+    assert.doesNotMatch(target.ConditionCheck!.ConditionExpression!, /publicPreview/);
+    assert.equal(report.Put?.Item?.PK, "MODERATION#OPEN");
+    assert.equal(report.Put?.Item?.SK, "POST#abc#USER#viewer");
+    assert.equal(report.Put?.Item?.reason, "spam");
+    assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
+    throw new TransactionCanceledException({
+      $metadata: {}, message: "duplicate", CancellationReasons: [{}, {}, { Code: "ConditionalCheckFailed" }]
+    });
   });
   const route = "POST /posts/{postId}/reports";
   assert.equal((await handler(event(route, { reason: "unknown" }))).statusCode, 400);
   assert.equal((await handler(event(route, { reason: "spam" }))).statusCode, 202);
+});
+
+test("a locked preview authorizes only a reason-only post report and never an activity event", async t => {
+  const route = "POST /posts/{postId}/reports";
+  let current = { ...post, visibility: "FOLLOWERS", publicPreview: "Visible headline" };
+  let writes = 0;
+  let failure = -1;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof BatchGetCommand) return { Responses: { subscriptions: [] } };
+    if (command instanceof GetCommand) {
+      assert.deepEqual(command.input.Key, { PK: "POST#abc", SK: "METADATA" });
+      if (command.input.ProjectionExpression) {
+        assert.match(command.input.ProjectionExpression, /publicPreview/);
+        assert.doesNotMatch(command.input.ProjectionExpression, /caption|media/);
+      }
+      return { Item: current };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const actions = command.input.TransactItems!;
+    assert.equal(actions.length, 3);
+    const [target, owner, report] = actions;
+    assert.deepEqual(target.ConditionCheck?.Key, { PK: "POST#abc", SK: "METADATA" });
+    assert.match(target.ConditionCheck!.ConditionExpression!, /#visibility = :audience AND publicPreview = :preview/);
+    assert.equal(target.ConditionCheck?.ExpressionAttributeValues?.[":ready"], "READY");
+    assert.equal(target.ConditionCheck?.ExpressionAttributeValues?.[":audience"], current.visibility);
+    assert.equal(target.ConditionCheck?.ExpressionAttributeValues?.[":preview"], "Visible headline");
+    assert.equal(owner.ConditionCheck?.TableName, "profiles");
+    assert.deepEqual(owner.ConditionCheck?.Key, { PK: "PROFILE#creator", SK: "METADATA" });
+    assert.match(owner.ConditionCheck!.ConditionExpression!, /attribute_not_exists\(deletedAt\)/);
+    assert.equal(owner.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
+    assert.equal(report.Put?.Item?.SK, "POST#abc#USER#viewer");
+    assert.equal(report.Put?.Item?.reason, "unsafe");
+    assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
+    assert.doesNotMatch(JSON.stringify(report.Put), /headline|forged|commentId/);
+    writes++;
+    if (failure >= 0) throw new TransactionCanceledException({
+      $metadata: {}, message: "conditional failure",
+      CancellationReasons: [0, 1, 2].map(i => ({ Code: i === failure ? "ConditionalCheckFailed" : "None" }))
+    });
+    return {};
+  });
+  const report = () => handler(event(route, {
+    reason: "unsafe", reporterId: "forged", commentId: "forged", publicPreview: "forged"
+  }));
+  for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
+    current.visibility = visibility;
+    const accepted = await report();
+    assert.equal(accepted.statusCode, 202);
+    assert.deepEqual(JSON.parse(accepted.body!), { received: true });
+    for (const other of ["GET /posts/{postId}/comments", "POST /posts/{postId}/comments",
+      "PUT /posts/{postId}/saved", "POST /posts/{postId}/comments/{commentId}/reports"]) {
+      assert.equal((await handler(event(other, { reason: "unsafe", body: "message" }))).statusCode, 404);
+    }
+  }
+  failure = 2;
+  assert.equal((await report()).statusCode, 202);
+  for (failure of [0, 1]) assert.equal((await report()).statusCode, 404);
+  assert.equal(writes, 5);
+  const valid = current;
+  for (const fields of [{ status: "HIDDEN" }, { status: "DELETED" }, { publicPreview: " " },
+    { publicPreview: "x".repeat(101) }, { publicPreview: "line\nbreak" }, { visibility: "UNKNOWN" }]) {
+    current = { ...valid, ...fields };
+    assert.equal((await report()).statusCode, 404);
+  }
+  assert.equal(writes, 5);
 });
 
 test("comment reports bind the viewer and current target, with independent idempotent acknowledgements", async t => {

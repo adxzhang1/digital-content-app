@@ -1,12 +1,15 @@
-import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { GetCommand, PutCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
 import { activeActorCheck, newActivity, removeActivity } from "./activity.js";
 import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { json } from "./http.js";
+import { canViewPost } from "./post-access.js";
+import { activeProfileCondition } from "./profile-state.js";
 import { getProfileById } from "./profiles.js";
+import { publicPreviewOf } from "./public-preview.js";
 import { reportKey } from "./reports.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
@@ -148,17 +151,52 @@ function openReport(viewer: OnboardedUser, post: Record<string, unknown>, reason
   };
 }
 
+// Both report types have two independent target checks followed by the
+// deduplicating put. Never acknowledge a duplicate over a stale target.
+async function submitReport(command: TransactWriteCommand, missing: ReturnType<typeof json>) {
+  try {
+    await documentClient.send(command);
+  } catch (error) {
+    if (!(error instanceof TransactionCanceledException)) throw error;
+    const reasons = error.CancellationReasons;
+    if (reasons?.slice(0, 2).some(r => r.Code === "ConditionalCheckFailed")) return missing;
+    if (reasons?.[2]?.Code !== "ConditionalCheckFailed") throw error;
+  }
+  return json(202, { received: true });
+}
+
 export async function reportPost(
   viewer: OnboardedUser,
   post: Record<string, unknown>,
   reason: string
 ) {
-  try {
-    await documentClient.send(new PutCommand(openReport(viewer, post, reason)));
-  } catch (error) {
-    if (!(error instanceof ConditionalCheckFailedException)) throw error;
-  }
-  return json(202, { received: true });
+  const missing = json(404, { message: "Post unavailable." });
+  const preview = publicPreviewOf(post);
+  if (!preview && !await canViewPost(viewer, post)) return missing;
+  // With a public line, no follower or payment lookup is needed. If the
+  // creator changes or removes it before commit, require a fresh review.
+  return submitReport(new TransactWriteCommand({
+    TransactItems: [
+      { ConditionCheck: {
+        TableName, Key: { PK: "POST#" + post.postId, SK: "METADATA" },
+        ConditionExpression: "profileId = :owner AND #status = :ready" +
+          (preview ? " AND #visibility = :audience AND publicPreview = :preview" : ""),
+        ExpressionAttributeNames: {
+          "#status": "status", ...(preview && { "#visibility": "visibility" })
+        },
+        ExpressionAttributeValues: {
+          ":owner": post.profileId, ":ready": "READY",
+          ...(preview && { ":audience": post.visibility, ":preview": post.publicPreview })
+        }
+      } },
+      { ConditionCheck: {
+        TableName: requireEnv("PROFILES_TABLE_NAME"),
+        Key: { PK: "PROFILE#" + post.profileId, SK: "METADATA" },
+        ...activeProfileCondition(String(post.profileId))
+      } },
+      { Put: openReport(viewer, post, reason) }
+    ]
+  }), missing);
 }
 
 export async function reportComment(
@@ -176,28 +214,20 @@ export async function reportComment(
   if (Item?.commentId !== commentId || typeof Item.profileId !== "string" ||
       Item.profileId === viewer.profileId ||
       !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), Item.profileId)) return missing;
-  try {
-    await documentClient.send(new TransactWriteCommand({
-      TransactItems: [
-        { ConditionCheck: {
-          TableName, Key: { PK, SK: "METADATA" },
-          ConditionExpression: "profileId = :owner AND #status = :ready",
-          ExpressionAttributeNames: { "#status": "status" },
-          ExpressionAttributeValues: { ":owner": post.profileId, ":ready": "READY" }
-        } },
-        { ConditionCheck: {
-          TableName, Key,
-          ConditionExpression: "commentId = :id AND profileId = :author",
-          ExpressionAttributeValues: { ":id": commentId, ":author": Item.profileId }
-        } },
-        { Put: openReport(viewer, post, reason, commentId) }
-      ]
-    }));
-  } catch (error) {
-    if (!(error instanceof TransactionCanceledException)) throw error;
-    const reasons = error.CancellationReasons;
-    if (reasons?.slice(0, 2).some(r => r.Code === "ConditionalCheckFailed")) return missing;
-    if (reasons?.[2]?.Code !== "ConditionalCheckFailed") throw error;
-  }
-  return json(202, { received: true });
+  return submitReport(new TransactWriteCommand({
+    TransactItems: [
+      { ConditionCheck: {
+        TableName, Key: { PK, SK: "METADATA" },
+        ConditionExpression: "profileId = :owner AND #status = :ready",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":owner": post.profileId, ":ready": "READY" }
+      } },
+      { ConditionCheck: {
+        TableName, Key,
+        ConditionExpression: "commentId = :id AND profileId = :author",
+        ExpressionAttributeValues: { ":id": commentId, ":author": Item.profileId }
+      } },
+      { Put: openReport(viewer, post, reason, commentId) }
+    ]
+  }), missing);
 }
