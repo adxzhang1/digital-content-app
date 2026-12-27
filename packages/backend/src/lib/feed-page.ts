@@ -4,6 +4,7 @@ import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { feedPartitions } from "./feed-index.js";
 import { followedCreators, profileIdPattern } from "./follows.js";
+import { orbitMembers, slot } from "./orbits.js";
 
 const creatorBatchSize = 12;
 const profileId = z.string().regex(profileIdPattern);
@@ -13,7 +14,8 @@ const sortKey = z.string().regex(
 const cursorSchema = z.strictObject({
   before: sortKey.optional(),
   afterProfile: profileId.optional(),
-  following: z.boolean()
+  following: z.boolean(),
+  orbitId: slot.optional()
 });
 type Cursor = z.infer<typeof cursorSchema>;
 
@@ -21,17 +23,18 @@ export function parseFeedQuery(
   params: Record<string, string | undefined> = {},
   authenticated: boolean
 ) {
-  const { cursor, following = "false", limit = "8" } = params;
+  const { cursor, following = "false", limit = "8", orbitId } = params;
   if (!/^([1-9]|1[0-2])$/.test(limit) || !["true", "false"].includes(following)) return;
   const isFollowing = following === "true";
   if (isFollowing && !authenticated) return;
-  if (cursor === undefined) return { limit: Number(limit), following: isFollowing };
+  if (orbitId !== undefined && (isFollowing || !authenticated || !slot.safeParse(orbitId).success)) return;
+  if (cursor === undefined) return { limit: Number(limit), following: isFollowing, orbitId };
   // A cursor supplies only a time boundary and a position in the viewer's own
   // follow list. It never selects a table, partition, user or access level.
   if (!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)) return;
   try {
     const value = cursorSchema.safeParse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
-    if (!value.success || value.data.following !== isFollowing) return;
+    if (!value.success || value.data.following !== isFollowing || value.data.orbitId !== orbitId) return;
     if (!isFollowing && value.data.afterProfile) return;
     return { limit: Number(limit), ...value.data };
   } catch {
@@ -52,13 +55,14 @@ export type Candidate = {
 // Both indexes use POST#<ISO time>#<id>. The last emitted key is an exclusive
 // upper bound on every partition, including ties at the same millisecond.
 export async function feedPage(query: Cursor & { limit: number }, userId?: string) {
-  const { following, limit, before, afterProfile } = query;
-  if (following && !userId) throw new Error("Viewer required for the following feed.");
+  const { following, limit, before, afterProfile, orbitId } = query;
+  if ((following || orbitId) && !userId) throw new Error("Viewer required for a personal feed.");
   const group = following && userId
     ? await followedCreators(userId, creatorBatchSize, afterProfile)
     : undefined;
-  const partitions = group?.profileIds.map(id => `PROFILE#${id}`) ?? feedPartitions;
-  const index = following ? "GSI1" : "GSI2";
+  const creators = orbitId && userId ? await orbitMembers(userId, orbitId) : group?.profileIds;
+  const partitions = creators?.map(id => `PROFILE#${id}`) ?? feedPartitions;
+  const index = creators ? "GSI1" : "GSI2";
   const sk = `${index}SK`;
   const buckets = await Promise.all(partitions.map(async partition => {
     const page = await documentClient.send(new QueryCommand({
@@ -93,7 +97,7 @@ export async function feedPage(query: Cursor & { limit: number }, userId?: strin
   const more = merged.length > limit || Boolean(boundary);
   let nextCursor: string | undefined;
   if (more && candidates.length) {
-    nextCursor = encodeCursor({ following, afterProfile, before: candidates.at(-1)!.sort });
+    nextCursor = encodeCursor({ following, afterProfile, orbitId, before: candidates.at(-1)!.sort });
   } else if (group?.nextCursor) {
     nextCursor = encodeCursor({ following, afterProfile: group.nextCursor });
   }
