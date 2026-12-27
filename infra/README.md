@@ -38,11 +38,17 @@ The publisher verifies the selected stack and build endpoint, uploads assets bef
 | CDK context | Effect |
 | --- | --- |
 | `-c stage=prod` | Creates a separate `DigitalContentApp-prod` stack. Use its outputs and distinct Firebase and SSM settings. Enables DynamoDB point-in-time recovery and deletion protection, stack termination protection, and web-origin restrictions for CORS. |
-| `-c stripe=test` or `-c stripe=live` | Test is available in dev and live in prod. **Repeat this flag on every billing-enabled deploy.** Omitting it turns off portal access and paid entitlements while existing Stripe subscriptions continue billing. |
+| `-c stripe=test` or `-c stripe=live` | Test is available in dev and live in prod. **Repeat this flag on every billing-enabled deploy.** Disabling the API would turn off portal access and paid entitlements while existing Stripe subscriptions continue billing. |
 | `-c videoUploadsPerDay=20` | Sets site-wide video upload reservations per UTC day. The default is 20. Set to 0 to stop issuing new video grants. |
 | `-c budgetEmail=ops@example.com -c budgetUsd=10` | Optional monthly account-wide AWS Budget with email alerts above 50%, 80% and 100% of the chosen amount. Alerts can arrive after spend has accrued. Spending can exceed the budget. |
 
 After a release, verify `GET /health`, `GET /discover`, a profile deep link, a paid-content denial without entitlement, and an authenticated upload. Wait for the posts table's `GSI2` index to become active before assessing the feed. A first deployment to an empty account has no creator posts.
+
+## Billing during deployment
+
+Use `npm run deploy` or `npm run cdk -- deploy` with this project's CDK app. If Stripe mode is omitted, these commands check both deployed billing Lambdas in the account and region selected by CDK. New stacks and stacks with billing disabled can proceed. The check stops deployments that would disable existing billing, cannot verify the deployed configuration, or use a different AWS CLI account. Pass `--profile` to select a named profile for both CDK and the check.
+
+The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStackResources` and `lambda:GetFunctionConfiguration`. It never retrieves Stripe secrets. Local synth and diff remain independent of this check. Running the CDK executable directly, replacing the app with a prebuilt assembly, or executing a prepared change set skips the check. Review those releases for continuity of billing before execution.
 
 ## Operations and cost
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from "aws-cdk-lib";
 import { ApplicationStack } from "../lib/application-stack.js";
+import { ensureBillingDisabled } from "../scripts/check-billing.js";
 
 const app = new cdk.App();
 const stage = app.node.tryGetContext("stage") ?? "dev";
@@ -19,7 +20,18 @@ if (!Number.isSafeInteger(videoUploadsPerDay) || videoUploadsPerDay < 0) {
   throw new Error("videoUploadsPerDay must be a non-negative integer.");
 }
 
-const stack = new ApplicationStack(app, `DigitalContentApp-${stage}`, {
+const stackName = `DigitalContentApp-${stage}`;
+const deployProfile = process.env.DIGITAL_CONTENT_DEPLOY_PROFILE;
+if (deployProfile !== undefined && stripeMode === undefined) {
+  ensureBillingDisabled({
+    stackName,
+    profile: deployProfile,
+    account: process.env.CDK_DEFAULT_ACCOUNT,
+    region: process.env.CDK_DEFAULT_REGION
+  });
+}
+
+const stack = new ApplicationStack(app, stackName, {
   stage,
   stripeMode,
   videoUploadsPerDay,

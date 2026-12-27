@@ -7,12 +7,12 @@
     "digital-content-infra": "bin/app.ts"
   },
   "scripts": {
-    "cdk": "cdk",
-    "deploy": "cdk deploy",
+    "cdk": "node scripts/cdk.mjs",
+    "deploy": "node scripts/cdk.mjs deploy",
     "destroy": "cdk destroy",
     "synth": "cdk synth",
     "publish:web": "node scripts/publish-web.mjs",
-    "test": "npm run synth -- --quiet && node --test tests/*.test.mjs",
+    "test": "npm run synth -- --quiet && node --import tsx --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
