@@ -1,0 +1,89 @@
+import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { z } from "zod";
+import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { documentClient } from "../lib/dynamodb.js";
+import { requireEnv } from "../lib/env.js";
+import { json, parseJsonBody } from "../lib/http.js";
+import { canViewPost } from "../lib/post-access.js";
+import { changeComment, reportPost } from "../lib/social-mutations.js";
+import { listComments, listSaved } from "../lib/social-queries.js";
+
+const TableName = requireEnv("POSTS_TABLE_NAME");
+const validId = /^[A-Za-z0-9_-]{1,100}$/;
+const comment = z.object({ body: z.string().trim().min(1).max(500) });
+const report = z.object({ reason: z.enum(["spam", "harassment", "unsafe", "rights", "other"]) });
+
+export async function handler(
+  event: APIGatewayProxyEventV2
+): Promise<APIGatewayProxyStructuredResultV2> {
+  let viewer;
+  try {
+    viewer = requireOnboardedUser(event);
+  } catch (error) {
+    const response = authErrorResponse(error);
+    if (response) return response;
+    throw error;
+  }
+
+  const cursor = event.queryStringParameters?.cursor;
+  if (cursor !== undefined && !validId.test(cursor)) {
+    return json(400, { message: "Invalid page cursor." });
+  }
+  if (event.routeKey === "GET /me/saved") {
+    return json(200, await listSaved(viewer, cursor));
+  }
+
+  const { postId, commentId } = event.pathParameters ?? {};
+  if (!postId || !validId.test(postId)) return json(400, { message: "Invalid post ID." });
+  const savedKey = { PK: "USER#" + viewer.userId, SK: "SAVED#" + postId };
+
+  // These operations reveal only the viewer's own pointer and must still
+  // work if a saved post has since become unavailable.
+  if (event.routeKey === "GET /posts/{postId}/saved") {
+    const { Item } = await documentClient.send(new GetCommand({
+      TableName, Key: savedKey, ConsistentRead: true
+    }));
+    return json(200, { saved: Boolean(Item) });
+  }
+  if (event.routeKey === "DELETE /posts/{postId}/saved") {
+    await documentClient.send(new DeleteCommand({ TableName, Key: savedKey }));
+    return json(200, { saved: false });
+  }
+
+  let body: unknown;
+  try {
+    body = parseJsonBody(event);
+  } catch {
+    return json(400, { message: "Expected a JSON body." });
+  }
+  const { Item: post } = await documentClient.send(new GetCommand({
+    TableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true
+  }));
+  if (!post || post.status !== "READY" || !(await canViewPost(viewer, post))) {
+    return json(404, { message: "Post unavailable." });
+  }
+
+  switch (event.routeKey) {
+    case "PUT /posts/{postId}/saved":
+      await documentClient.send(new PutCommand({ TableName, Item: { ...savedKey, postId } }));
+      return json(200, { saved: true });
+    case "GET /posts/{postId}/comments":
+      return json(200, await listComments(viewer, post, cursor));
+    case "POST /posts/{postId}/comments": {
+      const parsed = comment.safeParse(body);
+      if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
+      return changeComment(viewer, post, { add: true, body: parsed.data.body });
+    }
+    case "DELETE /posts/{postId}/comments/{commentId}":
+      if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
+      return changeComment(viewer, post, { add: false, commentId });
+    case "POST /posts/{postId}/reports": {
+      const parsed = report.safeParse(body);
+      if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
+      return reportPost(viewer, post, parsed.data.reason);
+    }
+    default:
+      return json(404, { message: "Unknown route." });
+  }
+}
