@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 const creator = {
@@ -29,20 +29,31 @@ async function mockServices(page: Page, baseURL?: string) {
     checkoutPayload: null as unknown,
     paymentVerified: false,
     onboarded: true,
+    account: viewer,
     emailVerified: true,
+    portalRequests: [] as string[],
+    hostedPages: [] as string[],
   };
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === appOrigin) return route.continue();
+    const send = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
+    if (request.method() === "OPTIONS") return send({});
+    if (state.account !== viewer && url.hostname === "identitytoolkit.googleapis.com") {
+      const user = { localId: "second-viewer", email: state.account.email, emailVerified: true };
+      if (url.pathname.endsWith("accounts:lookup")) return send({ users: [user] });
+      if (url.pathname.endsWith("accounts:signInWithPassword")) {
+        return send({ ...user, idToken: "second-id-token", refreshToken: "second-refresh", expiresIn: "3600" });
+      }
+    }
     if (url.hostname === "identitytoolkit.googleapis.com" || url.hostname === "securetoken.googleapis.com") {
       return mockIdentity(route, state.emailVerified);
     }
     if (["checkout.stripe.com", "billing.stripe.com", "connect.stripe.com"].includes(url.hostname)) {
+      state.hostedPages.push(url.hostname);
       return route.fulfill({ contentType: "text/html", body: "<p>Hosted Stripe page</p>" });
     }
-    const send = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
-    if (request.method() === "OPTIONS") return send({});
     const plan = {
       enabled: state.billingEnabled,
       mode: state.billingEnabled ? "test" : null,
@@ -53,7 +64,7 @@ async function mockServices(page: Page, baseURL?: string) {
     switch (url.pathname) {
       case "/me":
         return send(state.onboarded
-          ? { status: "ready", user: viewer }
+          ? { status: "ready", user: state.account }
           : { status: "needs_onboarding" });
       case "/me/onboarding":
         if (request.postDataJSON().username === "taken") return send({ code: "ONBOARDING_CONFLICT" }, 409);
@@ -98,6 +109,7 @@ async function mockServices(page: Page, baseURL?: string) {
         state.checkoutPayload = request.postDataJSON();
         return send({ url: "https://checkout.stripe.com/mock" });
       case "/billing/portal":
+        state.portalRequests.push(request.headers().authorization);
         return send({ url: "https://billing.stripe.com/mock" });
       case "/billing/connect":
         return send({ url: "https://connect.stripe.com/mock" });
@@ -108,6 +120,132 @@ async function mockServices(page: Page, baseURL?: string) {
   });
   return state;
 }
+
+// Hold a parsed response after fetch has already succeeded. Aborting the
+// transport alone cannot prevent this result reaching the redirect handler.
+async function holdBillingLink(page: Page, button: Locator) {
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      const options = args[1];
+      if (options?.method === "POST" && new URL(response.url).pathname.startsWith("/billing/")) {
+        window.fetch = original;
+        const parse = response.json.bind(response);
+        response.json = async () => {
+          const result = await parse();
+          document.documentElement.dataset.billingLink = "held";
+          await new Promise(resolve => window.addEventListener("release-link", resolve, { once: true }));
+          document.documentElement.dataset.billingLink = options.signal?.aborted ? "aborted" : "active";
+          return result;
+        };
+      }
+      return response;
+    };
+  });
+  await button.click();
+  await expect(page.locator("html")).toHaveAttribute("data-billing-link", "held");
+  return async () => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("release-link"));
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-billing-link", "aborted");
+  };
+}
+
+test("closing and reopening Checkout discards a link from the old dialog", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  await login(page, profile);
+  const join = page.getByRole("button", { name: /Join · \$5\/mo/ });
+  await join.click();
+  const pay = page.getByRole("button", { name: "Continue to Stripe" });
+  const release = await holdBillingLink(page, pay);
+  await page.getByRole("button", { name: "Close join membership" }).click();
+  await join.click();
+  await release();
+  await expect(pay).toBeEnabled();
+  expect(state.hostedPages).toEqual([]);
+  await pay.click();
+  await expect(page).toHaveURL("https://checkout.stripe.com/mock");
+});
+
+test("leaving the Studio membership tab discards an outstanding Connect link", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  await login(page);
+  const tabs = page.getByRole("group", { name: "Studio sections" });
+  await tabs.getByRole("button", { name: "Memberships" }).click();
+  const connect = page.getByRole("button", { name: "Connect Stripe" });
+  const release = await holdBillingLink(page, connect);
+  await tabs.getByRole("button", { name: "Posts", exact: true }).click();
+  await tabs.getByRole("button", { name: "Memberships" }).click();
+  await release();
+  await expect(connect).toBeEnabled();
+  expect(state.hostedPages).toEqual([]);
+});
+
+test("leaving a pending portal link for a menu allows a fresh click on return", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  await login(page, subscriptions);
+  const portal = page.getByRole("button", { name: "Manage billing" });
+  const release = await holdBillingLink(page, portal);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Close more on orbit" }).click();
+  await expect(portal).toBeEnabled();
+  await release();
+  expect(state.hostedPages).toEqual([]);
+  await portal.click();
+  await expect(page).toHaveURL("https://billing.stripe.com/mock");
+});
+
+test("an offline portal click cannot open Stripe on reconnect", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  await login(page, subscriptions);
+  const portal = page.getByRole("button", { name: "Manage billing" });
+  await expect(portal).toBeEnabled();
+  await page.context().setOffline(true);
+  await portal.click();
+  await expect(page.getByText(/You’re offline/)).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(portal).toBeEnabled();
+  expect(state.portalRequests).toHaveLength(0);
+  await portal.click();
+  await expect(page).toHaveURL("https://billing.stripe.com/mock");
+  expect(state.portalRequests).toHaveLength(1);
+});
+
+test("a portal link cannot cross a sign-out and account change in another tab", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  await login(page, subscriptions);
+  const other = await page.context().newPage();
+  const session = await mockServices(other, baseURL);
+  await other.goto(subscriptions);
+  await expect(other.getByRole("button", { name: "Manage billing" })).toBeEnabled();
+  await page.bringToFront();
+  const portal = page.getByRole("button", { name: "Manage billing" });
+  const release = await holdBillingLink(page, portal);
+  await other.getByRole("button", { name: "More", exact: true }).click();
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("main").getByRole("link", { name: "Sign in" })).toBeVisible();
+  session.account = state.account = {
+    userId: "u-second", profileId: "p-second", username: "second",
+    email: "second@example.test", displayName: "Second member",
+  };
+  await other.goto("/auth/?next=" + encodeURIComponent(subscriptions));
+  await other.getByLabel("Email address").fill(session.account.email);
+  await other.getByLabel("Password", { exact: true }).fill("second-test-password");
+  await other.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(other).toHaveURL(subscriptions);
+  await page.bringToFront();
+  await expect(page.getByText("@second", { exact: true })).toBeVisible();
+  await release();
+  await expect(page).toHaveURL(subscriptions);
+  expect(state.hostedPages).toEqual([]);
+  await expect(portal).toBeEnabled();
+  await portal.click();
+  await expect(page).toHaveURL("https://billing.stripe.com/mock");
+  expect(state.portalRequests).toEqual(["Bearer mock-id-token", "Bearer second-id-token"]);
+});
 
 test("new account setup recovers from a username conflict and returns to a profile", async ({ page, baseURL }) => {
   const state = await mockServices(page, baseURL);

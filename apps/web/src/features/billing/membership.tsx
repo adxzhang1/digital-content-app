@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
@@ -23,11 +23,14 @@ import { MemberPass } from "./member-pass";
 import styles from "./membership.module.css";
 
 export function useMemberships(checkoutProfileId?: string) {
-  const { account } = useAuth();
+  const { account, firebaseUser } = useAuth();
   const query = useInfiniteQuery({
-    enabled: Boolean(account),
+    enabled: Boolean(account && firebaseUser),
     queryKey: ["memberships", account?.userId, checkoutProfileId ?? null],
-    queryFn: ({ pageParam }) => fetchMemberships(pageParam, checkoutProfileId),
+    queryFn: ({ pageParam, signal }) => {
+      if (!firebaseUser) throw new Error("Sign in to continue.");
+      return fetchMemberships({ uid: firebaseUser.uid, signal }, pageParam, checkoutProfileId);
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: page => page.nextCursor,
     staleTime: 30_000,
@@ -64,16 +67,55 @@ function StripeLink({
   profileId?: string;
   label: string;
 }) {
+  const { firebaseUser, account } = useAuth();
+  const active = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, [firebaseUser, account?.userId, action, profileId]);
   const request = useMutation({
-    mutationFn: () => openStripe(action, profileId),
+    gcTime: 0,
+    networkMode: "always",
+    retry: false,
+    mutationFn: openStripe,
   });
+
+  function begin() {
+    if (!firebaseUser || !account || request.isPending || active.current || document.hidden) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = controller;
+    const cancel = () => {
+      controller.abort();
+      // Token refresh and response parsing can outlive the transport.
+      // Leave the original screen ready for a new, explicit click.
+      active.current = null;
+      request.reset();
+    };
+    // The user may switch away without unmounting the page. An AbortSignal
+    // also removes all these listeners when the request settles.
+    window.addEventListener("pagehide", cancel, { signal });
+    window.addEventListener("popstate", cancel, { signal });
+    window.addEventListener("offline", cancel, { signal });
+    document.addEventListener("visibilitychange", cancel, { signal });
+    document.addEventListener("orbit:dialogchange", cancel, { signal });
+    request.mutate({
+      action, profileId, source: window.location.href, uid: firebaseUser.uid, signal,
+    }, {
+      onSettled() {
+        controller.abort();
+        if (active.current === controller) active.current = null;
+      },
+    });
+  }
+
   return (
     <div className={styles.link}>
       <button
         type="button"
         className={action === "portal" ? styles.trigger : styles.primary}
-        disabled={request.isPending}
-        onClick={() => request.mutate()}
+        disabled={!firebaseUser || !account || request.isPending}
+        onClick={begin}
       >
         {request.isPending ? "Opening Stripe…" : label}
         <ArrowUpRight size={16} aria-hidden />
@@ -162,10 +204,14 @@ export function SupportButton({
   showUnavailable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const { firebaseUser } = useAuth();
   const { data, isError, refetch } = useQuery({
-    enabled: account.profileId !== creator.profileId,
+    enabled: Boolean(firebaseUser && account.profileId !== creator.profileId),
     queryKey: ["billing", "offer", account.userId, creator.profileId],
-    queryFn: () => fetchOffer(creator.profileId),
+    queryFn: ({ signal }) => {
+      if (!firebaseUser) throw new Error("Sign in to continue.");
+      return fetchOffer({ uid: firebaseUser.uid, signal }, creator.profileId);
+    },
     refetchOnWindowFocus: true,
     staleTime: 30_000,
   });
