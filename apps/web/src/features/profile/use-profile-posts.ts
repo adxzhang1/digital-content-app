@@ -12,6 +12,7 @@ export function useProfilePosts(username: string, enabled: boolean) {
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
       fetchProfilePostsPage(username, Boolean(account), pageParam, signal),
-    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    getNextPageParam: (page, _pages, _cursor, previous) =>
+      page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
   });
 }

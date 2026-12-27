@@ -1,0 +1,94 @@
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { ProfilePostDetail, ProfilePostSummary, PostVisibility } from "./profile-data";
+
+export const profilePostsQueryRoot = ["profile-posts"];
+export const postDetailQueryRoot = ["post-detail"];
+
+export const profilePostsQueryKey = (username: string) => [
+  ...profilePostsQueryRoot,
+  username,
+];
+
+export const postDetailQueryKey = (username: string, postId: string) => [
+  ...postDetailQueryRoot,
+  username,
+  postId,
+];
+
+export type PostsPage = {
+  posts: ProfilePostSummary[];
+  nextCursor?: string;
+};
+
+export const postsPageKey = (username: string, userId?: string) => [
+  ...profilePostsQueryKey(username),
+  "pages",
+  userId ?? null,
+];
+
+type Post = ProfilePostSummary | ProfilePostDetail;
+type Timeline = InfiniteData<{ posts: Post[] }>;
+type Revocation =
+  | { kind: "unfollow"; profileId: string }
+  | { kind: "locked"; profileId: string; postId: string; visibility?: PostVisibility }
+  | { kind: "deleted"; postId: string };
+
+// Invalidation alone leaves the old data visible while fetching, or indefinitely
+// on a network error. Strip the affected records first. A paid member may still
+// qualify after unfollowing, but only an authorized response can restore access.
+export function revokePostAccess(
+  client: QueryClient,
+  username: string,
+  userId: string | undefined,
+  change: Revocation,
+) {
+  const viewer = userId ?? null;
+  function matches(post: Post) {
+    if (change.kind === "deleted") return post.postId === change.postId;
+    if (post.profileId !== change.profileId) return false;
+    if (change.kind === "unfollow") return post.visibility === "FOLLOWERS";
+    // One creator-level grant protects all posts for that audience, including
+    // neighboring media already mounted just outside the viewport.
+    return post.postId === change.postId ||
+      (change.visibility !== undefined && post.visibility === change.visibility);
+  }
+  const redact = (post: Post) => ({
+    ...post,
+    visibility: change.kind === "locked" ? change.visibility ?? post.visibility : post.visibility,
+    locked: true,
+    caption: "",
+    likeCount: 0,
+    commentCount: 0,
+    ...("thumbnail" in post && { thumbnail: null }),
+    ...("media" in post && { media: [], liked: false, saved: false }),
+  });
+
+  if (change.kind !== "deleted") {
+    const details = client.getQueriesData<ProfilePostDetail>({ queryKey: [...postDetailQueryRoot, username] });
+    for (const [key, post] of details) {
+      if (key.at(-1) !== viewer || !post || !matches(post)) continue;
+      // A 403 returns its own redacted detail. Don't cancel that response.
+      if (change.kind === "locked" && post.postId === change.postId) continue;
+      void client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, redact(post));
+    }
+  }
+
+  for (const prefix of [postsPageKey(username, userId), ["feed", viewer]]) {
+    for (const [key, data] of client.getQueriesData<Timeline>({ queryKey: prefix })) {
+      if (!data?.pages.some(page => page.posts.some(matches))) continue;
+      void client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData<Timeline>(key, {
+        ...data,
+        pages: data.pages.map(page => ({
+          ...page,
+          posts: change.kind === "deleted"
+            ? page.posts.filter(post => !matches(post))
+            : page.posts.map(post => matches(post) ? redact(post) : post),
+        })),
+      });
+    }
+  }
+  // Saved thumbnails live outside the profile and feed caches.
+  if (userId) client.removeQueries({ queryKey: ["social", userId, "saved"], type: "inactive" });
+}

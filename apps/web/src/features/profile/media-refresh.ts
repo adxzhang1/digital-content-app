@@ -34,12 +34,16 @@ export function refreshDelay(data: MediaData, now = Date.now()) {
   return expiry === Infinity ? false : expiry - now - renewalLeadMs;
 }
 
+export function hasExpiredMedia(data: MediaData) {
+  const delay = refreshDelay(data);
+  return delay !== false && delay <= -renewalLeadMs;
+}
+
 // A stale response can arrive after its links have expired. Retry once before
 // publishing broken URLs to the preview or video player.
 export async function fetchFreshMedia<T extends MediaData>(load: () => Promise<T>) {
   const data = await load();
-  const delay = refreshDelay(data);
-  return delay !== false && delay <= -renewalLeadMs ? load() : data;
+  return hasExpiredMedia(data) ? load() : data;
 }
 
 type MediaQuery = { state: { data: MediaData } };

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { SupportButton } from "@/features/billing/membership";
-import { postDetailQueryRoot, profilePostsQueryRoot } from "@/features/profile/profile-post-api";
+import { postDetailQueryRoot, postsPageKey, revokePostAccess } from "@/features/profile/post-cache";
 import {
   getProfileSubscription,
   profileSubscriptionQueryKey,
@@ -46,21 +46,27 @@ export function ProfileSubscriptionButton({
   const update = useMutation({
     mutationFn: updateProfileSubscription,
     onSuccess: (subscribed) => {
+      if (!account) return;
       queryClient.setQueryData(queryKey, subscribed);
-      if (!subscribed) onUnfollow?.(profileId);
+      if (!subscribed) {
+        revokePostAccess(queryClient, username, account.userId, { kind: "unfollow", profileId });
+        onUnfollow?.(profileId);
+      }
       void queryClient.invalidateQueries({
         queryKey: subscriptionsQueryKey,
         refetchType: onUnfollow ? "none" : "active",
       });
-      for (const key of [
-        [...profilePostsQueryRoot, username],
-        [...postDetailQueryRoot, username],
-        ["social", account?.userId],
-        ["feed"],
+      for (const filter of [
+        { queryKey: postsPageKey(username, account.userId) },
+        {
+          queryKey: [...postDetailQueryRoot, username],
+          predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.at(-1) === account.userId,
+        },
+        { queryKey: ["social", account.userId] },
+        { queryKey: ["feed", account.userId] },
       ]) {
-        // Don't paint previously unlocked media from a stale, inactive page.
-        if (!subscribed) queryClient.removeQueries({ queryKey: key, type: "inactive" });
-        void queryClient.invalidateQueries({ queryKey: key });
+        if (!subscribed) queryClient.removeQueries({ ...filter, type: "inactive" });
+        void queryClient.invalidateQueries(filter);
       }
     },
   });

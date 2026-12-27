@@ -57,11 +57,15 @@ export function PostFeedViewer({
       ? detailOptions(activePost.username, activePost.postId, userId)
       : { queryKey: postDetailQueryRoot, queryFn: skipToken }),
   });
-  const activePostDetail = activePost?.locked ? null : activePostDetailQuery.data;
+  const activePostDetail = activePost?.locked || activePostDetailQuery.isError ? null : activePostDetailQuery.data;
 
+  const prefetchedAt = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (activeIndex >= 0 && posts.length - activeIndex <= 4) loadMore?.();
-  }, [activeIndex, posts.length, loadMore]);
+    if (!loadMore || !activePost || posts.length - activeIndex > 4) return;
+    if (prefetchedAt.current === activePost.postId) return;
+    prefetchedAt.current = activePost.postId;
+    loadMore();
+  }, [activeIndex, activePost, posts.length, loadMore]);
 
   const neighbors = previewQueries(posts, activeIndex, isMediaExpired);
   const adjacent = useQueries({

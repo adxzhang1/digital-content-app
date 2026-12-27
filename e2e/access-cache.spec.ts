@@ -1,0 +1,192 @@
+import { expect, test, type Page } from "@playwright/test";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
+
+const caption = "Members of the field crew only";
+const profile = {
+  profileId: "creator", username: "mira", displayName: "Mira Cruz",
+  counts: { posts: 1, likes: "8" },
+};
+
+async function createFixture(page: Page, baseURL: string) {
+  const origin = new URL(baseURL).origin;
+  const viewerState = {
+    follows: true,
+    failReload: false,
+    deleted: false,
+    staleFeed: false,
+    adjacent: false,
+    expires: Math.floor(Date.now() / 1000) + 3600,
+    listReads: 0,
+    detailReads: 0,
+    publicReads: 0,
+  };
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin) return route.continue();
+    if (["identitytoolkit.googleapis.com", "securetoken.googleapis.com"].includes(url.hostname)) {
+      return mockIdentity(route);
+    }
+    const send = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
+    if (request.method() === "OPTIONS") return send({});
+    const locked = !viewerState.follows || !request.headers().authorization;
+    const media = {
+      mediaId: "limited", position: 0, type: "IMAGE",
+      url: origin + "/editorial/01.webp?private-preview=1&Expires=" + viewerState.expires,
+    };
+    const summary = {
+      profileId: "creator", postId: "invitation", visibility: "FOLLOWERS", createdAt: "2026-07-03T16:42:00Z",
+      status: "READY", caption: locked ? "" : caption, likeCount: 8,
+      mediaCount: 1, locked, thumbnail: locked ? null : media,
+    };
+    const detail = { ...summary, liked: false, saved: false, media: locked ? [] : [media] };
+    switch (url.pathname) {
+      case "/me": return send({ status: "ready", user: viewer });
+      case "/profiles/mira": return send({ profile });
+      case "/subscriptions/profile/creator":
+        if (request.method() === "DELETE") viewerState.follows = false;
+        if (request.method() === "PUT") viewerState.follows = true;
+        return send({ subscribed: viewerState.follows });
+      case "/billing/creators/creator": return send({ enabled: false });
+      case "/profiles/mira/posts":
+      case "/public/profiles/mira/posts":
+        viewerState.listReads++;
+        return viewerState.failReload ? send({}, 503) : send({ posts: [summary] });
+      case "/discover":
+      case "/feed":
+        if (url.pathname === "/discover") viewerState.publicReads++;
+        if (viewerState.staleFeed) media.url = origin + "/editorial/01.webp?Expires=1";
+        if (viewerState.failReload) return send({}, 503);
+        return send({ posts: [
+          { ...detail, profile },
+          ...(viewerState.adjacent ? [{ ...detail, profile, postId: "neighbor" }] : []),
+        ] });
+      case "/profiles/mira/posts/invitation":
+      case "/public/profiles/mira/posts/invitation":
+        viewerState.detailReads++;
+        if (viewerState.failReload) return send({}, 503);
+        if (viewerState.deleted) return send({}, 404);
+        return locked
+          ? send({ code: "POST_LOCKED", profileId: profile.profileId, visibility: summary.visibility }, 403)
+          : send({ post: detail });
+      default: return route.abort();
+    }
+  });
+  return viewerState;
+}
+
+const privateImage = (page: Page) => page.locator('img[src*="private-preview"]');
+const unfollow = (page: Page) => page.getByTitle("Unfollow @mira").click();
+
+test("a successful unfollow removes protected profile data even when the reload fails", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await login(page, "/profiles/mira/");
+  await expect(privateImage(page)).toBeVisible();
+  fixture.failReload = true;
+  await unfollow(page);
+  await expect(page.getByText(/Couldn’t load posts/)).toBeVisible();
+  await expect(page.getByText(caption)).toHaveCount(0);
+  await expect(privateImage(page)).toHaveCount(0);
+  fixture.failReload = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Followers only")).toBeVisible();
+});
+
+test("a failed feed refresh after unfollow cannot restore the active photo", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await login(page, "/");
+  await expect(privateImage(page)).toBeVisible();
+  fixture.failReload = true;
+  await unfollow(page);
+  await expect(page.getByRole("button", { name: "Retry live feed" })).toBeVisible();
+  await expect(privateImage(page)).toHaveCount(0);
+  await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+test("renewal that loses access redacts the active post and its contents listing", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await page.clock.install();
+  fixture.expires = Math.floor(Date.now() / 1000) + 95;
+  fixture.adjacent = true;
+  await login(page, "/");
+  await expect(privateImage(page)).toHaveCount(2);
+  fixture.follows = false;
+  await page.clock.fastForward(40_000);
+  await expect(page.getByRole("heading", { name: "Followers only" })).toBeVisible();
+  await expect(privateImage(page)).toHaveCount(0);
+  await expect(page.getByRole("article").getByRole("button", { name: "Follow", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open contents" }).click();
+  const current = page.getByRole("dialog").locator('[aria-current="true"]');
+  await expect(current).toContainText("Followers only");
+  await expect(page.getByRole("dialog")).not.toContainText(caption);
+  await expect(page.getByText("Invalid Date")).toHaveCount(0);
+  expect(fixture.detailReads).toBe(1);
+});
+
+test("sign-out and browser Back use the public view for the same creator", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await login(page, "/profiles/mira/");
+  await expect(privateImage(page)).toBeVisible();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/");
+  await expect.poll(() => fixture.publicReads).toBeGreaterThan(0);
+  await expect(privateImage(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL("/profiles/mira/");
+  await expect(page.getByText("Followers only")).toBeVisible();
+  await expect(privateImage(page)).toHaveCount(0);
+  await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+test("a deleted post cannot stay visible through a stale feed after a failed renewal", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await page.clock.install();
+  fixture.expires = Math.floor(Date.now() / 1000) + 95;
+  await login(page, "/");
+  await expect(privateImage(page)).toBeVisible();
+  fixture.deleted = true;
+  await page.clock.fastForward(40_000);
+  await expect.poll(() => fixture.detailReads).toBe(1);
+  await expect(privateImage(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Open contents" }).click();
+  await expect(page.getByRole("dialog")).not.toContainText(caption);
+});
+
+test("an expired feed URL is renewed without spending a request on known-stale media", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  fixture.staleFeed = true;
+  const expired: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).searchParams.get("Expires") === "1") expired.push(request.url());
+  });
+  await login(page, "/");
+  await expect(privateImage(page)).toBeVisible();
+  expect(expired).toEqual([]);
+  expect(fixture.detailReads).toBe(1);
+});
+
+test("a repeated empty profile cursor cannot start an unbounded series of background reads", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const reads: (string | null)[] = [];
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    if (url.pathname !== "/public/profiles/mira/posts") return route.abort();
+    reads.push(url.searchParams.get("cursor"));
+    const post = {
+      profileId: "creator", postId: "limited", status: "READY", visibility: "MEMBERS", locked: true,
+      caption: "", createdAt: "2026-07-03T16:42:00Z", mediaCount: 1, likeCount: 8, thumbnail: null,
+    };
+    return route.fulfill({ headers: cors, json: {
+      posts: reads.length === 1 ? [post] : [],
+      nextCursor: reads.length < 5 ? "again" : undefined,
+    } });
+  });
+  await page.goto("/profiles/mira/posts/limited/");
+  await expect(page.getByRole("heading", { name: "Members only" })).toBeVisible();
+  await expect.poll(() => reads.length).toBeGreaterThanOrEqual(2);
+  await page.getByRole("button", { name: "More options" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(reads).toEqual([null, "again"]);
+});

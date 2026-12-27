@@ -5,9 +5,10 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
-import { activePostRefreshOptions, refreshDelay } from "@/features/profile/media-refresh";
+import { activePostRefreshOptions, hasExpiredMedia, refreshDelay } from "@/features/profile/media-refresh";
 import { detailOptions } from "@/features/profile/profile-post-api";
 import { PostMedia } from "@/features/post-feed/post-media";
+import { MediaLoading } from "@/features/post-feed/post-media-image-layer";
 import { PostMediaVideoManager } from "@/features/post-feed/post-media-video-manager";
 import mediaStyles from "@/features/post-feed/post-feed.module.css";
 import { ActionRail } from "@/features/social/action-rail";
@@ -92,6 +93,10 @@ export function Post({ item, active, next, step }: {
   const post = !editorial && !item.locked && detail.data
     ? { ...item, ...detail.data }
     : item;
+  // A cached page can outlive the CDN signatures in it. Never preload
+  // expired previews or mount a player while requesting fresh credentials.
+  const awaitingMedia = !editorial && !post.locked &&
+    (!active || !detail.data || detail.isFetching || detail.isError) && hasExpiredMedia(post);
   const first = post.media[0];
   const hlsUrl = first?.sources?.hls?.url;
   const video = active && !post.locked && hlsUrl ? {
@@ -109,7 +114,13 @@ export function Post({ item, active, next, step }: {
   return (
     <article className={styles.post} aria-label={"Post by " + item.profile.displayName}>
       <div className={styles.card}>
-        {post.locked ? <Locked post={post} /> : (
+        {post.locked ? <Locked post={post} /> : awaitingMedia ? (
+          active && detail.isError && !detail.isFetching ? (
+            <button type="button" className={mediaStyles.videoError} onClick={() => void detail.refetch()}>
+              Retry loading media
+            </button>
+          ) : <MediaLoading />
+        ) : (
           <div className={mediaStyles.mediaStage}>
             {editorial && post.clip && active ? (
               <OriginalClip src={post.clip} poster={first?.url} cover={cover} />

@@ -1,34 +1,16 @@
-import { fetchFreshMedia } from "./media-refresh";
+import type { QueryFunctionContext } from "@tanstack/react-query";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscription-api";
+import { fetchFreshMedia } from "./media-refresh";
+import { postDetailQueryKey, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
+export {
+  postDetailQueryKey, postDetailQueryRoot, profilePostsQueryKey, profilePostsQueryRoot, postsPageKey, type PostsPage,
+} from "./post-cache";
+
 const apiBaseUrl = publicConfig.apiBaseUrl;
-
-export const profilePostsQueryRoot = ["profile-posts"];
-export const postDetailQueryRoot = ["post-detail"];
-
-export const profilePostsQueryKey = (username: string) => [
-  ...profilePostsQueryRoot,
-  username,
-];
-
-export const postDetailQueryKey = (username: string, postId: string) => [
-  ...postDetailQueryRoot,
-  username,
-  postId,
-];
-
-export type PostsPage = {
-  posts: ProfilePostSummary[];
-  nextCursor?: string;
-};
-
-export const postsPageKey = (username: string, userId?: string) => [
-  ...profilePostsQueryKey(username),
-  "pages",
-  userId ?? null,
-];
 
 async function requestPosts(
   username: string,
@@ -82,11 +64,33 @@ export async function fetchThumbnails(username: string, ids: string[], authentic
   return urls;
 }
 
+class PostUnavailable extends Error {}
+
 export function detailOptions(username: string, postId: string, userId?: string) {
   return {
     queryKey: [...postDetailQueryKey(username, postId), userId ?? null],
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      fetchFreshMedia(() => loadPostDetail(username, postId, Boolean(userId), signal)),
+    queryFn: async ({ client, signal }: QueryFunctionContext) => {
+      try {
+        const post = await fetchFreshMedia(() => loadPostDetail(username, postId, Boolean(userId), signal));
+        if (post.locked && !signal.aborted) {
+          revokePostAccess(client, username, userId, {
+            kind: "locked", postId, profileId: post.profileId, visibility: post.visibility,
+          });
+          // Refresh any existing CTA state after access changed outside this tab.
+          if (userId && post.visibility === "FOLLOWERS") {
+            void client.invalidateQueries({ queryKey: [...profileSubscriptionQueryKey(post.profileId), userId] });
+          } else if (userId && post.visibility === "MEMBERS") {
+            void client.invalidateQueries({ queryKey: ["billing", "offer", userId, post.profileId] });
+          }
+        }
+        return post;
+      } catch (error) {
+        if (error instanceof PostUnavailable && !signal.aborted) {
+          revokePostAccess(client, username, userId, { kind: "deleted", postId });
+        }
+        throw error;
+      }
+    },
   };
 }
 
@@ -101,6 +105,7 @@ async function loadPostDetail(
   signal?: AbortSignal,
 ): Promise<ProfilePostDetail> {
   const response = await requestPosts(username, `/${encodeURIComponent(postId)}`, authenticated, signal);
+  if (response.status === 404) throw new PostUnavailable("This post is unavailable.");
   const data = await response.json() as {
     post?: ProfilePostDetail;
     code?: string;
@@ -125,9 +130,7 @@ async function loadPostDetail(
       likeCount: 0,
     };
   }
-  if (!response.ok || !data.post) {
-    throw new Error(response.status === 404 ? "This post is unavailable." : "Could not load this post.");
-  }
+  if (!response.ok || !data.post) throw new Error("Could not load this post.");
 
   return data.post;
 }

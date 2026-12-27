@@ -65,7 +65,7 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
 
   if (query.isPending || (!listed && direct.isPending)) return <ProfileLoading />;
 
-  if (!listed && !direct.data) {
+  if (!listed && (!direct.data || direct.isError)) {
     return (
       <main className={styles.unavailable}>
         <p role="alert">{direct.error?.message ?? "This post is unavailable."}</p>
@@ -90,9 +90,10 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
         loadMore={listed && query.hasNextPage && !query.isFetching && !query.isFetchNextPageError
           ? query.fetchNextPage : undefined}
       />
-      {listed && query.isFetchNextPageError && (
+      {listed && !query.isFetching && query.hasNextPage &&
+        (query.isFetchNextPageError || !query.data?.pages.at(-1)?.posts.length) && (
         <button className={styles.retry} onClick={() => void query.fetchNextPage()}>
-          Retry loading more posts
+          {query.isFetchNextPageError ? "Retry loading more posts" : "Load more posts"}
         </button>
       )}
     </>
