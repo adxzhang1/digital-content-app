@@ -1,6 +1,6 @@
 # Social interactions
 
-All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to comment, report, or add a bookmark. A user can always inspect and remove their own bookmarks, including after membership expiry.
+All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to read or add comments, report, or add a bookmark. New comments, likes and follows check the actor’s active profile and account ownership inside the transaction. A viewer can withdraw a follow even after a creator’s profile becomes inactive. A viewer can always inspect and remove their own bookmarks, including after membership expiry.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -10,7 +10,7 @@ All social endpoints require a Firebase token and completed account setup. The r
 | GET, PUT, DELETE /posts/{postId}/saved | Returns, sets or clears the viewer's `saved` flag. |
 | GET /posts/{postId}/comments | Returns `comments` with current author names and viewer-specific `canDelete`, newest first. |
 | POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters and an optional UUIDv4 `requestId` for retries. Limited to one comment per account per two seconds. |
-| DELETE /posts/{postId}/comments/{commentId} | Allows the comment author or post owner to delete a comment. |
+| DELETE /posts/{postId}/comments/{commentId} | Allows only the comment author or post owner to delete a known comment from a READY post, including after access expires or a profile becomes inactive. |
 | POST /posts/{postId}/reports | Accepts a `reason` of `spam`, `harassment`, `unsafe`, `rights` or `other`. |
 
 List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` to continue within the same list.
@@ -29,6 +29,8 @@ List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` t
 | Decision | MODERATION#CLOSED | CASE#caseId#uuid |
 
 Comment creation and removal update the post's `commentCount` in the same transaction. Bookmark resolution reads the metadata and current viewer entitlements before signing thumbnail URLs. No media URLs are persisted in bookmarks.
+
+Withdrawing a comment by ID does not restore access. An unavailable post, unknown comment and someone else’s comment produce the same 404 response for a non-owner. Hidden and deleted posts require operator review. Deleting the post metadata does not delete the associated social records. Inactive authors’ comments are omitted from lists and can still count toward totals. There is no automatic expiry for the comment itself. A deleted comment’s retry receipt retains the two IDs until DynamoDB TTL removes the receipt, and cannot recreate the comment during that time.
 
 ## Creator activity
 

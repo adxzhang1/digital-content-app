@@ -1,6 +1,16 @@
 import { v7 as uuidv7 } from "uuid";
 import type { OnboardedUser } from "./auth.js";
 import { requireEnv } from "./env.js";
+import { activeOwnerCondition } from "./profile-state.js";
+
+// A cached authorizer identity alone cannot create new public interactions.
+export function activeActorCheck(viewer: OnboardedUser) {
+  return { ConditionCheck: {
+    TableName: requireEnv("PROFILES_TABLE_NAME"),
+    Key: { PK: "PROFILE#" + viewer.profileId, SK: "METADATA" },
+    ...activeOwnerCondition(viewer)
+  } };
+}
 
 export const activityIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const activityPrefix = "ACTIVITY#";

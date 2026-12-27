@@ -37,6 +37,67 @@ function cancelled(index: number) {
   });
 }
 
+test("cached actors cannot add likes, follows or comments after deactivation", async t => {
+  const { handler: follow } = await import("./update-profile-subscription.js");
+  const { handler: like } = await import("./like-post.js");
+  const { handler: social } = await import("./social.js");
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return command.input.TableName === "profiles"
+      ? { Item: { profileId: recipient.profileId, username: "creator" } }
+      : { Item: post };
+    if (command instanceof TransactGetCommand) return { Responses: [{ Item: post }, {}] };
+    assert.ok(command instanceof TransactWriteCommand);
+    const writes = command.input.TransactItems!;
+    const guard = writes.at(-1)?.ConditionCheck;
+    assert.equal(guard?.TableName, "profiles");
+    assert.deepEqual(guard?.Key, { PK: "PROFILE#alice", SK: "METADATA" });
+    assert.equal(guard?.ExpressionAttributeValues?.[":ownerUser"], actor.userId);
+    assert.equal(guard?.ExpressionAttributeValues?.[":active"], "ACTIVE");
+    assert.match(guard!.ConditionExpression!, /attribute_not_exists\(deletedAt\)/);
+    throw cancelled(writes.length - 1);
+  });
+  for (const result of [
+    await follow(request("PUT /subscriptions/profile/{profileId}", actor)),
+    await like(request("POST", actor)),
+    await social(request("POST /posts/{postId}/comments", actor, { body: "test" })),
+    await social(request("POST /posts/{postId}/comments", actor, { body: "test", requestId: randomUUID() }))
+  ]) {
+    assert.equal(result.statusCode, 403);
+    assert.equal(JSON.parse(result.body!).code, "PROFILE_INACTIVE");
+  }
+});
+
+test("an expired member may withdraw only their own comment without reading the thread", async t => {
+  const { handler: social } = await import("./social.js");
+  let state = "READY";
+  let allowed = true;
+  const id = uuidv7();
+  const event = request("DELETE /posts/{postId}/comments/{commentId}", actor);
+  event.pathParameters!.commentId = id;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.equal(command.input.Key?.SK, "METADATA");
+      return { Item: { ...post, visibility: "MEMBERS", status: state, caption: "private" } };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const [counter, comment, notification] = command.input.TransactItems!;
+    assert.match(counter.Update!.ConditionExpression!, /commentCount >= :one/);
+    assert.equal(comment.Delete?.ConditionExpression, "profileId = :author");
+    assert.equal(comment.Delete?.ExpressionAttributeValues?.[":author"], actor.profileId);
+    assert.deepEqual(notification.Delete?.Key, inboxKey("creator", id));
+    if (!allowed) throw cancelled(1);
+    return {};
+  });
+  const success = await social(event);
+  assert.equal(success.statusCode, 200);
+  assert.deepEqual(JSON.parse(success.body!), { commentId: id });
+  allowed = false;
+  const forbidden = await social(event);
+  assert.equal(forbidden.statusCode, 404);
+  state = "HIDDEN";
+  assert.deepEqual(await social(event), forbidden);
+});
+
 test("recipient, cursor and read target are bound to the onboarded session", async t => {
   const mock = t.mock.method(documentClient, "send", async () => assert.fail("Unexpected request"));
   const noUser = { ...request(), requestContext: {} } as APIGatewayProxyEventV2;
@@ -106,7 +167,10 @@ test("hearts share the marker transaction, remove the exact event and suppress s
     const [, marker, event] = command.input.TransactItems!;
     if (marker.Put) {
       reaction = marker.Put.Item;
-      if (reaction?.SK === "LIKE#creatorId") assert.equal(event, undefined);
+      if (reaction?.SK === "LIKE#creatorId") {
+        assert.equal(event.Put, undefined);
+        assert.equal(event.ConditionCheck?.Key?.PK, "PROFILE#creator");
+      }
       else {
         assert.equal(event.Put?.Item?.kind, "LIKE");
         assert.equal(event.Put?.Item?.id, reaction?.activityId);

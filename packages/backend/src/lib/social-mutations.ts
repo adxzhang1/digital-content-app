@@ -1,7 +1,7 @@
 import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, PutCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
-import { newActivity, removeActivity } from "./activity.js";
+import { activeActorCheck, newActivity, removeActivity } from "./activity.js";
 import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
@@ -104,11 +104,16 @@ export async function changeComment(
             ConditionExpression: "attribute_not_exists(PK)"
           }
         }] : []),
-        ...activity
+        ...activity,
+        ...(change.add ? [activeActorCheck(viewer)] : [])
       ]
     }));
   } catch (error) {
     if (!(error instanceof TransactionCanceledException)) throw error;
+    if (change.add &&
+        error.CancellationReasons?.[3 + Number(!!request) + activity.length]?.Code === "ConditionalCheckFailed") {
+      return json(403, { code: "PROFILE_INACTIVE", message: "An active profile is required to comment." });
+    }
     if (change.add && request && error.CancellationReasons?.[3]?.Code === "ConditionalCheckFailed") {
       return repeatedComment(request, postId, change.body);
     }

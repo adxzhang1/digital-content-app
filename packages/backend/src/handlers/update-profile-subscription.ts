@@ -4,7 +4,7 @@ import type {
 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { newActivity, removeActivity } from "../lib/activity.js";
+import { activeActorCheck, newActivity, removeActivity } from "../lib/activity.js";
 import {
   authErrorResponse,
   requireOnboardedUser
@@ -36,36 +36,22 @@ export async function handler(
 
   const profileId = event.pathParameters?.profileId?.trim();
 
-  if (!profileId) {
+  if (!profileId || !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId)) {
     return json(400, {
       code: "PROFILE_ID_REQUIRED",
       message: "Profile ID is required."
     });
   }
 
-  const profile = await getProfileById(profilesTableName, profileId);
-
-  if (!profile) {
-    return json(404, {
-      code: "PROFILE_NOT_FOUND",
-      message: "Profile not found."
-    });
-  }
-
-  const targetProfileId = profile.profileId;
-
-  if (targetProfileId === authenticatedUser.profileId) {
-    return json(400, {
-      code: "CANNOT_SUBSCRIBE_TO_SELF",
-      message: "You cannot subscribe to your own profile."
-    });
-  }
+  const targetProfileId = profileId;
 
   const key = {
     PK: `USER#${authenticatedUser.userId}`,
     SK: `SUBSCRIPTION#${targetProfileId}`
   };
 
+  // An unfollow acts only on the viewer's own marker. It reveals nothing
+  // about a creator whose profile has since become unavailable.
   if (event.requestContext.http.method === "DELETE") {
     const readSubscription = () => documentClient.send(new GetCommand({
       TableName: subscriptionsTableName, Key: key, ConsistentRead: true
@@ -96,6 +82,19 @@ export async function handler(
     return json(200, { subscribed: false });
   }
 
+  if (!await getProfileById(profilesTableName, profileId)) {
+    return json(404, {
+      code: "PROFILE_NOT_FOUND",
+      message: "Profile not found."
+    });
+  }
+  if (targetProfileId === authenticatedUser.profileId) {
+    return json(400, {
+      code: "CANNOT_SUBSCRIBE_TO_SELF",
+      message: "You cannot subscribe to your own profile."
+    });
+  }
+
   const now = new Date().toISOString();
   const activity = newActivity(authenticatedUser, targetProfileId, { kind: "FOLLOW" });
   try {
@@ -114,10 +113,15 @@ export async function handler(
             ":id": activity.activityId, ":now": now
           }
         } },
-        ...activity.writes
+        ...activity.writes,
+        activeActorCheck(authenticatedUser)
       ]
     }));
   } catch (error) {
+    if (error instanceof TransactionCanceledException &&
+        error.CancellationReasons?.[2]?.Code === "ConditionalCheckFailed") {
+      return json(403, { code: "PROFILE_INACTIVE", message: "An active profile is required to follow a creator." });
+    }
     // An already active subscription is a successful, idempotent PUT.
     if (!(error instanceof TransactionCanceledException) ||
         error.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw error;

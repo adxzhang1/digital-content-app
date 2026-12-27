@@ -40,6 +40,10 @@ export async function handler(
 
   const { postId, commentId } = event.pathParameters ?? {};
   if (!postId || !validId.test(postId)) return json(400, { message: "Invalid post ID." });
+  const deleting = event.routeKey === "DELETE /posts/{postId}/comments/{commentId}";
+  if (deleting && (!commentId || !validId.test(commentId))) {
+    return json(400, { message: "Invalid comment ID." });
+  }
   const savedKey = { PK: "USER#" + viewer.userId, SK: "SAVED#" + postId };
 
   // These operations reveal only the viewer's own pointer and must still
@@ -64,6 +68,13 @@ export async function handler(
   const { Item: post } = await documentClient.send(new GetCommand({
     TableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true
   }));
+  // The transaction independently enforces authorship or post ownership.
+  // A former member with both IDs may withdraw their own comment without
+  // regaining read access or learning whether another user's comment exists.
+  if (deleting && commentId) {
+    if (post?.status !== "READY") return json(404, { message: "Post or comment unavailable." });
+    return changeComment(viewer, post, { add: false, commentId });
+  }
   if (!post || post.status !== "READY" || !(await canViewPost(viewer, post)) ||
       !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
     return json(404, { message: "Post unavailable." });
@@ -80,9 +91,6 @@ export async function handler(
       if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
       return changeComment(viewer, post, { add: true, ...parsed.data });
     }
-    case "DELETE /posts/{postId}/comments/{commentId}":
-      if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
-      return changeComment(viewer, post, { add: false, commentId });
     case "POST /posts/{postId}/reports": {
       const parsed = report.safeParse(body);
       if (!parsed.success) return json(400, { message: "Choose a reason for your report." });

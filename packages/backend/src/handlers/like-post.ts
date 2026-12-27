@@ -3,7 +3,7 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { newActivity, removeActivity } from "../lib/activity.js";
+import { activeActorCheck, newActivity, removeActivity } from "../lib/activity.js";
 import { canViewPost } from "../lib/post-access.js";
 import { reactionKeys, readViewerPost } from "../lib/post-reactions.js";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
@@ -111,10 +111,14 @@ export async function handler(
                 : "attribute_exists(PK) AND attribute_not_exists(activityId)",
               ExpressionAttributeValues: before.activityId ? { ":id": before.activityId } : undefined
             } },
-        ...(activity ? activity.writes : removeActivity(profileId, before.activityId))
+        ...(activity ? [...activity.writes, activeActorCheck(viewer)] : removeActivity(profileId, before.activityId))
       ]
     }));
   } catch (error) {
+    if (activity && error instanceof TransactionCanceledException &&
+        error.CancellationReasons?.[2 + activity.writes.length]?.Code === "ConditionalCheckFailed") {
+      return json(403, { code: "PROFILE_INACTIVE", message: "An active profile is required to like a post." });
+    }
     // A repeated request for the same state is a successful no-op.
     if (!(error instanceof TransactionCanceledException) ||
         !error.CancellationReasons?.some(reason => reason.Code === "ConditionalCheckFailed")) {
