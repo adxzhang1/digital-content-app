@@ -2,8 +2,9 @@
 
 import Image from "next/image";
 import { Check, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
+import { observeThumbnail } from "@/features/profile/observe-thumbnail";
 import { useEditorial } from "@/features/social/editorial";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
 import { creatorUrl, type Creator } from "./catalog";
@@ -54,17 +55,27 @@ export function Follow({ creator }: { creator: Creator }) {
 }
 
 export function CreatorRow({ creator, showFollow = true }: { creator: Creator; showFollow?: boolean }) {
+  const { account } = useAuth();
+  const row = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  const original = creator.profileId.startsWith("orbit-");
+  const defer = Boolean(account && showFollow && !original && !seen);
+  // Share the gallery's viewport observer. Rows skipped during a fast scroll
+  // need no subscription request. Keep a mounted control during its mutation.
+  useEffect(() => {
+    if (defer && row.current) return observeThumbnail(row.current, () => setSeen(true));
+  }, [defer]);
   return (
-    <div className={styles.row}>
+    <div className={styles.row} ref={row} onFocus={() => setSeen(true)}>
       <a href={creatorUrl(creator)}>
         <Avatar creator={creator} />
         <div className={styles.names}>
           <strong>{creator.displayName}</strong>
           <span>@{creator.username}</span>
-          {creator.profileId.startsWith("orbit-") && <small>Orbit Original</small>}
+          {original && <small>Orbit Original</small>}
         </div>
       </a>
-      {showFollow && <Follow creator={creator} />}
+      {showFollow && !defer && <Follow creator={creator} />}
     </div>
   );
 }

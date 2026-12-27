@@ -1,12 +1,13 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type InfiniteData, type Query } from "@tanstack/react-query";
 import { Check, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { SupportButton } from "@/features/billing/membership";
 import { postDetailQueryRoot, postsPageKey, revokePostAccess } from "@/features/profile/post-cache";
+import type { ProfilePostDetail } from "@/features/profile/profile-data";
 import { postLink } from "@/features/social/editorial";
 import {
   getProfileSubscription,
@@ -15,6 +16,18 @@ import {
   updateProfileSubscription,
 } from "./subscription-api";
 import styles from "./profile-subscription-button.module.css";
+
+// Refreshing an infinite query replays every page. A settled Spotlight or
+// Orbit showing only public work by this creator has no grant to refresh.
+// Following always changes its candidate list, including for public posts.
+function needsFeedRefresh(query: Query, profileId: string) {
+  if (query.queryKey[2] !== false || query.state.status !== "success" ||
+      query.state.fetchStatus !== "idle" || query.isStale()) return true;
+  const feed = query.state.data as InfiniteData<{ posts: ProfilePostDetail[] }> | undefined;
+  return !feed?.pages.length || feed.pages.some(page => page.posts.some(post =>
+    !post.profileId || (post.profileId === profileId && (post.visibility !== "PUBLIC" || post.locked))
+  ));
+}
 
 type ProfileSubscriptionButtonProps = {
   profileId: string;
@@ -70,11 +83,16 @@ export function ProfileSubscriptionButton({
           predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.at(-1) === account.userId,
         },
         { queryKey: ["social", account.userId] },
-        { queryKey: ["feed", account.userId] },
       ]) {
         if (!subscribed) queryClient.removeQueries({ ...filter, type: "inactive" });
         void queryClient.invalidateQueries(filter);
       }
+      const feeds = ["feed", account.userId];
+      if (!subscribed) queryClient.removeQueries({ queryKey: feeds, type: "inactive" });
+      void queryClient.invalidateQueries({
+        queryKey: feeds,
+        predicate: query => needsFeedRefresh(query, profileId),
+      });
     },
   });
 
