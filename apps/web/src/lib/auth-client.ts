@@ -9,12 +9,22 @@ import {
 } from "firebase/auth";
 import { firebaseAuth } from "./firebase";
 
-export async function getCurrentIdToken(forceRefresh = false) {
-  if (!firebaseAuth?.currentUser) {
+export function assertCurrentAccount(uid: string) {
+  if (firebaseAuth.currentUser?.uid !== uid) {
+    throw new Error("Your account changed. Sign in again.");
+  }
+}
+
+export async function getCurrentIdToken(forceRefresh = false, expectedUid?: string) {
+  const user = firebaseAuth.currentUser;
+  if (!user) {
     throw new Error("Sign in to continue.");
   }
-
-  return firebaseAuth.currentUser.getIdToken(forceRefresh);
+  if (expectedUid !== undefined) assertCurrentAccount(expectedUid);
+  const token = await user.getIdToken(forceRefresh);
+  // Sign-out can arrive from another tab during a Firebase token refresh.
+  assertCurrentAccount(user.uid);
+  return token;
 }
 
 export async function signInWithPassword(email: string, password: string) {

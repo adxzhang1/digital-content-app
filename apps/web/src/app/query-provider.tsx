@@ -8,6 +8,12 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
+          // Never queue a private write for a later session. Try immediately
+          // and let the person who initiated it decide whether to retry.
+          mutations: {
+            networkMode: "always",
+            retry: false,
+          },
           queries: {
             refetchOnWindowFocus: false,
             retry: false,
