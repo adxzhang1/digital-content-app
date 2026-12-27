@@ -98,8 +98,16 @@ export default function About() {
             </p>
             <p>
               To flag a creator’s post for review, open the three-dot menu on
-              the post and select <strong>Report post</strong>. Creators can
-              remove comments on their own posts.
+              the post and select <strong>Report post</strong>. Use the flag
+              beside a comment to report it separately. Creators can remove
+              comments on their own posts. If you lose access to a post and
+              need help removing your own comment, send the post link or
+              creator’s handle to <Link href="/help/?category=SAFETY">Safety and privacy</Link>.
+            </p>
+            <p>
+              To request a review of a moderation decision, open
+              {" "}<Link href="/help/?category=APPEAL">Moderation appeal</Link>.
+              Include the post link if available and explain what happened.
             </p>
           </section>
           <section id="privacy">
@@ -117,6 +125,18 @@ export default function About() {
               Your <Link href="/activity/">Activity</Link> inbox shows notifications
               about follows, likes and comments for up to 60 days. The underlying
               follows, likes and comments can last longer.
+            </p>
+            <h3>Help and account closure</h3>
+            <p>
+              Use <Link href="/help/">Help &amp; support</Link> for a private
+              conversation with the support team. Check the same page for
+              replies. Messages expire 90 days after the last update.
+              Withdrawing an open request clears its messages.
+            </p>
+            <p>
+              You can <Link href="/help/?category=CLOSURE">request account closure</Link>
+              {" "}for manual review. A request leaves your data and billing unchanged.
+              Manage renewals in <Link href="/me/subscriptions/">Memberships</Link>.
             </p>
             <h3>On this device</h3>
             <p>

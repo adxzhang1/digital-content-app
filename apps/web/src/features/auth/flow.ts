@@ -5,8 +5,9 @@ export function authDestination(path: string | null) {
   if (!path) return "/me";
   if (
     path === "/me/?create=1" ||
+    /^\/help\/\?category=(?:ACCOUNT|BILLING|SAFETY|APPEAL|CLOSURE)$/.test(path) ||
     /^\/orbits\/\?add=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(path) ||
-    /^\/(?:(?:explore|orbits|activity|saved)\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
+    /^\/(?:(?:explore|orbits|activity|saved|help)\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
     /^\/\?(?:tab=following|orbit=[1-8]|post=[a-zA-Z0-9_-]{1,100})$/.test(path)
   ) return path;
   const match = path.match(

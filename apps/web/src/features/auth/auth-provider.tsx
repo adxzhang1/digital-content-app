@@ -102,7 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       queryClient.removeQueries({ queryKey: postDetailQueryRoot });
       queryClient.removeQueries({ queryKey: profileSubscriptionQueryRoot });
       queryClient.removeQueries({ queryKey: subscriptionsQueryKey });
-      for (const key of ["feed", "social", "billing", "memberships", "orbits", "activity", "insights"]) {
+      for (const key of ["feed", "social", "billing", "memberships", "orbits", "activity", "insights", "support"]) {
         queryClient.removeQueries({ queryKey: [key] });
       }
       setFirebaseUser(nextUser);

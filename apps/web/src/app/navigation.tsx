@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Bell, Bookmark, CircleUserRound, Compass, Feather, House, Orbit,
-  CircleHelp, Crown, LayoutDashboard, LogIn, LogOut, Menu, VolumeX, type LucideIcon,
+  CircleHelp, Info, Crown, LayoutDashboard, LogIn, LogOut, Menu, VolumeX, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
@@ -51,7 +51,8 @@ function More({ close }: { close: () => void }) {
         <Link onClick={close} href="/me/subscriptions/"><Crown size={20} /> Following &amp; memberships</Link>
         {account && <a href={`/profiles/${account.username}/`}><CircleUserRound size={20} /> My public profile</a>}
         <button type="button" onClick={() => manage(true)}><VolumeX size={20} /> Muted creators</button>
-        <Link onClick={close} href="/about/"><CircleHelp size={20} /> About Orbit &amp; community guidelines</Link>
+        <Link onClick={close} href="/help/"><CircleHelp size={20} /> Help &amp; support</Link>
+        <Link onClick={close} href="/about/"><Info size={20} /> About Orbit &amp; community guidelines</Link>
         {firebaseUser ? (
           <button type="button" onClick={async () => {
             try {
