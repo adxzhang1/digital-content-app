@@ -1,29 +1,34 @@
 "use client";
 
 import { useState } from "react";
-import { Crown, Grid3X3, Images, LoaderCircle } from "lucide-react";
-import { useProfilePosts } from "@/features/profile/use-profile-posts";
+import { Crown, Images, LoaderCircle } from "lucide-react";
+import type { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
 import styles from "./page.module.css";
 import { PostThumbnail } from "./post-thumbnail";
 
-export function ProfilePostGrid({ username }: { username: string }) {
+export function ProfilePostGrid({ username, query }: {
+  username: string;
+  query: ReturnType<typeof useProfilePosts>;
+}) {
   const [membersOnly, setMembersOnly] = useState(false);
   const renew = useThumbnailRefresh(username);
-  const query = useProfilePosts(username, true);
   const posts = query.data?.pages.flatMap(page => page.posts) ?? [];
   const visible = membersOnly ? posts.filter(post => post.visibility === "MEMBERS") : posts;
 
   return (
     <section aria-label="Posts">
-      <div className={styles.feedTabs} role="group" aria-label="Filter posts">
-        <button type="button" aria-pressed={!membersOnly} onClick={() => setMembersOnly(false)}>
-          <Grid3X3 size={17} aria-hidden /> Posts
-        </button>
-        <button type="button" aria-pressed={membersOnly} onClick={() => setMembersOnly(true)}>
-          <Crown size={18} aria-hidden /> Members only
-        </button>
-      </div>
+      <header className={styles.sectionHeading}>
+        <h2>Journal</h2>
+        <div className={styles.feedTabs} role="group" aria-label="Filter posts">
+          <button type="button" aria-pressed={!membersOnly} onClick={() => setMembersOnly(false)}>
+            Posts
+          </button>
+          <button type="button" aria-pressed={membersOnly} onClick={() => setMembersOnly(true)}>
+            <Crown size={16} aria-hidden /> Members only
+          </button>
+        </div>
+      </header>
       {query.isPending ? (
         <div className={styles.empty} role="status" aria-label="Loading posts">
           <LoaderCircle className={styles.loader} aria-hidden />

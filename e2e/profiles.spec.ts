@@ -72,6 +72,10 @@ test("public profiles filter and paginate without loading protected media", asyn
   const details = await mockProfile(page);
   await page.goto("/profiles/mira/");
   await expect(page.getByRole("heading", { name: profile.displayName })).toBeVisible();
+  const header = page.getByRole("region", { name: "Profile", exact: true });
+  await expect(header.getByRole("button", { name: "Follow", exact: true })).toBeVisible();
+  await expect(header.getByRole("link", { name: "Sign in to join" }))
+    .toHaveAttribute("href", "/auth/?next=%2Fprofiles%2Fmira%2F");
   const grid = page.getByRole("region", { name: "Posts" });
   await expect(grid.getByRole("link")).toHaveCount(8);
   await grid.getByRole("button", { name: "Members only" }).click();
@@ -156,6 +160,10 @@ test("following from the viewer unlocks media only after an authorized response"
     switch (url.pathname) {
       case "/me":
         return send({ status: "ready", user: viewer });
+      case "/profiles/mira":
+        return send({ profile });
+      case "/billing/creators/creator":
+        return send({ enabled: false });
       case "/profiles/mira/posts":
         return send({ posts: [following ? unlocked : post] });
       case "/profiles/mira/posts/p3":
@@ -182,4 +190,7 @@ test("following from the viewer unlocks media only after an authorized response"
   await expect(page.getByRole("button", { name: "Like post" })).toBeVisible();
   expect(readsBeforeFollow).toBe(0);
   expect(following).toBe(true);
+  await page.getByRole("button", { name: "Close post" }).click();
+  await expect(page.getByRole("link", { name: "Add to orbit" }))
+    .toHaveAttribute("href", "/orbits/?add=mira");
 });

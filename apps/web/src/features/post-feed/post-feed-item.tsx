@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import Link from "next/link";
-import { Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
+import { ArrowUpRight, Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { ActionRail } from "@/features/social/action-rail";
@@ -138,38 +138,42 @@ export const PostFeedItem = memo(function PostFeedItem({
             post={post}
           />
         )}
+        {!post.locked && !retry && (
+          <button
+            aria-label={isImageCover ? "Fit media" : "Fill screen"}
+            aria-pressed={isImageCover}
+            className={styles.fitButton}
+            onClick={onToggleImageFit}
+            type="button"
+          >
+            {isImageCover ? <Minimize size={19} aria-hidden /> : <Maximize size={19} aria-hidden />}
+          </button>
+        )}
       </div>
-      <div className={styles.postContent}>
-        <div className={styles.byline}>
-          <a href={`/profiles/${encodeURIComponent(username)}/`}>@{username}</a>
-          {!Number.isNaN(date.getTime()) && (
-            <time dateTime={post.createdAt}>{dateFormatter.format(date)}</time>
+      <footer className={styles.folio}>
+        <div className={styles.postContent}>
+          <div className={styles.byline}>
+            <a href={`/profiles/${encodeURIComponent(username)}/`}>
+              @{username}<ArrowUpRight size={15} aria-hidden />
+            </a>
+            {!Number.isNaN(date.getTime()) && (
+              <time dateTime={post.createdAt}>{dateFormatter.format(date)}</time>
+            )}
+          </div>
+          {!post.locked && !retry && post.caption && <p className={styles.caption}>{post.caption}</p>}
+          {postError && <p className={styles.postError} role="alert">{postError}</p>}
+        </div>
+        <div className={styles.postActions}>
+          {isActive && !retry && ("media" in post || post.locked) && (
+            <ActionRail
+              post={post}
+              profile={{ username, displayName: username }}
+              locked={Boolean(post.locked)}
+              active={isActive}
+            />
           )}
         </div>
-        {!post.locked && !retry && post.caption && <p className={styles.caption}>{post.caption}</p>}
-        {postError && <p className={styles.postError} role="alert">{postError}</p>}
-      </div>
-      {!post.locked && !retry && (
-        <button
-          aria-label={isImageCover ? "Fit media" : "Fill screen"}
-          aria-pressed={isImageCover}
-          className={styles.fitButton}
-          onClick={onToggleImageFit}
-          type="button"
-        >
-          {isImageCover ? <Minimize size={19} aria-hidden /> : <Maximize size={19} aria-hidden />}
-        </button>
-      )}
-      {isActive && !retry && ("media" in post || post.locked) && (
-        <div className={styles.postActions}>
-          <ActionRail
-            post={post}
-            profile={{ username, displayName: username }}
-            locked={Boolean(post.locked)}
-            active={isActive}
-          />
-        </div>
-      )}
+      </footer>
       {isActive && canManagePost && "media" in post && (
         <PostOwnerMenu
           isDeletingPost={isDeletingPost}

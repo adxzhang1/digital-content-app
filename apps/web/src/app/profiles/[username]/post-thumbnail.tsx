@@ -12,35 +12,47 @@ type Props = {
   renew: (id: string) => Promise<string | undefined>;
 };
 
+const dateFormat = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export const PostThumbnail = memo(function PostThumbnail({ post, username, renew }: Props) {
   const audience = post.visibility === "MEMBERS" ? "Members only"
     : post.visibility === "FOLLOWERS" ? "Followers only" : "Sign in";
   const video = post.thumbnail?.type === "VIDEO";
+  const createdAt = new Date(post.createdAt);
+  const date = Number.isNaN(createdAt.getTime()) ? "" : dateFormat.format(createdAt);
   const label = post.locked ? audience : post.caption || (video ? "Play video" : "Open post");
 
   return (
     <a
-      aria-label={label}
+      aria-label={post.locked && date ? `${label} · ${date}` : label}
       className={styles.post}
       href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}/`}
     >
-      {post.locked ? (
-        <span className={styles.locked}>
-          <LockKeyhole size={24} aria-hidden />
-          {audience}
-        </span>
-      ) : (
-        <>
-          <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
-          <span className={styles.meta} aria-hidden>
-            {post.visibility === "MEMBERS" && <Crown size={18} className={styles.crown} />}
-            {video ? <Play size={17} fill="currentColor" /> : post.mediaCount > 1 && <Images size={18} />}
+      <span className={styles.art}>
+        {post.locked ? (
+          <span className={styles.locked} data-audience={post.visibility}>
+            <LockKeyhole size={24} aria-hidden />
+            {audience}
           </span>
-          <span className={styles.likes} aria-hidden>
-            <Heart size={15} fill="currentColor" /> {post.likeCount.toLocaleString("en")}
-          </span>
-        </>
-      )}
+        ) : (
+          <>
+            <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
+            <span className={styles.meta} aria-hidden>
+              {post.visibility === "MEMBERS" && <Crown size={18} className={styles.crown} />}
+              {video ? <Play size={17} fill="currentColor" /> : post.mediaCount > 1 && <Images size={18} />}
+            </span>
+          </>
+        )}
+      </span>
+      <span className={styles.credit}>
+        <time dateTime={post.createdAt}>{date}</time>
+        {!post.locked && <span><Heart size={14} aria-hidden /> {post.likeCount.toLocaleString("en")}</span>}
+      </span>
+      {!post.locked && post.caption && <span className={styles.caption}>{post.caption}</span>}
     </a>
   );
 });
