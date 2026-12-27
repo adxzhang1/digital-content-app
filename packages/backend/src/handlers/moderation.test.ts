@@ -12,8 +12,7 @@ import { handler } from "./moderation.js";
 
 Object.assign(process.env, {
   PROFILES_TABLE_NAME: "profiles", USERS_TABLE_NAME: "users", POSTS_TABLE_NAME: "posts",
-  MEDIA_BASE_URL: "https://dtest.cloudfront.net", MEDIA_SIGNING_KEY_PAIR_ID: "TEST",
-  MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "/test/moderation"
+  MEDIA_BASE_URL: "https://dtest.cloudfront.net", MEDIA_SIGNING_KEY_PAIR_ID: "TEST"
 });
 
 const account = { userId: "reviewer", profileId: "team", firebaseUid: "test", emailVerified: true };
@@ -36,7 +35,9 @@ async function call(routeKey: string, status: number, body?: Row, params?: Row, 
   return JSON.parse(response.body!);
 }
 
-function services(t: TestContext) {
+function services(t: TestContext, signingParameter = "/test/moderation") {
+  // Give independent signing tests distinct entries in the warm key cache.
+  process.env.MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME = signingParameter;
   const report = {
     ...reportKey("one", "secret-actor"), postId: "one", reporterId: "secret-actor",
     createdAt, reason: "unsafe", profileId: "owner", target: "post"
@@ -88,7 +89,7 @@ function services(t: TestContext) {
   });
   t.mock.method(SSMClient.prototype, "send", async (command: GetParameterCommand) => {
     state.sign++;
-    assert.deepEqual(command.input, { Name: "/test/moderation", WithDecryption: true });
+    assert.deepEqual(command.input, { Name: signingParameter, WithDecryption: true });
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     return { Parameter: { Value: privateKey.export({ type: "pkcs8", format: "pem" }) } };
   });
@@ -143,6 +144,43 @@ test("strict inputs reject direct post lookup, invalid reasons and unconfirmed w
   await call(decide, 409, { ...hide(reviewToken), action: "remove-comment" });
   assert.equal(state.writes.length, 0);
   assert.equal(state.sign, 0);
+});
+
+test("only an explicit post review can sign exact legacy photo paths belonging to its album", async t => {
+  const state = services(t, "/test/moderation-legacy");
+  const first = { type: "IMAGE", mediaId: "m_photo", position: 0, processedKey: "posts/processed/owner/one/0-m_photo.jpg" };
+  const second = { type: "IMAGE", mediaId: "m_other", position: 1, processedKey: "posts/processed/owner/one/1-m_other.jpg" };
+  state.target.media = [first, second];
+  for (const target of ["preview", undefined]) {
+    Object.assign(state.report, { target });
+    const source = await selectReport();
+    const text = await call(review, 200, source);
+    assert.equal(text.canShowMedia, false);
+    assert.equal(text.caption, undefined);
+    await call(review, 409, { ...source, includeMedia: true });
+  }
+  state.report.target = "post";
+  const source = await selectReport();
+  const media = () => call(review, 200, { ...source, includeMedia: true });
+  for (const processedKey of [
+    "posts/processed/another/one/1-m_other.jpg", "posts/processed/owner/two/1-m_other.jpg",
+    "posts/processed/owner/one/1-m_photo.jpg", "posts/processed/owner/one/0-m_other.jpg",
+    "posts/processed/owner/one/1-m_other-preview.webp", "posts/processed/owner/one/1-m_other.jpg/extra",
+    "posts/original/owner/one/1-m_other.jpg"
+  ]) {
+    state.target.media = [first, { ...second, processedKey }];
+    assert.deepEqual((await media()).media, []);
+  }
+  assert.equal(state.sign, 0);
+  state.target.media = [first, second];
+  const result = await media();
+  assert.equal(state.sign, 1);
+  assert.deepEqual(result.media.map(({ url }: { url: string }) => new URL(url).pathname),
+    ["/" + first.processedKey, "/" + second.processedKey]);
+  // A stale inspection of the old output cannot authorize a replacement.
+  state.target.media = [first];
+  await call(decide, 409, hide(result.reviewToken));
+  assert.equal(state.writes.length, 0);
 });
 
 test("media signing only covers the reported output and expires within five minutes", async t => {

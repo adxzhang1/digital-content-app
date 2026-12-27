@@ -21,10 +21,14 @@ export function reviewAssets(post: Post) {
         thumbnailKey: item.thumbnailKey === base + "/thumbnail.0000000.jpg" ? item.thumbnailKey : undefined
       });
     } else if (item.type === "IMAGE" && typeof item.processedKey === "string") {
+      // Earlier image publications used the exact position-mediaId.jpg
+      // path beside the video's output directory, without a batch folder.
+      const legacy = item.processedKey === base + ".jpg";
       const prefix = "posts/processed/images-v2/" + path;
       const suffix = item.processedKey.slice(prefix.length);
-      if (!item.processedKey.startsWith(prefix) || !/^[A-Za-z0-9_-]+\/[0-9]\.jpg$/.test(suffix) ||
-          !suffix.endsWith("/" + position + ".jpg")) return [];
+      const batch = item.processedKey.startsWith(prefix) && /^[A-Za-z0-9_-]+\/[0-9]\.jpg$/.test(suffix) &&
+        suffix.endsWith("/" + position + ".jpg");
+      if (!legacy && !batch) return [];
       output.push({ ...media, type: "IMAGE" as const, processedKey: item.processedKey });
     } else return [];
   }
