@@ -14,6 +14,7 @@ async function services(page: Page, baseURL?: string) {
     uploaded: 0,
     failUpload: false,
     failSubmit: false,
+    queueError: "" as "" | "QUEUE_UNAVAILABLE" | "QUEUE_RETRY_LATER",
     alreadySubmitted: false,
     failLibrary: false,
     submissions: [] as string[],
@@ -87,6 +88,7 @@ async function services(page: Page, baseURL?: string) {
         });
       case "/posts":
         state.submissions.push(request.postData() ?? "");
+        if (state.queueError) return send({ code: state.queueError }, state.queueError === "QUEUE_UNAVAILABLE" ? 503 : 429);
         if (state.failSubmit) return send({}, 503);
         state.visibility = request.postDataJSON().visibility;
         state.caption = request.postDataJSON().caption;
@@ -551,6 +553,41 @@ test("a reservation already finalized in another tab is reconciled before allowi
   await expect(page.getByText("No drafts yet")).toBeVisible();
   expect(state.uploaded).toBe(1);
   expect(state.submissions).toHaveLength(1);
+});
+
+test("a delayed publishing queue preserves the reservation and never resubmits without a click", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.queueError = "QUEUE_RETRY_LATER";
+  await page.clock.install();
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await dialog.getByRole("textbox").fill("Keep this reservation");
+  await dialog.getByRole("button", { name: "Publish", exact: true }).click();
+  const finish = dialog.getByRole("button", { name: "Finish publishing" });
+  await expect(dialog.getByRole("alert")).toContainText("10 seconds");
+  await expect(finish).toBeDisabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Post status", exact: true }).click();
+  await expect(finish).toBeDisabled();
+  await page.clock.fastForward(11_000);
+  await expect(finish).toBeEnabled();
+  expect(state.submissions).toHaveLength(1);
+  state.queueError = "QUEUE_UNAVAILABLE";
+  await finish.click();
+  await expect(dialog.getByRole("alert")).toContainText("Publishing is delayed");
+  await expect(finish).toBeDisabled();
+  state.queueError = "";
+  await page.clock.fastForward(11_000);
+  await expect(finish).toBeEnabled();
+  expect(state.submissions).toHaveLength(2);
+  await finish.click();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
+  expect(state.submissions).toHaveLength(3);
+  expect(new Set(state.submissions).size).toBe(1);
+  expect(state.uploaded).toBe(1);
+  expect(state.caption).toBe("Keep this reservation");
 });
 
 test("a confirmed deletion stays removed if the follow-up library request fails", async ({ page, baseURL }) => {

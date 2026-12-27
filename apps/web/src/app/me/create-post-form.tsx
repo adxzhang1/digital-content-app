@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Crown, Globe, LockKeyhole, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
-  createPost, createPostUpload, PostRejectedError, submissionFor, uploadFile,
+  createPost, createPostUpload, PostRejectedError, PublishingDelayedError, submissionFor, uploadFile,
 } from "@/features/create-post/create-post-api";
 import { draftsKey, saveDraft, setSubmission, type Draft } from "@/features/create-post/drafts";
 import { mediaError, uploadInBatches } from "@/features/create-post/media";
@@ -201,6 +201,10 @@ function Editor({
       try {
         await createPost(publication);
       } catch (error) {
+        if (error instanceof PublishingDelayedError) {
+          pending.retryAt = error.retryAt;
+          storePending(profileId, pending);
+        }
         // An interrupted request may already have committed. Poll the exact
         // post ID before allowing a second upload unless rejection is certain.
         if (error instanceof PostRejectedError) {

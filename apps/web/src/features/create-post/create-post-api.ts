@@ -171,10 +171,15 @@ export async function createPost({
   });
   const data = (await response.json()) as {
     post?: unknown;
+    code?: string;
     message?: string;
   };
 
   if (!response.ok || !data.post) {
+    if ((response.status === 503 && data.code === "QUEUE_UNAVAILABLE") ||
+      (response.status === 429 && data.code === "QUEUE_RETRY_LATER")) {
+      throw new PublishingDelayedError();
+    }
     // A 409 can mean a second tab already finalized this reservation.
     // Check its status before offering a fresh upload, just as for a timeout.
     if (response.status >= 400 && response.status < 500 && ![408, 409].includes(response.status)) {
@@ -206,6 +211,9 @@ export async function getPostStatus(
 
 export class MissingPostError extends Error {}
 export class PostRejectedError extends Error {}
+export class PublishingDelayedError extends Error {
+  readonly retryAt = Date.now() + 10_000;
+}
 
 export async function updatePostText(
   username: string, postId: string, changes: { caption?: string; publicPreview?: string },

@@ -1,14 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { createPost, getPostStatus, insightsKey, MissingPostError, type Publication } from "@/features/create-post/create-post-api";
+import {
+  createPost, getPostStatus, insightsKey, MissingPostError, PublishingDelayedError, type Publication,
+} from "@/features/create-post/create-post-api";
 import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
 import { Modal } from "../modal";
 import styles from "./create-post.module.css";
 
-export type PendingPost = { postId: string; draftId?: string; recovery?: boolean; retry?: Publication };
+export type PendingPost = {
+  postId: string;
+  draftId?: string;
+  recovery?: boolean;
+  retry?: Publication;
+  retryAt?: number;
+};
 
 export function readPending(profileId: string): PendingPost | null {
   try {
@@ -17,7 +25,8 @@ export function readPending(profileId: string): PendingPost | null {
     if (/^post_[a-zA-Z0-9_-]+$/.test(value)) return { postId: value };
     const pending = JSON.parse(value);
     if (typeof pending?.postId === "string" && /^post_[a-zA-Z0-9_-]+$/.test(pending.postId)) {
-      return { postId: pending.postId, draftId: pending.draftId, recovery: pending.recovery };
+      const { postId, draftId, recovery, retryAt } = pending;
+      return { postId, draftId, recovery, retryAt: Number.isFinite(retryAt) ? retryAt : undefined };
     }
   } catch {
     // Storage can be disabled.
@@ -31,7 +40,8 @@ export function storePending(profileId: string, pending: PendingPost | null) {
     // The opt-out path is memory-only. Never serialize a caption, preview,
     // or upload metadata into session storage, even on a shared device.
     if (pending?.recovery) {
-      sessionStorage.setItem(key, JSON.stringify({ postId: pending.postId, draftId: pending.draftId, recovery: true }));
+      const { postId, draftId, retryAt } = pending;
+      sessionStorage.setItem(key, JSON.stringify({ postId, draftId, recovery: true, retryAt }));
     } else sessionStorage.removeItem(key);
   } catch {
     // Tracking still works until the tab is reloaded.
@@ -55,9 +65,19 @@ const maxChecks = 60;
 export function PendingView({
   profileId, username, pending, setPending, open, onOpen, onClose, onPublished, onSaved,
 }: Props) {
-  const { postId, draftId } = pending;
+  const { postId, draftId, retryAt } = pending;
   const client = useQueryClient();
   const [cleanupError, setCleanupError] = useState(false);
+  const [elapsed, setElapsed] = useState<number>();
+  const waiting = retryAt !== undefined && elapsed !== retryAt;
+  useEffect(() => {
+    if (retryAt === undefined) return;
+    // Release the button, never resubmit on a timer. Bound the wait even if
+    // the device clock changed between a failed handoff and this reload.
+    const delay = Math.min(10_000, Math.max(0, retryAt - Date.now()));
+    const timer = window.setTimeout(() => setElapsed(retryAt), delay);
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
   const queryKey = ["processing", profileId, postId];
   const status = useQuery({
     queryKey,
@@ -79,6 +99,8 @@ export function PendingView({
 
   const resume = useMutation({
     networkMode: "always",
+    retry: false,
+    gcTime: 0,
     mutationFn: async () => {
       if (!uploading) throw new Error("Check post status again.");
       if (pending.retry) return createPost(pending.retry);
@@ -91,6 +113,12 @@ export function PendingView({
         ...draft.submission, profileId, caption: draft.caption.trim(), visibility: draft.visibility,
         publicPreview: draft.publicPreview,
       });
+    },
+    onError: error => {
+      if (!(error instanceof PublishingDelayedError)) return;
+      const next = { ...pending, retryAt: error.retryAt };
+      storePending(profileId, next);
+      setPending(next);
     },
     onSettled: () => status.refetch(),
   });
@@ -167,11 +195,15 @@ export function PendingView({
             <>
               {uploading && (pending.recovery || pending.retry) ? (
                 <>
-                  <p>Finish this post with the files you already uploaded.</p>
-                  <button className={styles.primary} disabled={busy} onClick={() => resume.mutate()}>
+                  {waiting ? (
+                    <p role="alert">Publishing is delayed. Your files are uploaded. Wait about 10 seconds, then choose Finish publishing.</p>
+                  ) : (
+                    <p>Finish this post with the files you already uploaded.</p>
+                  )}
+                  <button className={styles.primary} disabled={busy || waiting} onClick={() => resume.mutate()}>
                     {resume.isPending ? "Publishing…" : "Finish publishing"}
                   </button>
-                  {resume.isError && (
+                  {resume.isError && !(resume.error instanceof PublishingDelayedError) && (
                     <p role="alert">
                       {resume.error instanceof TypeError ? "Check your connection and retry." : resume.error.message}
                       {pending.recovery && " If the upload expired, stop tracking and reopen your draft."}
