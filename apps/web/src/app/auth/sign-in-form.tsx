@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, LockKeyhole, MailCheck, UserRoundPlus } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { authMessage } from "@/features/auth/flow";
 import {
   createFirebaseUser,
@@ -50,7 +50,6 @@ export function SignInForm({ signup }: { signup: boolean }) {
 
   const login = mode === "login";
   const creating = mode === "signup";
-  const Icon = creating ? UserRoundPlus : mode === "sent" ? MailCheck : LockKeyhole;
   const action = login
     ? "Sign in"
     : creating
@@ -58,8 +57,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
       : "Send reset link";
   return (
     <>
-      <div className={styles.badge}><Icon aria-hidden size={22} /></div>
-      <h1>
+      <h1 aria-live="polite">
         {login
           ? "Welcome back"
           : creating
@@ -70,7 +68,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
       </h1>
       <p>
         {login ? (
-          "Sign in to Orbit to follow creators and unlock exclusive posts."
+          "Sign in to see new work from the creators you follow and revisit your saved posts."
         ) : creating ? (
           "Start with your email. Next, choose your username."
         ) : mode === "sent" ? (
@@ -83,7 +81,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
         )}
       </p>
       {mode !== "sent" && (
-        <form onSubmit={submit}>
+        <form onSubmit={submit} method="post">
           <label>
             Email address
             <input
@@ -109,6 +107,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
                   name="password"
                   required
                   minLength={creating ? 8 : undefined}
+                  aria-describedby={creating ? "password-tip" : undefined}
                   autoComplete={creating ? "new-password" : "current-password"}
                   disabled={pending}
                 />
@@ -122,7 +121,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
                 </button>
               </div>
               {creating ? (
-                <small>Use at least 8 characters.</small>
+                <small id="password-tip">Use at least 8 characters.</small>
               ) : (
                 <button
                   className={styles.forgot}

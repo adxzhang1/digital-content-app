@@ -64,6 +64,7 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
             autoCapitalize="none"
             spellCheck={false}
             autoComplete="username"
+            aria-describedby="username-tip"
             required
             value={username}
             disabled={pending}
@@ -72,7 +73,7 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
             }
           />
         </label>
-        <small>
+        <small id="username-tip">
           Choose a permanent username with 4–32 letters, numbers or hyphens.
         </small>
         {error && <p role="alert">{error}</p>}

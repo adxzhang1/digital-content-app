@@ -1,47 +1,65 @@
 .page {
-  min-height: 96svh;
+  margin-inline: auto;
+  width: min(100%, 1040px);
+  min-height: calc(100svh - var(--masthead) - var(--bottom-nav));
+  padding: 48px 36px;
   display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 12px;
-  padding: 40px 16px;
-  background: radial-gradient(
-    ellipse at top,
-    color-mix(in srgb, var(--accent) 12%, transparent),
-    transparent 65%
-  );
-}
-.home,
-.badge {
-  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 408px);
+  gap: clamp(64px, 10vw, 144px);
 }
-.badge {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
-  width: 46px;
-  height: 46px;
-  border-radius: 15px;
-  margin-bottom: 4px;
+.print {
+  position: relative;
+  width: min(100%, 385px);
+  margin-inline: auto;
 }
-.home {
-  font-size: 0.9rem;
+.print img {
+  object-fit: cover;
+  display: block;
+  border: 8px solid var(--surface);
+  box-shadow: 0 2px 4px #241d3214, 0 12px 26px #241d3212;
+}
+.print img:first-child {
+  width: 96%;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  transform: rotate(-4deg);
+}
+.print img:nth-child(2) {
+  position: absolute;
+  bottom: 7%;
+  right: -9%;
+  width: 42%;
+  height: auto;
+  aspect-ratio: 1;
+  transform: rotate(8deg);
+  border-width: 6px;
+}
+.print figcaption {
+  display: grid;
+  margin: 26px 0 0 6%;
+  gap: 3px;
+  font-size: 0.84rem;
   color: var(--text-muted);
-  min-height: 44px;
 }
+.print span {
+  font: 500 1.35rem/1.2 var(--font-display);
+  letter-spacing: -0.035em;
+  color: var(--foreground);
+}
+.print a {
+  width: fit-content;
+  padding-block: 6px;
+  margin-block: -6px;
+}
+.print a:hover,
 .home:hover {
   color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .panel {
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  border: 1px solid var(--border);
-  width: min(100%, 440px);
   min-width: 0;
-  padding: clamp(22px, 5vw, 38px);
-  border-radius: 24px;
 }
 .flow,
 .flow form,
@@ -56,23 +74,26 @@
   overflow-wrap: anywhere;
 }
 .flow h1 {
-  font-size: 1.85rem;
-  line-height: 1.12;
-  letter-spacing: -0.05em;
+  font-family: var(--font-display);
+  font-size: clamp(2.25rem, 4.4vw, 3.25rem);
+  font-weight: 550;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
 }
 .flow p,
 .flow small {
   color: var(--text-muted);
-  line-height: 1.5;
-  font-size: 0.94rem;
+  line-height: 1.55;
+  font-size: 0.96rem;
 }
 .flow small {
   font-size: 0.85rem;
   margin-top: -10px;
 }
 .flow form {
-  margin-top: 10px;
-  gap: 18px;
+  margin-top: 12px;
+  gap: 20px;
 }
 .flow label {
   font-weight: 600;
@@ -80,15 +101,19 @@
 }
 .flow input {
   border: 1px solid var(--border);
-  background: var(--background);
+  background: var(--surface);
   color: var(--foreground);
   font-size: 1rem;
   font-weight: 400;
-  border-radius: 11px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 12px 14px;
   width: 100%;
   min-width: 0;
-  height: 48px;
+  height: 50px;
+  scroll-margin-block: 96px;
+}
+.flow input::placeholder {
+  color: var(--text-muted);
 }
 .flow input:focus {
   outline: none;
@@ -96,67 +121,115 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 .flow button {
-  cursor: pointer;
   color: var(--accent);
   background: none;
   border: none;
-  font-weight: 650;
+  font-weight: 620;
   font-size: 0.9rem;
+  min-height: 44px;
 }
 .flow button:hover:not(:disabled) {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .flow button:disabled {
-  opacity: 0.6;
+  opacity: 0.65;
   cursor: wait;
 }
 .flow button[type="submit"],
 .flow .primary {
   background: var(--accent);
-  color: #16060d;
-  border-radius: 24px;
-  font-weight: 750;
-  min-height: 48px;
+  color: var(--accent-foreground);
+  border-radius: 99px;
+  min-height: 50px;
   font-size: 1rem;
+}
+.flow button:is([type="submit"], .primary):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, var(--foreground));
   text-decoration: none;
 }
 .password {
   position: relative;
 }
 .password input {
-  padding-right: 48px;
+  padding-right: 50px;
 }
 .password button {
   display: grid;
   place-items: center;
   color: var(--text-muted);
   position: absolute;
-  width: 48px;
+  width: 50px;
   right: 0;
   bottom: 0;
-  height: 48px;
+  height: 50px;
 }
 .forgot {
   justify-self: end;
-  min-height: 40px;
-  margin-block: -12px;
+  margin-block: -14px -10px;
 }
 .switch {
   text-align: center;
-  margin-top: 8px;
+}
+.home {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
-  padding-top: 20px;
+  color: var(--text-muted);
+  min-height: 52px;
+  font-size: 0.88rem;
 }
 .flow [role="alert"] {
   color: var(--danger);
 }
-@media (max-width: 760px) {
+@media (max-width: 800px) {
   .page {
-    min-height: calc(100svh - 85px);
-    padding-block: 24px;
+    width: min(100%, 460px);
+    padding: 28px 24px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 26px;
   }
-  .panel {
-    width: min(100%, 408px);
-    padding: 24px 20px;
+  .print {
+    display: flex;
+    align-items: center;
+    margin: 0;
+  }
+  .print img:first-child {
+    width: 68px;
+    border-width: 3px;
+  }
+  .print img:nth-child(2) {
+    width: 52px;
+    right: auto;
+    left: 51px;
+    border-width: 3px;
+    bottom: 2px;
+  }
+  .print figcaption {
+    margin: 0 0 0 54px;
+    font-size: 0.78rem;
+  }
+  .print span {
+    font-size: 1.1rem;
+  }
+  .flow {
+    gap: 10px;
+  }
+  .flow form {
+    gap: 16px;
+  }
+  .home {
+    margin-top: 5px;
+    padding-top: 10px;
+  }
+}
+@media (max-width: 800px) and (max-height: 750px) {
+  .print {
+    display: none;
   }
 }

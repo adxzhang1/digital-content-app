@@ -1,8 +1,205 @@
-.page { max-width: 740px; margin: auto; padding: calc(45px + env(safe-area-inset-top)) 24px 80px; }
-.page h1 { font-size: clamp(36px, 5vw, 53px); letter-spacing: -.06em; }
-.page h2, .page h3 { display: flex; align-items: center; gap: 11px; margin-bottom: 7px; letter-spacing: -.035em; }
-.page h3 { font-size: 17px; margin-top: 25px; }
-.page svg { color: var(--accent); width: 21px; }
-.page p { color: #c5c5ce; line-height: 1.65; margin-top: 12px; }
-.page section { border-top: 1px solid var(--border); margin-top: 30px; padding-top: 29px; }
-.page nav { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 24px; color: var(--accent); font-weight: 620; }
+.page {
+  max-width: 1056px;
+  margin: 0 auto;
+  padding: clamp(48px, 6vw, 92px) 32px 80px;
+}
+.page h1,
+.page h2 {
+  font-family: var(--font-display);
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.page h1 {
+  font-size: clamp(3.1rem, 6vw, 5rem);
+}
+.intro {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  align-items: center;
+  gap: 7%;
+  padding-bottom: clamp(32px, 5vw, 64px);
+  border-bottom: 1px solid var(--border);
+}
+.intro p {
+  margin-top: 16px;
+  font-size: clamp(1.05rem, 1.5vw, 1.2rem);
+  color: var(--text-muted);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.actions {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font-size: 0.935rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.actions a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.photos {
+  display: flex;
+  justify-content: center;
+  padding-inline: 6%;
+}
+.photos img {
+  display: block;
+  width: 45%;
+  height: auto;
+  object-fit: cover;
+  aspect-ratio: 3 / 4;
+  border: 5px solid var(--surface);
+  box-shadow: 0 2px 4px #241d3214, 0 12px 26px #241d3212;
+}
+.photos img:first-child {
+  transform: rotate(-12deg);
+}
+.photos img:nth-child(2) {
+  z-index: 1;
+  margin-inline: -16%;
+  transform: translateY(-12%);
+}
+.photos img:last-child {
+  transform: rotate(12deg);
+}
+.guide {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 640px);
+  gap: 6%;
+  padding-top: 44px;
+}
+.guide nav {
+  align-self: start;
+  position: sticky;
+  top: calc(var(--masthead) + 32px);
+}
+.guide nav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 0.915rem;
+  font-weight: 500;
+}
+.guide nav span {
+  font-size: 0.77rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.guide nav a:hover {
+  color: var(--accent);
+}
+.guide section {
+  scroll-margin-top: calc(var(--masthead) + 22px);
+}
+.guide section + section {
+  margin-top: 40px;
+  padding-top: 40px;
+  border-top: 1px solid var(--border);
+}
+.guide h2 {
+  font-size: clamp(2rem, 3.2vw, 2.6rem);
+}
+.guide h3 {
+  font-size: 1.06rem;
+  font-weight: 620;
+  margin-top: 24px;
+}
+.guide p,
+.guide dd {
+  color: var(--text-muted);
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+.guide p {
+  margin-top: 14px;
+}
+.guide h3 + p {
+  margin-top: 6px;
+}
+.guide strong {
+  color: var(--foreground);
+  font-weight: 610;
+}
+.guide p a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.guide dl {
+  margin-block: 22px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 16px 22px;
+  line-height: 1.7;
+}
+.guide dt {
+  font-weight: 620;
+}
+@media (max-width: 800px) {
+  .page {
+    max-width: 680px;
+    padding: 32px 22px 56px;
+  }
+  .intro,
+  .guide {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .intro {
+    padding-bottom: 22px;
+  }
+  .photos {
+    grid-row: 1;
+    width: 146px;
+    padding-inline: 10px;
+    margin: 8px 0 0 5px;
+  }
+  .photos img {
+    border-width: 3px;
+  }
+  .actions {
+    column-gap: 16px;
+  }
+  .actions a {
+    font-size: 0.88rem;
+  }
+  .guide {
+    padding-top: 14px;
+  }
+  .guide nav {
+    position: static;
+    display: flex;
+    gap: 0 18px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 14px;
+  }
+  .guide nav a {
+    font-size: 0.87rem;
+    gap: 6px;
+  }
+  .guide section + section {
+    margin-top: 28px;
+    padding-top: 28px;
+  }
+}
+@media (max-width: 540px) {
+  .guide dl {
+    display: block;
+  }
+  .guide dt {
+    margin-top: 14px;
+  }
+}
