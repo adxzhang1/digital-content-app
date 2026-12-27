@@ -475,3 +475,23 @@
   .tabs button { font-size: .8rem; }
   .links { column-gap: 9px; }
 }
+@media (min-width: 540px) and (max-height: 520px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1fr) 34%;
+    max-width: 900px;
+    padding-block: 12px 20px;
+    gap: 18px;
+  }
+  .intro .title { font-size: clamp(2.2rem, 5.3vw, 3rem); margin: 8px 0 14px; }
+  .intro .title span { display: inline-block; }
+  .intro p, .intro li { font-size: .875rem; line-height: 1.4; }
+  .intro ul { margin: 12px 0 16px; gap: 6px; }
+  .intro .actions a { min-height: 44px; padding-inline: 14px; }
+  .showcase { max-width: min(29vw, 55svh); }
+}
+@media (min-width: 540px) and (max-height: 350px) {
+  .welcome { padding-block: 8px 12px; }
+  .intro .title { margin-top: 0; }
+  .eyebrow { display: none; }
+  .showcase { max-width: min(30vw, 52svh); }
+}
