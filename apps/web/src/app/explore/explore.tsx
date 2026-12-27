@@ -24,10 +24,12 @@ const gallery = [
 function Artwork({ post, eager = false }: { post: FeedPost; eager?: boolean }) {
   const [error, setError] = useState(false);
   const first = post.media[0];
+  const portrait = !post.postId.startsWith("orbit-") && first?.width > 0 && first.height > first.width;
   return (
     <span className={styles.artwork} aria-hidden>
       {first?.url && !error && !post.locked
-        ? <Image unoptimized fill alt="" src={first.url} loading={eager ? "eager" : "lazy"} onError={() => setError(true)} />
+        ? <Image unoptimized fill alt="" src={first.url} data-portrait={portrait || undefined}
+            loading={eager ? "eager" : "lazy"} onError={() => setError(true)} />
         : <span className={styles.restricted}>{post.locked ? <LockKeyhole /> : <Images />}</span>}
       {!post.locked && (post.mediaCount > 1 || first?.type === "VIDEO") && (
         <span className={styles.type}>

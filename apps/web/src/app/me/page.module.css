@@ -129,7 +129,14 @@
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
-.details a svg { vertical-align: middle; }
+.details > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 32px;
+}
+.details > a svg { flex: none; }
 .details button {
   color: var(--accent);
   background: transparent;

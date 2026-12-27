@@ -157,6 +157,7 @@
 .grid[data-feature] .tile:first-child { grid-column: span 2; }
 .grid[data-feature] .tile:nth-child(-n + 3) .artwork { aspect-ratio: auto; height: 29cqi; }
 .grid[data-feature] .tile:first-child .artwork img { object-position: center; }
+.grid[data-feature] .tile:first-child .artwork img[data-portrait] { object-position: center 24%; }
 .grid[data-feature] .tile:first-child strong { font-size: clamp(27px, 2.58vw, 38px); line-height: 1.09; }
 .portfolio { max-width: 1050px; }
 .portfolio .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
