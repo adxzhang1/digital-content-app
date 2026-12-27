@@ -43,7 +43,7 @@ test("the deployed router maps dynamic pages and Next router payloads without re
 test("only public read routes and the signed webhook bypass Firebase", () => {
   const routes = resources("AWS::ApiGatewayV2::Route").map(item => item.Properties);
   const allowed = [
-    "GET /discover", "GET /health", "GET /profiles/{username}",
+    "GET /creators/search", "GET /discover", "GET /health", "GET /profiles/{username}",
     "GET /public/profiles/{username}/posts",
     "GET /public/profiles/{username}/posts/{postId}",
     "POST /billing/webhook"
@@ -54,6 +54,50 @@ test("only public read routes and the signed webhook bypass Firebase", () => {
     assert.equal(route.AuthorizationType, "CUSTOM", route.RouteKey);
   }
   assert.ok(resource("HttpApi/DefaultStage").Properties.DefaultRouteSettings.ThrottlingRateLimit > 0);
+});
+
+test("personal routes require Firebase and only the directory is publicly searchable", () => {
+  const routes = new Map(resources("AWS::ApiGatewayV2::Route")
+    .map(({ Properties: route }) => [route.RouteKey, route]));
+  for (const key of [
+    "GET /me/activity", "PUT /me/activity/read", "GET /me/insights",
+    "GET /me/orbits", "PUT /me/orbits/{orbitId}", "DELETE /me/orbits/{orbitId}"
+  ]) assert.equal(routes.get(key)?.AuthorizationType, "CUSTOM", key);
+  const search = resource("HttpApi/DefaultStage").Properties.RouteSettings["GET /creators/search"];
+  assert.equal(search.ThrottlingRateLimit, 10);
+  assert.equal(search.ThrottlingBurstLimit, 20);
+  assert.ok(!search.DetailedMetricsEnabled);
+
+  for (const [name, tables] of [
+    ["SearchCreators", ["PROFILES"]],
+    ["Activity", ["POSTS", "PROFILES", "SUBSCRIPTIONS"]],
+    ["GetInsights", ["POSTS"]],
+    ["Orbits", ["PROFILES", "USERS"]]
+  ]) {
+    const env = resource(name + "Handler").Properties.Environment.Variables;
+    assert.ok(env.MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME);
+    assert.deepEqual(Object.keys(env).filter(k => k.endsWith("_TABLE_NAME")).sort(),
+      tables.map(k => k + "_TABLE_NAME"), name);
+  }
+  const follow = resource("UpdateProfileSubscriptionHandler").Properties.Environment.Variables;
+  assert.ok(follow.POSTS_TABLE_NAME);
+  const activity = resource("ActivityHandler/ServiceRole/DefaultPolicy");
+  assert.match(JSON.stringify(activity.Properties), /dynamodb:ConditionCheckItem/);
+});
+
+test("private identity partitions cannot be read or changed by collection routes", () => {
+  for (const handler of ["GetFeed", "Orbits"]) {
+    const policy = resource(handler + "Handler/ServiceRole/DefaultPolicy").Properties.PolicyDocument;
+    const grants = policy.Statement.filter(item => JSON.stringify(item.Resource).includes("UsersTable"));
+    assert.equal(grants.length, 1);
+    const [grant] = grants;
+    assert.deepEqual(grant.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"], ["ORBITS#*"]);
+    assert.equal(grant.Condition.Null["dynamodb:LeadingKeys"], "false");
+    if (handler === "GetFeed") assert.equal(grant.Action, "dynamodb:GetItem");
+    else assert.deepEqual(grant.Action, [
+      "dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"
+    ]);
+  }
 });
 
 test("tables and private media survive a dev stack update or removal", () => {
@@ -85,6 +129,9 @@ test("feed uses an on-demand sparse index and handlers have no table scan permis
   }
   const posts = resource("PostsTable").Properties;
   assert.equal(posts.TimeToLiveSpecification.AttributeName, "expiresAt");
+  assert.deepEqual(resource("ProfilesTable").Properties.TimeToLiveSpecification, {
+    AttributeName: "uploadExpiresAt", Enabled: true
+  });
   const feed = posts.GlobalSecondaryIndexes.find(item => item.IndexName === "GSI2");
   assert.equal(feed.Projection.ProjectionType, "KEYS_ONLY");
   const policies = JSON.stringify(resources("AWS::IAM::Policy"));
@@ -97,6 +144,14 @@ test("feed uses an on-demand sparse index and handlers have no table scan permis
 test("default dev has no billing secret access, capped video uploads, and bounded queue retries", () => {
   assert.doesNotMatch(JSON.stringify(template), /stripe-config|STRIPE_MODE/);
   assert.equal(resource("CreatePostUploadHandler").Properties.Environment.Variables.VIDEO_UPLOADS_PER_DAY, "20");
+  for (const fn of ["CreatePostUploadHandler", "CreateProfilePictureUploadHandler"]) {
+    assert.equal(resource(fn).Properties.Environment.Variables.IMAGE_UPLOAD_MIB_PER_DAY, "1024");
+  }
+  const cleanup = resource("ProcessPostMediaHandler/ServiceRole/DefaultPolicy").Properties.PolicyDocument;
+  const outputGrants = cleanup.Statement.filter(item => JSON.stringify(item.Action).includes("s3:DeleteObject") &&
+    JSON.stringify(item.Resource).includes("posts/processed/"));
+  assert.equal(outputGrants.length, 1);
+  assert.match(JSON.stringify(outputGrants[0].Resource), /posts\/processed\/images-v2\/\*/);
   const queues = resources("AWS::SQS::Queue").filter(item => item.Properties.RedrivePolicy);
   assert.equal(queues.length, 2);
   for (const { Properties } of queues) {

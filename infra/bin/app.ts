@@ -19,6 +19,11 @@ const videoUploadsPerDay = Number(app.node.tryGetContext("videoUploadsPerDay") ?
 if (!Number.isSafeInteger(videoUploadsPerDay) || videoUploadsPerDay < 0) {
   throw new Error("videoUploadsPerDay must be a non-negative integer.");
 }
+const imageUploadMiBPerDay = Number(app.node.tryGetContext("imageUploadMiBPerDay") ?? 1024);
+if (!Number.isSafeInteger(imageUploadMiBPerDay) ||
+    imageUploadMiBPerDay < 0 || imageUploadMiBPerDay > 2 ** 31) {
+  throw new Error("imageUploadMiBPerDay must be an integer between 0 and 2147483648.");
+}
 
 const stackName = `DigitalContentApp-${stage}`;
 const deployProfile = process.env.DIGITAL_CONTENT_DEPLOY_PROFILE;
@@ -35,6 +40,7 @@ const stack = new ApplicationStack(app, stackName, {
   stage,
   stripeMode,
   videoUploadsPerDay,
+  imageUploadMiBPerDay,
   terminationProtection: stage === "prod",
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,

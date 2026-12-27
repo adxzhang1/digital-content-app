@@ -62,9 +62,10 @@ export interface ApplicationStackProps extends cdk.StackProps {
   stage: "dev" | "prod";
   stripeMode?: "test" | "live";
   videoUploadsPerDay: number;
+  imageUploadMiBPerDay: number;
 }
 
-type TableAccess = "read" | "write" | "readWrite" | "put" | "update";
+type TableAccess = "read" | "write" | "readWrite" | "put" | "update" | "batchGet";
 const read = ["dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query"];
 const write = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"];
 const tableActions: Record<TableAccess, string[]> = {
@@ -72,7 +73,8 @@ const tableActions: Record<TableAccess, string[]> = {
   write,
   readWrite: [...read, ...write],
   put: ["dynamodb:PutItem"],
-  update: ["dynamodb:UpdateItem"]
+  update: ["dynamodb:UpdateItem"],
+  batchGet: ["dynamodb:BatchGetItem"]
 };
 
 interface HandlerOptions {
@@ -139,7 +141,7 @@ export class ApplicationStack extends cdk.Stack {
     const tables = {
       posts,
       users: table("UsersTable"),
-      profiles: table("ProfilesTable"),
+      profiles: table("ProfilesTable", "uploadExpiresAt"),
       subscriptions: table("SubscriptionsTable")
     };
 
@@ -297,6 +299,10 @@ export class ApplicationStack extends cdk.Stack {
     mediaBucket.grantReadWrite(processPost, "posts/input-v2/*");
     mediaBucket.grantPut(processPost, "posts/processed/*");
     processPost.addToRolePolicy(new PolicyStatement({
+      actions: ["s3:DeleteObject"],
+      resources: [mediaBucket.arnForObjects("posts/processed/images-v2/*")]
+    }));
+    processPost.addToRolePolicy(new PolicyStatement({
       actions: ["mediaconvert:CreateJob", "mediaconvert:Probe"],
       resources: ["*"]
     }));
@@ -383,11 +389,18 @@ export class ApplicationStack extends cdk.Stack {
       ThrottlingBurstLimit: production ? 50 : 5,
       ThrottlingRateLimit: production ? 20 : 2
     };
-    const limitedPosts = [
-      "/posts/upload", "/me/profile-picture",
-      "/billing/connect", "/billing/checkout", "/billing/portal"
-    ];
-    stage.routeSettings = Object.fromEntries(limitedPosts.map(url => [`POST ${url}`, writeLimit]));
+    const routeLimits = {
+      "POST /posts/upload": writeLimit,
+      "POST /me/profile-picture": writeLimit,
+      "POST /billing/connect": writeLimit,
+      "POST /billing/checkout": writeLimit,
+      "POST /billing/portal": writeLimit,
+      "GET /creators/search": {
+        ThrottlingBurstLimit: production ? 200 : 20,
+        ThrottlingRateLimit: production ? 100 : 10
+      }
+    };
+    stage.routeSettings = routeLimits;
 
     const { GET, POST, PATCH, PUT, DELETE } = HttpMethod;
     const routes = (
@@ -406,7 +419,7 @@ export class ApplicationStack extends cdk.Stack {
           authorizer: endpoint.public ? undefined : firebase
         });
         // API Gateway validates that route-specific throttle targets exist.
-        if (limitedPosts.includes(endpoint.path) && endpoint.methods.includes(POST)) {
+        if (endpoint.methods.some(method => Object.hasOwn(routeLimits, `${method} ${endpoint.path}`))) {
           stage.node.addDependency(...created);
         }
       }
@@ -445,6 +458,9 @@ export class ApplicationStack extends cdk.Stack {
     ]);
     postUpload.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
     postUpload.addEnvironment("VIDEO_UPLOADS_PER_DAY", String(props.videoUploadsPerDay));
+    for (const fn of [postUpload, pictureUpload]) {
+      fn.addEnvironment("IMAGE_UPLOAD_MIB_PER_DAY", String(props.imageUploadMiBPerDay));
+    }
     mediaBucket.grantPut(postUpload, "posts/original-v2/*");
     const finalizePost = routes("FinalizePost", "finalize-post", {
       posts: "update", subscriptions: "read", signMedia: true
@@ -462,6 +478,12 @@ export class ApplicationStack extends cdk.Stack {
     routes("GetProfile", "get-profile", {
       profiles: "read", posts: "read", signMedia: true
     }, [{ methods: [GET], path: "/profiles/{username}", public: true }]);
+    routes("SearchCreators", "search-creators", { profiles: "read", signMedia: true }, [
+      { methods: [GET], path: "/creators/search", public: true }
+    ]);
+    routes("GetInsights", "get-insights", { posts: "read", signMedia: true }, [
+      { methods: [GET], path: "/me/insights" }
+    ]);
     routes("GetProfilePosts", "get-profile-posts", readFeed, [
       { methods: [GET], path: profilePosts },
       { methods: [GET], path: `/public${profilePosts}`, public: true }
@@ -470,10 +492,29 @@ export class ApplicationStack extends cdk.Stack {
       { methods: [GET], path: postDetail },
       { methods: [GET], path: `/public${postDetail}`, public: true }
     ]);
-    routes("GetFeed", "get-feed", readFeed, [
+    const feed = routes("GetFeed", "get-feed", readFeed, [
       { methods: [GET], path: "/discover", public: true },
       { methods: [GET], path: "/feed" }
     ]);
+    const orbits = routes("Orbits", "orbits", { profiles: "batchGet", signMedia: true }, [
+      { methods: [GET], path: "/me/orbits" },
+      { methods: [PUT, DELETE], path: "/me/orbits/{orbitId}" }
+    ]);
+    // Orbits share UsersTable with private Firebase identity records. Neither
+    // the editor nor the public discovery Lambda needs access to those records.
+    for (const fn of [feed, orbits]) {
+      fn.addEnvironment("USERS_TABLE_NAME", tables.users.tableName);
+      fn.addToRolePolicy(new PolicyStatement({
+        actions: fn === feed
+          ? ["dynamodb:GetItem"]
+          : ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+        resources: [tables.users.tableArn],
+        conditions: {
+          "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["ORBITS#*"] },
+          Null: { "dynamodb:LeadingKeys": "false" }
+        }
+      }));
+    }
     routes("UpdatePost", "update-post", { profiles: "read", posts: "update" }, [
       { methods: [PATCH], path: postDetail }
     ]);
@@ -497,13 +538,18 @@ export class ApplicationStack extends cdk.Stack {
       { methods: [GET, POST], path: "/posts/{postId}/comments" },
       { methods: [DELETE], path: "/posts/{postId}/comments/{commentId}" }
     ]);
+    const activity = routes("Activity", "activity", { ...readFeed, posts: "readWrite" }, [
+      { methods: [GET], path: "/me/activity" },
+      { methods: [PUT], path: "/me/activity/read" }
+    ]);
+    tables.posts.grant(activity, "dynamodb:ConditionCheckItem");
 
     const subscription = "/subscriptions/profile/{profileId}";
     routes("GetProfileSubscription", "get-profile-subscription", {
       profiles: "read", subscriptions: "read"
     }, [{ methods: [GET], path: subscription }]);
     routes("UpdateProfileSubscription", "update-profile-subscription", {
-      profiles: "read", subscriptions: "readWrite"
+      profiles: "read", subscriptions: "readWrite", posts: "write"
     }, [{ methods: [PUT, DELETE], path: subscription }]);
     routes("GetSubscriptions", "get-subscriptions", {
       profiles: "read", subscriptions: "read", signMedia: true
