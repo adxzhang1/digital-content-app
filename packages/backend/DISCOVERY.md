@@ -49,3 +49,61 @@ lower bounds. They are unsuitable for payout calculations.
 Run `node --import tsx --test packages/backend/src/{lib,handlers}/*.test.ts`
 from the repository root. Feed tests stub AWS calls and exercise signing with
 an ephemeral key. They do not simulate production load.
+
+## Local performance regression check
+
+Run from the repository root after installing dependencies. The script calls
+the feed handler in process. Both DynamoDB and Parameter Store clients are
+intercepted locally. It needs no credentials, sends no network requests and
+does not deploy anything.
+
+```sh
+node_modules/.bin/tsc -p packages/backend/scripts
+node --import tsx packages/backend/scripts/benchmark-discovery.ts
+```
+
+An optional final argument sets the measured page count per mode, from 20
+through 1,000. The default of 72 traverses the entire synthetic Following
+feed once. Longer runs restart that feed after its last cursor.
+
+The fixture represents 100,000 profiles with 12 posts each. It stores
+1.2 million ordered ranks across the four discovery shards. It generates
+the profile indexes and matching rows on demand. Half of posts are public,
+one quarter require following and one quarter require membership. Half
+are single images, one quarter are three-image sets and one quarter are
+videos with HLS and a poster. The viewer follows 48 creators and holds six
+memberships. The simulation reverses each batch of records before returning it.
+
+The script checks every post's expected position, audience, caption, media,
+like and bookmark state, and checks signed links and cursor exhaustion. It
+fails on unexpected database operations, missing strong batch reads or pages
+exceeding the expected query, row, batch and key limits. It uses a temporary
+RSA key and the application's real media signing code.
+
+### Reference run
+
+These results came from Node 24.17.0 on macOS arm64, with eight warm-up pages
+then 72 measured pages per mode and eight posts per page. Counts are averages
+per page. Batch keys include misses.
+
+| Mode | Pages/s | p50 ms | p95 ms | Query calls | Query rows | BatchGet calls | Batch keys | Signed URLs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public discovery | 122.8 | 8.12 | 8.64 | 4 | 36 | 2 | 16 | 15 |
+| Signed-in discovery | 113.8 | 8.33 | 11.69 | 4 | 36 | 3 | 38 | 15.5 |
+| Following | 88.2 | 11.28 | 12.12 | 13 | 83.19 | 2.83 | 38 | 21 |
+
+Following makes one follow-list query plus twelve creator queries per page
+in this fixture. It also signs more URLs because the viewer has access to
+more creators. A 216-page repeat passed the same correctness and read limits.
+Use the read limits as regression signals. Local CPU timings vary across runs.
+
+Timings cover a single sequential caller, including the in-memory lookups,
+signing and JSON serialization. Pages per second divides measured pages by
+summed handler time. Percentiles use nearest rank. Fixture setup, caller-side
+validation, cold starts, Lambda CPU limits, network time, authorization,
+media transfer, index lag, retries, concurrent viewers and traffic skew
+are excluded. The data volume describes synthetic records. Logical reads
+cannot establish DynamoDB capacity or cost. For sizing,
+measure consumed capacity with representative item sizes and compare endpoint
+latency, throttles and concurrent executions in a separately budgeted
+staging load test before increasing production traffic.
