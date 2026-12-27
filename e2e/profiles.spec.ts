@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 const profile = {
@@ -37,7 +37,7 @@ const posts = Array.from({ length: 12 }, (_, index) => {
 async function mockProfile(page: Page) {
   const details: string[] = [];
   await page.route("**/profiles/**", async route => {
-    if (route.request().resourceType() !== "fetch") return route.continue();
+    if (route.request().resourceType() !== "fetch") return route.fallback();
     const url = new URL(route.request().url());
     const headers = { "Access-Control-Allow-Origin": "*" };
     if (url.pathname.endsWith("/profiles/mira")) {

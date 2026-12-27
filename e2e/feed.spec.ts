@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./local-test";
 
 const hero = {
   postId: "post_1", profileId: "p_test", caption: "A new post", mediaCount: 1,
@@ -23,6 +23,12 @@ async function mockDiscovery(page: Page, empty = false) {
 }
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/public/profiles/test-gallery/posts/post_1", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { post: hero },
+  }));
+});
 
 test("photo sets have keyboard navigation, position feedback and a stable selection on rotation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -90,6 +96,30 @@ test("an empty cursor page advances on request", async ({ page }) => {
   await page.getByRole("button", { name: "Load more posts" }).click();
   await expect(page.getByRole("article").first()).toContainText(hero.caption);
   expect(reads).toEqual(["", "next"]);
+});
+
+test("an in-flight scroll settles on a whole card when the leading post disappears", async ({ page }) => {
+  await mockDiscovery(page);
+  let release!: () => void;
+  const removed = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/public/profiles/test-gallery/posts/post_1", async route => {
+    await removed;
+    await route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json: {} });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("article").first()).toContainText(hero.caption);
+  await expect(page.getByRole("button", { name: "Next post" })).toBeEnabled();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => {
+    const viewer = document.querySelector("article")?.parentElement?.parentElement;
+    return viewer && viewer.scrollTop > 3;
+  });
+  release();
+  await expect(page.getByText(hero.caption)).toHaveCount(0);
+  const active = page.getByRole("article").first();
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(page.getByRole("progressbar", { name: "Post position", includeHidden: true }))
+    .toHaveAttribute("max", "15");
 });
 
 test("a topic and the mobile creator search work during paging", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 test.use({ serviceWorkers: "block" });

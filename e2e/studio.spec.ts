@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 import type { Insights } from "../apps/web/src/features/create-post/insights";
 

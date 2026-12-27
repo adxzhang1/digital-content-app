@@ -83,10 +83,17 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
   const previousOrder = useRef<string[]>([]);
   useLayoutEffect(() => {
     const element = viewer.current;
-    if (element && previousOrder.current[index] !== posts[index]?.postId) {
-      element.scrollTop = element.clientHeight * index;
-    }
+    const previous = previousOrder.current;
     previousOrder.current = posts.map(post => post.postId);
+    if (!element || previous[index] === posts[index]?.postId) return;
+    const anchor = () => element.scrollTo({ top: element.clientHeight * index, behavior: "instant" });
+    anchor();
+    // Removing the snap target mid-animation can leave one compositor frame
+    // pending. Reconcile it after layout, only when replacing existing cards.
+    if (previous.length) {
+      const frame = requestAnimationFrame(anchor);
+      return () => cancelAnimationFrame(frame);
+    }
   }, [posts, index]);
 
   // Safari can resize the scrollport before finishing a swipe or updating

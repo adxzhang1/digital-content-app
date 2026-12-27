@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./local-test";
 
 const aria = { profileId: "p_aria", username: "aria", displayName: "Aria Kim", bio: "Photographer" };
 const arlo = { profileId: "p_arlo", username: "arlo", displayName: "Arlo Ray", bio: "" };

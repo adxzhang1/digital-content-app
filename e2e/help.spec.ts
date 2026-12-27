@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./local-test";
 import type { Category, Submission, SupportCase } from "../apps/web/src/features/support/support-api";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 

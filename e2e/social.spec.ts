@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -117,7 +117,7 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
   const writes: string[] = [];
   page.on("request", request => {
     if (/\/(subscriptions|saved|like|comments)(\/|$)/.test(new URL(request.url()).pathname) &&
-      !["GET", "OPTIONS"].includes(request.method())) writes.push(request.url());
+      !["GET", "HEAD", "OPTIONS"].includes(request.method())) writes.push(request.url());
   });
   const mia = page.getByRole("article", { name: "Post by Mia Reyes" });
   const dialog = page.getByRole("dialog");
