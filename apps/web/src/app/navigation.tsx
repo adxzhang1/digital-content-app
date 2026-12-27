@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Bell, Bookmark, CircleUserRound, Compass, Crown, House, LayoutDashboard, Orbit,
-  Menu, Plus, UserRound, type LucideIcon,
+  Bell, Bookmark, CircleUserRound, Compass, Feather, House, Orbit,
+  Menu, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
@@ -16,11 +16,8 @@ import styles from "./navigation.module.css";
 const destinations: [string, string, LucideIcon][] = [
   ["/", "Home", House],
   ["/explore/", "Explore", Compass],
-  ["/saved/", "Saved", Bookmark],
   ["/orbits/", "Orbits", Orbit],
-  ["/activity/", "Activity", Bell],
-  ["/me/subscriptions/", "Memberships", Crown],
-  ["/me/", "Creator Studio", LayoutDashboard],
+  ["/saved/", "Saved", Bookmark],
 ];
 
 export function Logo() {
@@ -29,7 +26,7 @@ export function Logo() {
       <svg viewBox="0 0 48 48" width="42" height="42" aria-hidden="true">
         <image href="/icon.svg" width="48" height="48" />
       </svg>
-      <span>orbit</span>
+      <span>Orbit</span>
     </Link>
   );
 }
@@ -82,56 +79,46 @@ export function Navigation() {
     orientation.addEventListener("change", dismissKeyboard);
     return () => orientation.removeEventListener("change", dismissKeyboard);
   }, []);
+  const links = destinations.map(([path, label, Icon]) => (
+    <Link key={path} href={path} aria-label={label} aria-current={pathname === path ? "page" : undefined}>
+      <Icon size={22} aria-hidden /><span>{label}</span>
+    </Link>
+  ));
+  const menu = (
+    <button type="button" onClick={() => setOpen(true)} aria-label="More" aria-expanded={open} aria-haspopup="dialog">
+      <Menu aria-hidden size={22} /><span>More</span>
+    </button>
+  );
   return (
     <>
-      <nav aria-label="Main" className={styles.sidebar}>
-        <Logo />
-        {destinations.map(([path, label, Icon]) => (
-          <Link
-            key={path}
-            href={path}
-            title={label}
-            aria-label={label}
-            aria-current={pathname === path ? "page" : undefined}
-            className={styles.destination}
-          >
-            <Icon aria-hidden size={23} />
-            <span>{label}</span>
-          </Link>
-        ))}
-        <Link aria-label="Create post" title="Create post" href="/me/?create=1" className={styles.create}>
-          <Plus size={23} aria-hidden /><span>Create post</span>
-        </Link>
-        <div className={styles.bottom}>
-          <button onClick={() => setOpen(true)} aria-label="More" className={styles.destination}>
-            <Menu aria-hidden size={23} /><span>More</span>
-          </button>
-          {account ? (
-            <a className={styles.user} href={profilePath} title={account.displayName}>
-              <CircleUserRound size={30} />
-              <span>{account.displayName}<small>@{account.username}</small></span>
-            </a>
-          ) : (
-            <Link aria-label={signIn} href={profilePath} className={styles.signin}>
-              <UserRound size={20} aria-hidden /><span>{signIn}</span>
+      <header className={styles.masthead}>
+        <div className={styles.inner}>
+          <Logo />
+          <nav aria-label="Main" className={styles.main}>
+            {links}
+            {account ? (
+              <a className={styles.user} href={profilePath} title={account.displayName}>
+                <CircleUserRound size={21} /><span>@{account.username}</span>
+              </a>
+            ) : (
+              <Link aria-label={signIn} href={profilePath} className={styles.signin}>{signIn}</Link>
+            )}
+          </nav>
+          <nav aria-label="Mobile" className={styles.mobile}>
+            {links}
+            {menu}
+          </nav>
+          <div className={styles.tools}>
+            <Link href="/activity/" title="Activity" aria-label="Activity" aria-current={pathname === "/activity/" ? "page" : undefined}>
+              <Bell aria-hidden size={21} />
             </Link>
-          )}
+            <Link aria-label="Create post" title="Create post" href="/me/?create=1" className={styles.create}>
+              <Feather size={17} aria-hidden /><span>Create</span>
+            </Link>
+            {menu}
+          </div>
         </div>
-      </nav>
-      <nav aria-label="Mobile" className={styles.mobile}>
-        {destinations.slice(0, 3).map(([path, label, Icon]) => (
-          <Link key={path} href={path} aria-current={pathname === path ? "page" : undefined}>
-            <Icon aria-hidden size={23} fill={pathname === path && path !== "/explore/" ? "currentColor" : "none"}/>
-            {label}
-          </Link>
-        ))}
-        <Link href="/me/?create=1" className={styles.create} aria-label="Create post">
-          <Plus aria-hidden />
-        </Link>
-        <button type="button" onClick={() => setOpen(true)}>
-          <Menu aria-hidden size={23} />More
-        </button>
-      </nav>
+      </header>
       {open && <More close={() => setOpen(false)} />}
     </>
   );

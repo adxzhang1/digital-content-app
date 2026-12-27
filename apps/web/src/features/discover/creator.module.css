@@ -21,17 +21,16 @@
   flex-shrink: 0;
   justify-content: center;
   padding: 0 13px;
-  border: 1px solid #ffffff85;
+  border: 1px solid transparent;
   color: white;
-  background: #25252a33;
+  background: var(--accent);
   font-size: 13px;
   font-weight: 640;
   border-radius: 30px;
-  min-height: 33px;
+  min-height: 36px;
 }
-.follow[aria-pressed="true"] { border-color: transparent; background-color: #ffffff1a; }
-.row .follow { border: 0; background: #ff527819; color: #ff6a8a; }
-.row .follow[aria-pressed="true"] { background-color: var(--surface-muted); color: white; }
+.follow[aria-pressed="true"] { background-color: var(--surface-muted); color: var(--foreground); }
+.row .follow:not([aria-pressed="true"]) { background: #6141c813; color: var(--accent); }
 .row .follow svg { display: none; }
 .row a:hover strong { text-decoration: underline; }
-.follow:hover { background: #ff52783a; }
+.follow:hover { filter: brightness(.93); }
