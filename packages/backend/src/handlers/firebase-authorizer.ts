@@ -60,26 +60,13 @@ const unauthorized = (): APIGatewaySimpleAuthorizerWithContextResult<Authenticat
   }
 });
 
-const getBearerToken = (authorizationHeader?: string) => {
-  const [scheme, token] = authorizationHeader?.split(" ") ?? [];
-
-  if (scheme?.toLowerCase() !== "bearer" || !token) {
-    return undefined;
-  }
-
-  return token;
-};
-
-const getHeader = (
-  headers: APIGatewayRequestAuthorizerEventV2["headers"],
-  headerName: string
-) => {
-  const normalizedHeaderName = headerName.toLowerCase();
-
-  return Object.entries(headers ?? {}).find(
-    ([key]) => key.toLowerCase() === normalizedHeaderName
-  )?.[1];
-};
+function getBearerToken(headers: APIGatewayRequestAuthorizerEventV2["headers"]) {
+  const values = Object.entries(headers ?? {}).filter(([key]) => key.toLowerCase() === "authorization");
+  // API Gateway may combine duplicate header values with commas. Accept
+  // exactly one credential and leave JWT verification to Firebase.
+  if (values.length !== 1) return;
+  return values[0][1]?.match(/^Bearer +([a-zA-Z0-9._-]+)$/i)?.[1];
+}
 
 function isAccountId(value: unknown, prefix: "u_" | "p_"): value is string {
   if (typeof value !== "string" || !value.startsWith(prefix)) return false;
@@ -118,7 +105,7 @@ export async function handler(
   event: APIGatewayRequestAuthorizerEventV2
 ): Promise<APIGatewaySimpleAuthorizerWithContextResult<AuthenticatedUser>> {
   try {
-    const token = getBearerToken(getHeader(event.headers, "authorization"));
+    const token = getBearerToken(event.headers);
 
     if (!token) {
       return unauthorized();
@@ -126,7 +113,9 @@ export async function handler(
 
     await initializeFirebaseApp();
 
-    const decodedToken = await getAuth().verifyIdToken(token);
+    // API Gateway caches this identity for one minute across protected
+    // routes. On every cache miss check disabled users and revoked sessions.
+    const decodedToken = await getAuth().verifyIdToken(token, true);
     const internalUser = await resolveInternalUser(decodedToken.uid);
 
     return {

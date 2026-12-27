@@ -10,6 +10,55 @@ import { documentClient } from "../lib/dynamodb.js";
 const userId = "u_" + uuidv7();
 const profileId = "p_" + uuidv7();
 
+test("malformed and duplicate credentials stop before verification or table reads", async t => {
+  process.env.FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME = "service-account";
+  process.env.USERS_TABLE_NAME = "users";
+  const app = initializeApp({ projectId: "test-project" });
+  t.after(() => deleteApp(app));
+  const { handler } = await import("./firebase-authorizer.js");
+  const verify = t.mock.method(getAuth(), "verifyIdToken", async () => ({ uid: "uid" }));
+  const read = t.mock.method(documentClient, "send", async () => ({}));
+  for (const headers of [
+    {}, { authorization: "Bearer" }, { authorization: "Bearer " }, { authorization: "Basic account" },
+    { authorization: "Bearer first second" }, { authorization: "Bearer first, Bearer second" },
+    { authorization: "Bearer first", Authorization: "Bearer second" }
+  ]) {
+    const result = await handler({ headers } as unknown as APIGatewayRequestAuthorizerEventV2);
+    assert.equal(result.isAuthorized, false);
+  }
+  assert.equal(verify.mock.callCount(), 0);
+  assert.equal(read.mock.callCount(), 0);
+});
+
+test("each authorizer invocation checks revocation, denies disabled or revoked sessions and fails closed on outages", async t => {
+  process.env.FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME = "service-account";
+  process.env.USERS_TABLE_NAME = "users";
+  const app = initializeApp({ projectId: "test-project" });
+  t.after(() => deleteApp(app));
+  const { handler } = await import("./firebase-authorizer.js");
+  const read = t.mock.method(documentClient, "send", async () => ({ Item: { userId, profileId } }));
+  let errorCode: string | undefined;
+  const verify = t.mock.method(getAuth(), "verifyIdToken", async (_token: string, checkRevoked?: boolean) => {
+    if (errorCode && checkRevoked) throw Object.assign(new Error("Verification failed"), { code: errorCode });
+    return { uid: "uid", email: "test@example.org", email_verified: true };
+  });
+  const token = "test.abc_123.signature-456";
+  const event = {
+    headers: { Authorization: `bEaReR ${token}` }
+  } as unknown as APIGatewayRequestAuthorizerEventV2;
+  assert.equal((await handler(event)).isAuthorized, true);
+  for (const code of ["auth/user-disabled", "auth/id-token-revoked", "auth/user-not-found", "app/network-error"]) {
+    errorCode = code;
+    assert.deepEqual(await handler(event), { isAuthorized: false, context: { firebaseUid: "" } });
+  }
+  assert.equal(read.mock.callCount(), 1);
+  errorCode = undefined;
+  assert.equal((await handler(event)).isAuthorized, true);
+  assert.equal(read.mock.callCount(), 2);
+  assert.equal(verify.mock.callCount(), 6);
+  for (const call of verify.mock.calls) assert.deepEqual(call.arguments, [token, true]);
+});
+
 test("the Firebase token controls creator verification, independently of account setup", async t => {
   process.env.FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME = "service-account";
   process.env.USERS_TABLE_NAME = "users";

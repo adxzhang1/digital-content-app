@@ -2,6 +2,12 @@
 
 The [CDK stack](../../infra/lib/application-stack.ts) connects API Gateway to Lambda handlers, DynamoDB tables, private S3 media storage, CloudFront and asynchronous media workers. See [discovery and following](DISCOVERY.md), [comments, saves and moderation](SOCIAL.md) and [Stripe memberships](BILLING.md) for the other routes and operating procedures.
 
+## Session checks
+
+The Lambda authorizer uses [Firebase Admin revocation checks](https://firebase.google.com/docs/reference/admin/node/firebase-admin.auth.baseauth#baseauthverifyidtoken) on every invocation. It rejects disabled accounts, revoked or invalid ID tokens and failed verification attempts before reading the DynamoDB account record. The Firebase service account needs [`firebaseauth.users.get`](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/projects.accounts/lookup) in the correct project. Test an authenticated request with that stage's service account before release. Missing permission or a Firebase outage can block protected API requests.
+
+[API Gateway caches the decision](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html) for 60 seconds by Authorization header across protected routes. A cache miss adds a Firebase account lookup. A cached decision can persist for up to a minute after [session revocation](https://firebase.google.com/docs/auth/admin/manage-sessions) or recovery from a temporary failure. A valid decision identifies the caller. Each handler still checks its own permissions, including access to the caller's support requests. Already-issued media links expire separately.
+
 ## Publishing
 
 Both `POST /posts/upload` and `POST /me/profile-picture` require a completed profile and a Firebase ID token with a verified email. Refresh the token after verification. The API checks active ownership during the reservation transaction and checks again before queueing media. Completion also requires a verified email.
