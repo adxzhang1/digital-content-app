@@ -6,17 +6,19 @@ import { fetchShelf } from "./orbit-api";
 
 export function useOrbits(enabled = true) {
   const { account, session } = useAuth();
+  const uid = session.status === "ready" ? session.firebaseUser.uid : null;
   const waiting = isAuthSessionLoading(session);
   const key = ["orbits", account?.userId ?? null];
   const shelf = useQuery({
     queryKey: key,
     enabled: enabled && !waiting,
-    queryFn: ({ signal }) => fetchShelf(!!account, signal),
+    networkMode: uid === null ? "always" : "online",
+    queryFn: ({ signal }) => fetchShelf(uid, signal),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
   return {
-    key, shelf, account,
+    key, shelf, account, uid,
     waiting: enabled && (waiting || shelf.isPending),
   };
 }

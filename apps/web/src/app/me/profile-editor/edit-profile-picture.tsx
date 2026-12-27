@@ -4,12 +4,14 @@ import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useMutation } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/auth-provider";
 import { maxPhotoBytes } from "@/features/create-post/media";
 import {
   completeProfilePictureUpload,
   createProfilePictureUpload,
   uploadProfilePictureFile,
   waitForProfilePicture,
+  type PictureSession,
   type Profile,
 } from "@/features/profile/profile-api";
 import { Modal } from "../../modal";
@@ -26,33 +28,35 @@ export function EditProfilePicture({
   onUpdated,
   username,
 }: EditProfilePictureProps) {
+  const { firebaseUser } = useAuth();
+  const upload = useRef<AbortController | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
   const [imageProgress, setImageProgress] = useState(0);
   const [error, setError] = useState("");
   const imagePreviewUrlRef = useRef("");
   const updateImageMutation = useMutation({
-    mutationFn: async () => {
+    gcTime: 0,
+    mutationFn: async (session: PictureSession) => {
       if (!imageFile) {
         throw new Error("Choose a profile picture.");
       }
 
       setImageProgress(0);
-      const uploadData = await createProfilePictureUpload(imageFile);
+      const uploadData = await createProfilePictureUpload(imageFile, session);
 
       await uploadProfilePictureFile(
         imageFile,
         uploadData.upload,
+        session,
         setImageProgress,
       );
-      const profilePicture = await completeProfilePictureUpload({
-        imageId: uploadData.imageId,
-      });
+      const profilePicture = await completeProfilePictureUpload(uploadData.imageId, session);
 
       return waitForProfilePicture({
         imageId: profilePicture.imageId,
         username,
-      });
+      }, session);
     },
     onSuccess: (updatedProfile) => {
       setError("");
@@ -69,6 +73,7 @@ export function EditProfilePicture({
 
   useEffect(() => {
     return () => {
+      upload.current?.abort();
       if (imagePreviewUrlRef.current) {
         URL.revokeObjectURL(imagePreviewUrlRef.current);
       }
@@ -107,7 +112,9 @@ export function EditProfilePicture({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    updateImageMutation.mutate();
+    if (!firebaseUser || updateImageMutation.isPending) return;
+    upload.current = new AbortController();
+    updateImageMutation.mutate({ uid: firebaseUser.uid, signal: upload.current.signal });
   }
 
   function close() {

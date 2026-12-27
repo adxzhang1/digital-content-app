@@ -1,5 +1,5 @@
 import { publicConfig } from "@/lib/config";
-import { getCurrentIdToken } from "@/lib/auth-client";
+import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
 import type { Profile } from "./profile-data";
 
 export type { Profile } from "./profile-data";
@@ -100,15 +100,20 @@ export async function updateCurrentProfile({
   return data.profile;
 }
 
-export async function createProfilePictureUpload(file: File) {
+// Every step belongs to the session that chose the file. A tab can switch
+// accounts while an earlier upload is waiting on storage or processing.
+export type PictureSession = { uid: string; signal: AbortSignal };
+
+export async function createProfilePictureUpload(file: File, { uid, signal }: PictureSession) {
   if (!isProfilePictureContentType(file.type)) {
     throw new Error(
       `Profile picture must be JPEG, PNG, or WebP. Selected file type: ${getSelectedFileType(file)}.`
     );
   }
 
-  const idToken = await getCurrentIdToken();
+  const idToken = await getCurrentIdToken(false, uid);
   const response = await fetch(`${apiBaseUrl}/me/profile-picture`, {
+    signal,
     method: "POST",
     headers: {
       authorization: `Bearer ${idToken}`,
@@ -138,10 +143,16 @@ export async function createProfilePictureUpload(file: File) {
 export function uploadProfilePictureFile(
   file: File,
   upload: PresignedPostUpload,
+  { uid, signal }: PictureSession,
   onProgress: (progress: number) => void
 ) {
   return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    assertCurrentAccount(uid);
     const request = new XMLHttpRequest();
+    const abort = () => request.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    request.addEventListener("loadend", () => signal.removeEventListener("abort", abort));
     const formData = new FormData();
 
     Object.entries(upload.fields).forEach(([name, value]) => {
@@ -178,13 +189,11 @@ export function uploadProfilePictureFile(
   });
 }
 
-export async function completeProfilePictureUpload({
-  imageId,
-}: {
-  imageId: string;
-}) {
-  const idToken = await getCurrentIdToken();
+export async function completeProfilePictureUpload(imageId: string, { uid, signal }: PictureSession) {
+  signal.throwIfAborted();
+  const idToken = await getCurrentIdToken(false, uid);
   const response = await fetch(`${apiBaseUrl}/me/profile-picture/complete`, {
+    signal,
     method: "POST",
     headers: {
       authorization: `Bearer ${idToken}`,
@@ -206,9 +215,11 @@ export async function completeProfilePictureUpload({
   return data.profilePicture;
 }
 
-export async function getProfilePictureStatus(imageId: string) {
-  const idToken = await getCurrentIdToken();
+async function getProfilePictureStatus(imageId: string, { uid, signal }: PictureSession) {
+  signal.throwIfAborted();
+  const idToken = await getCurrentIdToken(false, uid);
   const response = await fetch(`${apiBaseUrl}/me/profile-picture/${imageId}`, {
+    signal,
     headers: {
       authorization: `Bearer ${idToken}`,
     },
@@ -231,14 +242,15 @@ export async function waitForProfilePicture({
 }: {
   imageId: string;
   username: string;
-}) {
+}, session: PictureSession) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const profilePicture = await getProfilePictureStatus(imageId);
+    const profilePicture = await getProfilePictureStatus(imageId, session);
 
     if (profilePicture.status === "READY") {
       // The public profile lookup can lag behind the worker's status update.
-      const profile = await getProfile(username, { cache: "no-store" });
+      const profile = await getProfile(username, { cache: "no-store", signal: session.signal });
       if (profile?.image?.imageId === imageId) {
+        assertCurrentAccount(session.uid);
         return profile;
       }
     }

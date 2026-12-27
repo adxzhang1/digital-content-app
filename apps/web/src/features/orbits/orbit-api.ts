@@ -1,4 +1,4 @@
-import { getCurrentIdToken } from "@/lib/auth-client";
+import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import type { Creator } from "@/features/discover/catalog";
 
@@ -42,31 +42,33 @@ function readGuest(): Shelf {
   return { orbits, profiles: [] };
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(uid: string, path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(publicConfig.apiBaseUrl + "/me/orbits" + path, {
     ...options,
     cache: "no-store",
     headers: {
-      authorization: "Bearer " + await getCurrentIdToken(),
+      authorization: "Bearer " + await getCurrentIdToken(false, uid),
       ...(options.body && { "content-type": "application/json" }),
     },
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
   });
   if (response.status === 409) throw new Error(conflict);
   if (!response.ok) throw new Error("Couldn’t update your orbits. Try again.");
-  return response.json();
+  const value = await response.json();
+  assertCurrentAccount(uid);
+  return value;
 }
 
-export function fetchShelf(authenticated: boolean, signal: AbortSignal) {
-  return authenticated ? request<Shelf>("", { signal }) : Promise.resolve(readGuest());
+export function fetchShelf(uid: string | null, signal: AbortSignal) {
+  return uid === null ? Promise.resolve(readGuest()) : request<Shelf>(uid, "", { signal });
 }
 
 export type Change = { orbit: Orbit; remove?: boolean };
-export async function editOrbit(authenticated: boolean, { orbit, remove }: Change) {
+export async function editOrbit(uid: string | null, { orbit, remove }: Change) {
   const { orbitId, title, theme, profileIds, revision } = orbit;
-  if (authenticated) {
-    if (remove) await request("/" + orbitId + "?revision=" + encodeURIComponent(revision ?? ""), { method: "DELETE" });
-    else await request("/" + orbitId, {
+  if (uid !== null) {
+    if (remove) await request(uid, "/" + orbitId + "?revision=" + encodeURIComponent(revision ?? ""), { method: "DELETE" });
+    else await request(uid, "/" + orbitId, {
       method: "PUT",
       body: JSON.stringify({ title, theme, profileIds, revision }),
     });

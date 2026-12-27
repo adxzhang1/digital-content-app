@@ -44,7 +44,7 @@ function Cover({ orbit, people, action }: { orbit: Orbit; people: Creator[]; act
 }
 
 export function OrbitShelf() {
-  const { shelf, account, key, waiting } = useOrbits();
+  const { shelf, account, uid, key, waiting } = useOrbits();
   const params = useSearchParams();
   const original = params.get("original");
   const handle = params.get("add") ?? "";
@@ -57,7 +57,7 @@ export function OrbitShelf() {
   if (waiting) return <main className={styles.page}><p role="status">Loading orbits…</p></main>;
   return (
     <main className={styles.page}>
-      <Workspace key={account?.userId ?? "guest"} queryKey={key} orbits={shelf.data?.orbits ?? []}
+      <Workspace key={account?.userId ?? "guest"} uid={uid} queryKey={key} orbits={shelf.data?.orbits ?? []}
         profiles={shelf.data?.profiles ?? []} userId={account?.userId} target={extra ?? undefined}
         reload={() => void shelf.refetch()} unavailable={shelf.isError}>
         {remote && !account && <Link href={signInLink("/orbits/?add=" + handle)}>Sign in to add @{handle} to an orbit</Link>}
@@ -67,7 +67,8 @@ export function OrbitShelf() {
   );
 }
 
-function Workspace({ queryKey, profiles, orbits, userId, target, reload, unavailable, children }: {
+function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, unavailable, children }: {
+  uid: string | null;
   queryKey: (string | null)[]; profiles: Creator[]; orbits: Orbit[]; userId?: string;
   target?: Creator; reload: () => void; unavailable: boolean; children: React.ReactNode;
 }) {
@@ -77,21 +78,31 @@ function Workspace({ queryKey, profiles, orbits, userId, target, reload, unavail
   const [importing, setImporting] = useState(false);
   const guest = useQuery({
     queryKey: ["orbits", null], enabled: !!userId,
-    queryFn: ({ signal }) => fetchShelf(false, signal),
+    networkMode: "always",
+    queryFn: ({ signal }) => fetchShelf(null, signal),
   });
   const people = uniqueCreators([...collections, ...profiles, ...(target ? [target] : [])]);
   const slots = Array.from({ length: 8 }, (_, i) => String(i + 1));
   const slot = slots.find(id => !orbits.some(orbit => orbit.orbitId === id));
   const save = useMutation({
-    mutationFn: (change: Change) => editOrbit(!!userId, change),
+    gcTime: 0,
+    mutationFn: (change: Change) => editOrbit(uid, change),
     onSuccess: async (_, { orbit }) => {
       await client.invalidateQueries({ queryKey });
       client.removeQueries({ queryKey: ["feed", userId ?? null, false, orbit.orbitId], type: "inactive" });
-      setDraft(undefined);
-      if (target) router.replace("/orbits/");
     },
-    onError: reload,
   });
+
+  function submit(change: Change) {
+    // Only the still-mounted workspace should refresh or navigate.
+    save.mutate(change, {
+      onSuccess: () => {
+        setDraft(undefined);
+        if (target) router.replace("/orbits/");
+      },
+      onError: reload,
+    });
+  }
 
   function edit(orbit?: Orbit, remix = false) {
     save.reset();
@@ -169,7 +180,7 @@ function Workspace({ queryKey, profiles, orbits, userId, target, reload, unavail
           action={slot && !unavailable && <button onClick={() => edit(orbit, true)} aria-label={"Remix " + orbit.title}><Copy size={15} /> Remix</button>} />)}
       </div>
       {draft && <OrbitEditor initial={draft} creators={people} userId={userId} busy={save.isPending}
-        close={() => setDraft(undefined)} error={save.error?.message} save={change => save.mutate(change)} />}
+        close={() => setDraft(undefined)} error={save.error?.message} save={submit} />}
     </>
   );
 }
