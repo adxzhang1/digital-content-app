@@ -39,7 +39,8 @@ test("only the cover gets a WebP preview, shared by grid and refresh while feed 
     }))
   };
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: post };
+    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles"
+      ? { profileId: "creator", username: "creator" } : post };
     if (command instanceof UpdateCommand) {
       post.media = command.input.ExpressionAttributeValues![":media"];
       post.status = command.input.ExpressionAttributeValues![":ready"];

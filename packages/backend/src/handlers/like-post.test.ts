@@ -25,7 +25,7 @@ test("only a viewer's own marker can change the count, even after a repeated req
   const post = {profileId:"creator", postId:"abc", status:"READY", likeCount:7,media:[]};
   let liked = false;
   t.mock.method(documentClient,"send",async (command:unknown)=>{
-    if(command instanceof GetCommand) return {Item:{profileId:"creator"}};
+    if(command instanceof GetCommand) return {Item:{profileId:"creator",username:"creator"}};
     if(command instanceof TransactGetCommand) {
       assert.equal(command.input.TransactItems?.[1].Get?.Key?.SK,"LIKE#viewer");
       return {Responses:[{Item:post},{Item:liked?{}:undefined}]};
@@ -57,7 +57,7 @@ test("only a viewer's own marker can change the count, even after a repeated req
 test("profile totals cover all pages of the published index",async t=>{
   const {handler} = await import("./get-profile.js");
   t.mock.method(documentClient,"send",async (command:unknown)=>{
-    if(command instanceof GetCommand) return {Item:{profileId:"creator"}};
+    if(command instanceof GetCommand) return {Item:{profileId:"creator",username:"creator"}};
     assert.ok(command instanceof QueryCommand);
     assert.equal(command.input.ExpressionAttributeValues?.[":profile"],"PROFILE#creator");
     return command.input.ExclusiveStartKey ? {Items:[{likeCount:2}]} : {Items:[{}, {likeCount:999}], LastEvaluatedKey:{PK:"next"}};
@@ -71,7 +71,7 @@ test("a legacy unlike racing a new reaction preserves the replacement marker and
   const post = { profileId: "creator", postId: "abc", status: "READY", likeCount: 1 };
   let reads = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: { profileId: post.profileId } };
+    if (command instanceof GetCommand) return { Item: { profileId: post.profileId, username: "creator" } };
     if (command instanceof TransactGetCommand) {
       const item = reads++ === 0 ? {} : { activityId: "new-like" };
       return { Responses: [{ Item: post }, { Item: item }] };

@@ -8,7 +8,7 @@ import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { batchPostAccess } from "../lib/post-access.js";
 import { toPostResponse } from "../lib/posts.js";
-import { toProfileResponse } from "../lib/profiles.js";
+import { activeProfiles, toProfileResponse } from "../lib/profiles.js";
 
 async function hydrate(candidates: Candidate[], viewer?: OnboardedUser) {
   // Index results can lag deletes or changes in visibility. Authorize and sign
@@ -26,7 +26,8 @@ async function hydrate(candidates: Candidate[], viewer?: OnboardedUser) {
   const saved = new Set(rows.filter(row => viewer && row.PK === `USER#${viewer.userId}`).map(row => row.SK));
   const posts = candidates.flatMap(({ PK, sort, partition }) => {
     const post = byKey.get(PK);
-    if (!post || post.status !== "READY" || PK !== `POST#${post.postId}`) return [];
+    if (!post || post.status !== "READY" || typeof post.profileId !== "string" ||
+        PK !== `POST#${post.postId}`) return [];
     const expected = feedIndexKeys(post);
     if (!expected || expected.GSI2SK !== sort || post.GSI2SK !== sort ||
       post.GSI2PK !== expected.GSI2PK) return [];
@@ -34,9 +35,9 @@ async function hydrate(candidates: Candidate[], viewer?: OnboardedUser) {
     return [post];
   });
 
-  const profileKeys = posts.map(post => ({ PK: `PROFILE#${post.profileId}`, SK: "METADATA" }));
+  const profileIds = posts.map(post => String(post.profileId));
   const [creators, access] = await Promise.all([
-    batchRead(requireEnv("PROFILES_TABLE_NAME"), profileKeys),
+    activeProfiles(requireEnv("PROFILES_TABLE_NAME"), profileIds),
     batchPostAccess(viewer, posts)
   ]);
   const signing = getMediaSigningConfig();
@@ -47,7 +48,7 @@ async function hydrate(candidates: Candidate[], viewer?: OnboardedUser) {
     return [creator.profileId, { ...profile, counts: undefined }] as const;
   })));
   return Promise.all(posts.flatMap((post, index) => {
-    const profile = profiles.get(post.profileId);
+    const profile = profiles.get(profileIds[index]);
     if (!profile) return [];
     const locked = !access[index];
     const visible = locked ? { ...post, media: [], caption: "", likeCount: 0 } : post;

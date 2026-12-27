@@ -13,6 +13,7 @@ import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { toProfileResponse } from "../lib/profiles.js";
+import { activeOwnerCondition } from "../lib/profile-state.js";
 
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
@@ -59,6 +60,7 @@ export async function handler(
   }
 
   const { displayName, bio } = parsedBody.data;
+  const owner = activeOwnerCondition(authenticatedUser);
   const updatedAt = new Date().toISOString();
   let result;
 
@@ -70,10 +72,11 @@ export async function handler(
           PK: `PROFILE#${authenticatedUser.profileId}`,
           SK: "METADATA"
         },
-        ConditionExpression: "attribute_exists(PK)",
+        ...owner,
         UpdateExpression:
           "SET displayName = :displayName, bio = :bio, updatedAt = :updatedAt",
         ExpressionAttributeValues: {
+          ...owner.ExpressionAttributeValues,
           ":displayName": displayName,
           ":bio": bio,
           ":updatedAt": updatedAt

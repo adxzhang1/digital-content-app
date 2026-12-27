@@ -6,6 +6,7 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { canViewPost } from "../lib/post-access.js";
+import { getProfileById } from "../lib/profiles.js";
 import { changeComment, reportPost } from "../lib/social-mutations.js";
 import { listComments, listSaved } from "../lib/social-queries.js";
 
@@ -63,7 +64,8 @@ export async function handler(
   const { Item: post } = await documentClient.send(new GetCommand({
     TableName, Key: { PK: "POST#" + postId, SK: "METADATA" }, ConsistentRead: true
   }));
-  if (!post || post.status !== "READY" || !(await canViewPost(viewer, post))) {
+  if (!post || post.status !== "READY" || !(await canViewPost(viewer, post)) ||
+      !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
     return json(404, { message: "Post unavailable." });
   }
 

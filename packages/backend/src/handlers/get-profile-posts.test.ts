@@ -23,7 +23,7 @@ test("thumbnail batches only read requested IDs and only return ready posts for 
 
   let batches = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: { profileId: "creator" } };
+    if (command instanceof GetCommand) return { Item: { profileId: "creator", username: "creator" } };
     assert.ok(command instanceof BatchGetCommand);
     batches++;
     if (batches === 2) {

@@ -115,7 +115,7 @@ test("only newly published posts join discovery, soft deletion removes both inde
   const { handler } = await import("./delete-post.js");
   const writes: UpdateCommand[] = [];
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: post };
+    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? { profileId: "creator", username: "creator" } : post };
     assert.ok(command instanceof UpdateCommand);
     writes.push(command);
     return {};
@@ -138,6 +138,9 @@ test("force deletion removes legacy and temporary inputs as well as all HLS segm
   const erased = new Set<string>();
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof DeleteCommand) return {};
+    if (command instanceof GetCommand && command.input.TableName === "profiles") {
+      return { Item: { profileId: "creator", username: "creator" } };
+    }
     return { Item: { ...post, media: [
       { originalKey: "posts/original/old.png" },
       { ...post.media[0], inputKey: "posts/input-v2/copy.mp4", hlsPrefix: "posts/processed/hls" }

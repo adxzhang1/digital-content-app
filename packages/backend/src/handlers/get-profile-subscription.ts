@@ -61,6 +61,7 @@ export async function handler(
   const result = await documentClient.send(
     new GetCommand({
       TableName: subscriptionsTableName,
+      ConsistentRead: true,
       Key: {
         PK: `USER#${authenticatedUser.userId}`,
         SK: `SUBSCRIPTION#${targetProfileId}`

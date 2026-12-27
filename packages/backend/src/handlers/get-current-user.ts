@@ -44,8 +44,10 @@ export async function handler(
   const username = profile?.username;
   const displayName = profile?.displayName;
 
-  if (!username || !displayName) {
-    return json(500, {
+  // Account owners still need their private billing controls when their
+  // public profile is unavailable. No post or avatar is signed here.
+  if (!username || !displayName || profile?.profileId !== user.profileId || profile.userId !== user.userId) {
+    return json(404, {
       code: "PROFILE_NOT_FOUND",
       message: "Profile could not be loaded."
     });

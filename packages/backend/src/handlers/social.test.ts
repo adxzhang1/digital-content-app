@@ -29,6 +29,7 @@ const event = (routeKey: string, body?: unknown, profileId = "reader") => ({
   body: JSON.stringify(body)
 }) as unknown as APIGatewayProxyEventV2;
 
+const creator = { PK: "PROFILE#creator", SK: "METADATA", profileId: "creator", username: "writer" };
 const post = {
   PK: "POST#abc",
   postId: "abc",
@@ -66,7 +67,7 @@ test("bookmarks are self-scoped pointers, removable even when access has expired
   const key = { PK: "USER#viewer", SK: "SAVED#abc" };
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
-      if (command.input.Key?.SK === "METADATA") return { Item: post };
+      if (command.input.Key?.SK === "METADATA") return { Item: command.input.TableName === "profiles" ? creator : post };
       assert.deepEqual(command.input.Key, key);
       return { Item: key };
     }
@@ -96,7 +97,7 @@ test("saved lists use server-bound pagination, suppress stale media, and restore
     assert.ok(command instanceof BatchGetCommand);
     if (command.input.RequestItems?.subscriptions) return { Responses: { subscriptions: [] } };
     if (command.input.RequestItems?.profiles) return {
-      Responses: { profiles: [{ PK: "PROFILE#creator", username: "writer" }] }
+      Responses: { profiles: [creator] }
     };
     return { Responses: { posts: [
       { ...post, PK: "POST#deleted", postId: "deleted", status: "DELETED", caption: "private" },
@@ -114,7 +115,7 @@ test("saved lists use server-bound pagination, suppress stale media, and restore
 test("comments are bounded, server attributed, and transactionally rate limited", async t => {
   let written = false;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: post };
+    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? creator : post };
     assert.ok(command instanceof TransactWriteCommand);
     const [counter, record, marker] = command.input.TransactItems!;
     assert.equal(counter.Update?.ExpressionAttributeValues?.[":delta"], 1);
@@ -138,7 +139,7 @@ test("comments are bounded, server attributed, and transactionally rate limited"
 
 test("only the comment author or post owner can remove a comment with a matching counter decrement", async t => {
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: post };
+    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? creator : post };
     assert.ok(command instanceof TransactWriteCommand);
     const [counter, record] = command.input.TransactItems!;
     assert.equal(counter.Update?.ExpressionAttributeValues?.[":delta"], -1);
@@ -158,7 +159,7 @@ test("only the comment author or post owner can remove a comment with a matching
 
 test("reports accept only known reasons and preserve the first report per user", async t => {
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: post };
+    if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? creator : post };
     assert.ok(command instanceof PutCommand);
     assert.equal(command.input.Item?.PK, "MODERATION#OPEN");
     assert.equal(command.input.Item?.SK, "POST#abc#USER#viewer");

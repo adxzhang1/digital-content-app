@@ -6,6 +6,7 @@ import { requireEnv } from "./env.js";
 import { getMediaSigningConfig } from "./media-config.js";
 import { batchPostAccess } from "./post-access.js";
 import { getSignedProcessedMediaUrl } from "./posts.js";
+import { activeProfiles } from "./profiles.js";
 
 const postsTable = requireEnv("POSTS_TABLE_NAME");
 const profilesTable = requireEnv("PROFILES_TABLE_NAME");
@@ -34,8 +35,10 @@ async function metadata(table: string, keys: string[]) {
   return new Map(items.map(item => [item.PK, item]));
 }
 
-function profilesFor(items: Record<string, unknown>[]) {
-  return metadata(profilesTable, items.map(item => "PROFILE#" + item.profileId));
+async function profilesFor(items: Record<string, unknown>[]) {
+  const ids = items.flatMap(item => typeof item.profileId === "string" ? [item.profileId] : []);
+  const profiles = await activeProfiles(profilesTable, ids, ["username", "displayName"]);
+  return new Map(profiles.map(profile => [profile.profileId, profile]));
 }
 
 export async function listComments(
@@ -46,14 +49,14 @@ export async function listComments(
   const { items, nextCursor } = await page("POST#" + post.postId, "COMMENT#", cursor);
   const profiles = await profilesFor(items);
   return {
-    comments: items.map(item => {
-      const profile = profiles.get("PROFILE#" + item.profileId);
+    comments: items.filter(item => profiles.has(item.profileId)).map(item => {
+      const profile = profiles.get(item.profileId)!;
       return {
         commentId: item.commentId,
         body: item.body,
         createdAt: item.createdAt,
-        username: profile?.username,
-        displayName: profile?.displayName ?? "Former member",
+        username: profile.username,
+        displayName: profile.displayName,
         canDelete: viewer.profileId === item.profileId || viewer.profileId === post.profileId
       };
     }),
@@ -80,8 +83,9 @@ export async function listSaved(viewer: OnboardedUser, cursor?: string) {
   const profiles = await profilesFor([...visible.values()]);
   const saved = await Promise.all(items.map(async ({ postId }) => {
     const post = visible.get(postId);
-    const profile = profiles.get("PROFILE#" + post?.profileId);
-    if (!post || !profile) return { postId };
+    if (!post || typeof post.profileId !== "string") return { postId };
+    const profile = profiles.get(post.profileId);
+    if (!profile) return { postId };
     const cover = (post.media as Cover[] | undefined)?.[0];
     const key = cover?.previewImage?.key ?? cover?.gridPreview?.key ??
       cover?.thumbnailKey ?? cover?.processedKey;

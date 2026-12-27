@@ -25,7 +25,7 @@ test("following pages scope cursors to the viewer's free subscriptions and resto
       assert.equal(keys.length, 60);
       return {
         Responses: {
-          profiles: keys.reverse().map(key => ({ profileId: key.PK.slice("PROFILE#".length) }))
+          profiles: keys.reverse().map(key => ({ ...key, profileId: key.PK.slice("PROFILE#".length) }))
         }
       };
     }

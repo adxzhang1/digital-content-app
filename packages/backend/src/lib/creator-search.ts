@@ -1,3 +1,5 @@
+import { isActiveProfile } from "./profile-state.js";
+
 export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
 
 export const usernameKey = (username: string) => ({
@@ -19,6 +21,5 @@ export function matchesCreator(
   username: string,
   profileId: string
 ) {
-  return profile?.username === username && profile.profileId === profileId &&
-    profile.deletedAt === undefined && (profile.status === undefined || profile.status === "ACTIVE");
+  return isActiveProfile(profile, profileId) && profile.username === username;
 }

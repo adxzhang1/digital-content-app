@@ -10,6 +10,7 @@ import { profileIdPattern } from "../lib/follows.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { toProfileResponse } from "../lib/profiles.js";
+import { isActiveProfile } from "../lib/profile-state.js";
 
 type Candidate = { username: string; profileId: string };
 
@@ -77,7 +78,7 @@ export async function handler(event: APIGatewayProxyEventV2) {
   const profiles = await Promise.all(candidates.flatMap(({ username, profileId }) => {
     const alias = byKey.get(usernameKey(username).PK);
     const profile = byKey.get(creatorKey(profileId).PK);
-    if (alias?.profileId !== profileId || !profile || !matchesCreator(profile, username, profileId)) return [];
+    if (!isActiveProfile(alias, profileId) || !profile || !matchesCreator(profile, username, profileId)) return [];
     return [publicCreator(profile)];
   }));
   return json(200, { profiles, nextCursor });

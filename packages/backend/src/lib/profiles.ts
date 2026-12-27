@@ -1,11 +1,23 @@
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
+import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
 import { getSignedProcessedMediaUrl } from "./posts.js";
 import type { MediaSigningConfig } from "./media-signer.js";
+import { isActiveProfile, type ProfileRecord } from "./profile-state.js";
 
-export type ProfileRecord = Record<string, unknown> & {
-  profileId: string;
-};
+export type { ProfileRecord };
+
+// Page hydrators already need the current profile. Filter that same strong
+// read before serializing names, signing avatars or releasing post media.
+export async function activeProfiles(table: string, ids: string[], fields?: string[]) {
+  const requested = new Set(ids);
+  const keys = Array.from(requested, id => ({ PK: "PROFILE#" + id, SK: "METADATA" }));
+  const records = await batchRead(table, keys,
+    fields && ["profileId", "status", "deletedAt", ...fields]);
+  return records.filter((row): row is ProfileRecord =>
+    isActiveProfile(row, row.profileId) && requested.has(row.profileId) &&
+    row.SK === "METADATA" && row.PK === "PROFILE#" + row.profileId);
+}
 
 export async function getProfileById(
   profilesTableName: string,
@@ -14,6 +26,7 @@ export async function getProfileById(
   const result = await documentClient.send(
     new GetCommand({
       TableName: profilesTableName,
+      ConsistentRead: true,
       Key: {
         PK: `PROFILE#${profileId}`,
         SK: "METADATA"
@@ -21,7 +34,7 @@ export async function getProfileById(
     })
   );
 
-  return result.Item as ProfileRecord | undefined;
+  return isActiveProfile(result.Item, profileId) ? result.Item : undefined;
 }
 
 export async function getProfileByUsername(
@@ -31,6 +44,7 @@ export async function getProfileByUsername(
   const usernameResult = await documentClient.send(
     new GetCommand({
       TableName: profilesTableName,
+      ConsistentRead: true,
       Key: {
         PK: `USERNAME#${username}`,
         SK: "METADATA"
@@ -40,11 +54,12 @@ export async function getProfileByUsername(
 
   const profileId = usernameResult.Item?.profileId;
 
-  if (!profileId) {
+  if (!isActiveProfile(usernameResult.Item, profileId)) {
     return undefined;
   }
 
-  return getProfileById(profilesTableName, String(profileId));
+  const profile = await getProfileById(profilesTableName, profileId);
+  return profile?.username === username ? profile : undefined;
 }
 
 type AvatarSize = "profile" | "small";

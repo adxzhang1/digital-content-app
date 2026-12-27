@@ -1,11 +1,10 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
-import { batchRead } from "../lib/batch-read.js";
 import { requireEnv } from "../lib/env.js";
 import { followedCreators, profileIdPattern } from "../lib/follows.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
-import { toProfileResponse } from "../lib/profiles.js";
+import { activeProfiles, toProfileResponse } from "../lib/profiles.js";
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -24,8 +23,7 @@ export async function handler(
     return json(400, { code: "INVALID_CURSOR", message: "Invalid page cursor." });
   }
   const { profileIds, nextCursor } = await followedCreators(viewer.userId, 60, cursor);
-  const creators = await batchRead(requireEnv("PROFILES_TABLE_NAME"),
-    profileIds.map(id => ({ PK: `PROFILE#${id}`, SK: "METADATA" })));
+  const creators = await activeProfiles(requireEnv("PROFILES_TABLE_NAME"), profileIds);
   const byId = new Map(creators.map(profile => [profile.profileId, profile]));
   const signing = getMediaSigningConfig();
   const profiles = await Promise.all(profileIds.flatMap(id => {

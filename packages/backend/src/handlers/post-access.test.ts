@@ -81,7 +81,7 @@ test("public list, refresh, direct links and signed-in hearts do not leak or sig
   const visible = { ...post, postId: "visible", visibility: "PUBLIC", media: [] };
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
-      return { Item: command.input.TableName === "profiles" ? { profileId: "creator" } : post };
+      return { Item: command.input.TableName === "profiles" ? { profileId: "creator", username: "creator" } : post };
     }
     if (command instanceof QueryCommand) {
       assert.equal(command.input.Limit, 36);
@@ -119,7 +119,7 @@ test("only the owning profile can edit a caption and the database write rechecks
   const { handler } = await import("./update-post.js");
   let writes = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: { profileId: "creator" } };
+    if (command instanceof GetCommand) return { Item: { profileId: "creator", username: "creator" } };
     assert.ok(command instanceof UpdateCommand);
     assert.equal(command.input.Key?.PK, "POST#abc");
     assert.match(command.input.ConditionExpression!, /profileId = :owner AND #status = :ready/);

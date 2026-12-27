@@ -58,7 +58,7 @@ test("repeated follows are a single transaction and unfollows remove the matchin
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
       return command.input.TableName === "profiles"
-        ? { Item: { profileId: recipient.profileId } }
+        ? { Item: { profileId: recipient.profileId, username: "creator" } }
         : { Item: active ? { activityId: active } : undefined };
     }
     assert.ok(command instanceof TransactWriteCommand);
@@ -100,7 +100,7 @@ test("hearts share the marker transaction, remove the exact event and suppress s
   let reaction: Record<string, unknown> | undefined;
   let changes = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: { profileId: recipient.profileId } };
+    if (command instanceof GetCommand) return { Item: { profileId: recipient.profileId, username: "creator" } };
     if (command instanceof TransactGetCommand) return { Responses: [{ Item: post }, { Item: reaction }] };
     assert.ok(command instanceof TransactWriteCommand);
     const [, marker, event] = command.input.TransactItems!;
@@ -132,6 +132,7 @@ test("a comment retry reuses its ID without another event, including after a los
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
       const key = command.input.Key!;
+      if (command.input.TableName === "profiles") return { Item: { profileId: recipient.profileId } };
       if (key.SK === "METADATA") return { Item: post };
       if (key.SK === "COMMENT#" + id) return { Item: { body: body.body } };
       assert.deepEqual(key, { PK: "USER#privateActorId", SK: "COMMENT_REQUEST#" + body.requestId });

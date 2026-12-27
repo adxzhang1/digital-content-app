@@ -6,7 +6,7 @@ import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { getMediaSigningConfig } from "./media-config.js";
-import { toProfileResponse } from "./profiles.js";
+import { activeProfiles, toProfileResponse } from "./profiles.js";
 
 const posts = requireEnv("POSTS_TABLE_NAME");
 const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
@@ -67,9 +67,9 @@ async function hydrate(recipientId: string, rows: Event[]) {
       "throughId", "postId", "profileId", "status", "activityId", "commentId"
     ]).then(byKey),
     batchRead(requireEnv("SUBSCRIPTIONS_TABLE_NAME"), followKeys, ["activityId", "status"]).then(byKey),
-    batchRead(requireEnv("PROFILES_TABLE_NAME"),
-      rows.map(row => ({ PK: "PROFILE#" + row.actorProfileId, SK: "METADATA" })),
-      ["profileId", "userId", "username", "displayName", "image"]
+    activeProfiles(requireEnv("PROFILES_TABLE_NAME"),
+      rows.map(row => row.actorProfileId),
+      ["userId", "username", "displayName", "image"]
     ).then(byKey)
   ]);
   const watermark = content.get("PROFILE#" + recipientId + "|ACTIVITY_READ")?.throughId;
