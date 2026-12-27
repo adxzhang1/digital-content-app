@@ -331,6 +331,24 @@ test("a stale preview cannot reveal member content or silently resubmit a decisi
   expect(state.writes).toHaveLength(1);
 });
 
+test("an unattended review clears photos, text and confirmations without polling", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL!);
+  await login(page, "/moderation/");
+  await page.clock.install();
+  await button(page, /^Review post/).click();
+  await button(page, "Show media").click();
+  await expect(page.getByRole("img", { name: "Photo 1 of 2" })).toBeVisible();
+  await prepareDecision(page, "Hide post", "unsafe");
+  const requests = state.requests;
+  await page.clock.fastForward(15 * 60 * 1000 + 100);
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("review expired");
+  await expect(page.getByText(caption)).toHaveCount(0);
+  await expect(page.locator('img[src*="review-photo"]')).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+  expect(state.requests).toBe(requests);
+});
+
 test("losing moderator privileges immediately clears sensitive review text and photos", async ({ page, baseURL }) => {
   const state = await services(page, baseURL!);
   await login(page, "/moderation/");

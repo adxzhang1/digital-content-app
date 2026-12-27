@@ -113,6 +113,18 @@ function Desk({ uid }: { uid: string }) {
     return () => pending.current?.abort();
   }, [uid, page, start, fail]);
 
+  useEffect(() => {
+    if (!selection?.review || saving) return;
+    // Match the decision reference lifetime. An unattended review must
+    // not leave a private caption, comment or player visible indefinitely.
+    const expiry = window.setTimeout(() => {
+      setSelection(undefined);
+      setData(undefined);
+      setNotice({ error: true, text: "This review expired. Refresh the list to continue." });
+    }, 15 * 60 * 1000);
+    return () => window.clearTimeout(expiry);
+  }, [selection, saving]);
+
   function navigate(changes: Partial<Page>, feedback?: Notice) {
     pending.current?.abort();
     setNotice(feedback);
