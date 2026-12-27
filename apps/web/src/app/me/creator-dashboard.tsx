@@ -14,7 +14,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
 import { signInLink } from "@/features/auth/flow";
-import { CreatorBilling, useMemberships } from "@/features/billing/membership";
+import { CreatorBilling } from "@/features/billing/membership";
 import { getProfile, type Profile, profileQueryKey } from "@/features/profile/profile-api";
 import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts";
 import { AccountSettings } from "./account-settings";
@@ -98,7 +98,6 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
   const { username, profileId } = account;
   const { refreshAccount } = useAuth();
   const client = useQueryClient();
-  const { creatorStatus } = useMemberships();
   const [emailVerified, setEmailVerified] = useState(user.emailVerified);
   const params = useSearchParams();
   const router = useRouter();
@@ -195,7 +194,6 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
         profileId={profileId}
         username={username}
         draft={draft}
-        paymentsReady={creatorStatus === "ready"}
         emailVerified={emailVerified}
         open={openFromNavigation || panel === "composer"}
         pending={pending}

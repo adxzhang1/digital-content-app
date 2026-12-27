@@ -13,6 +13,7 @@ import {
 } from "@/features/create-post/studio";
 import { Modal } from "../modal";
 import { MediaPicker } from "./media-picker";
+import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
 import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
 import { PendingView, storePending, type PendingPost } from "./pending-post";
@@ -31,7 +32,6 @@ type Props = {
   onSaved: () => void;
   onPublished: () => void;
   draft?: Draft;
-  paymentsReady: boolean;
   emailVerified: boolean;
 };
 
@@ -41,12 +41,14 @@ export function CreatePostForm(props: Props) {
   return <Editor {...props} />;
 }
 
-type Phase = "editing" | "saving" | "preparing" | "uploading" | "publishing";
+type Phase = "editing" | "saving" | "checking" | "preparing" | "uploading" | "publishing";
 
 function Editor({
-  profileId, username, draft, onSaved, setPending, onClose, paymentsReady, emailVerified,
+  profileId, username, draft, onSaved, setPending, onClose, emailVerified,
 }: Props) {
   const client = useQueryClient();
+  const readiness = useMembershipReadiness();
+  const paymentsReady = readiness.status === "ready";
   const [snapshot, setSnapshot] = useState(draft);
   const [recovery, setRecovery] = useState(true);
   const [leaving, setLeaving] = useState(false);
@@ -167,6 +169,14 @@ function Editor({
         }
       }
       signal.throwIfAborted();
+      if (visibility === "MEMBERS") {
+        setPhase("checking");
+        if (!await readiness.verify(signal)) {
+          setPhase("editing");
+          return;
+        }
+        setPhase("preparing");
+      }
       const prepared = await createPostUpload({ files, profileId, signal });
       signal.throwIfAborted();
       setPhase("uploading");
@@ -305,6 +315,7 @@ function Editor({
                     type="button"
                     key={value}
                     disabled={!canPublish(value, paymentsReady)}
+                    aria-describedby={value === "MEMBERS" && !paymentsReady ? "membership-readiness" : undefined}
                     aria-pressed={visibility === value}
                     onClick={() => setVisibility(value)}
                   >
@@ -320,7 +331,7 @@ function Editor({
                     : "Only paying members can see this post."}
                 {" "}You can’t change the audience after publishing.
               </p>
-              {!paymentsReady && <p>Members-only posts require an active payout account.</p>}
+              <MembershipHint readiness={readiness} selected={visibility === "MEMBERS"} />
               {allowsPublicPreview(visibility) && (
                 <PublicPreviewField value={preview} onChange={setPreview} disabled={busy} />
               )}
@@ -331,7 +342,8 @@ function Editor({
           {error && <p role="alert">{error}</p>}
           {busy ? (
             <div role="status">
-              {phase === "preparing" ? "Preparing upload…"
+              {phase === "checking" ? "Checking paid memberships…"
+                : phase === "preparing" ? "Preparing upload…"
                 : phase === "uploading" ? "Uploading " + progress + "%"
                   : phase === "saving" ? "Saving draft…" : "Saving post…"}
               <progress max={100} value={phase === "uploading" ? progress : undefined}
@@ -354,7 +366,7 @@ function Editor({
                 {snapshot && !dirty ? "Draft saved" : "Save draft"}
               </button>
             )}
-            {(phase === "preparing" || phase === "uploading") && (
+            {(phase === "checking" || phase === "preparing" || phase === "uploading") && (
               <button type="button" onClick={() => upload.current?.abort()}>Cancel upload</button>
             )}
             <button className={styles.primary} type="submit"
