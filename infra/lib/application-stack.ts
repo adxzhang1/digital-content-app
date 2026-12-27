@@ -1,10 +1,11 @@
-import * as path from "node:path";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
 import {
-  HttpApi,
+  CfnStage,
   CorsHttpMethod,
+  HttpApi,
   HttpMethod
 } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
@@ -36,8 +37,8 @@ import {
   S3BucketOrigin
 } from "aws-cdk-lib/aws-cloudfront-origins";
 import { FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
+import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import {
-  Effect,
   PolicyStatement,
   Role,
   ServicePrincipal
@@ -52,181 +53,211 @@ import {
 } from "aws-cdk-lib/aws-s3";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import { Queue } from "aws-cdk-lib/aws-sqs";
+import { createMediaLayer } from "./media-layer.js";
+import { createWebHosting } from "./web-hosting.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const handlers = fileURLToPath(new URL("../../packages/backend/src/handlers/", import.meta.url));
 
 export interface ApplicationStackProps extends cdk.StackProps {
   stage: "dev" | "prod";
+  stripeMode?: "test" | "live";
+  videoUploadsPerDay: number;
+}
+
+type TableAccess = "read" | "write" | "readWrite" | "put" | "update";
+const read = ["dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:Query"];
+const write = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"];
+const tableActions: Record<TableAccess, string[]> = {
+  read,
+  write,
+  readWrite: [...read, ...write],
+  put: ["dynamodb:PutItem"],
+  update: ["dynamodb:UpdateItem"]
+};
+
+interface HandlerOptions {
+  users?: TableAccess;
+  profiles?: TableAccess;
+  posts?: TableAccess;
+  subscriptions?: TableAccess;
+  signMedia?: boolean;
+  stripeConfig?: boolean;
+  mediaWorker?: boolean;
 }
 
 export class ApplicationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: ApplicationStackProps) {
     super(scope, id, props);
 
+    const production = props.stage === "prod";
+    const webUrl = createWebHosting(this);
+    const origins = production ? [webUrl] : ["*"];
     const parameterPrefix = `/digital-content/${props.stage}`;
-    const firebaseServiceAccountParameterName =
-      `${parameterPrefix}/firebase-service-account`;
-    const mediaSigningPublicKeyParameterName =
-      `${parameterPrefix}/media-signing-public-key`;
-    const mediaSigningPrivateKeyParameterName =
-      `${parameterPrefix}/media-signing-private-key`;
-
-    const firebaseServiceAccountParameter =
-      StringParameter.fromSecureStringParameterAttributes(
-        this,
-        "FirebaseServiceAccountParameter",
-        {
-          parameterName: firebaseServiceAccountParameterName
-        }
-      );
-    const mediaSigningPublicKeyParameter =
-      StringParameter.fromStringParameterName(
-        this,
-        "MediaSigningPublicKeyParameter",
-        mediaSigningPublicKeyParameterName
-      );
-    const mediaSigningPrivateKeyParameter =
-      StringParameter.fromSecureStringParameterAttributes(
-        this,
-        "MediaSigningPrivateKeyParameter",
-        {
-          parameterName: mediaSigningPrivateKeyParameterName
-        }
-      );
-
-    const createHandler = (id: string, entry: string) =>
-      new NodejsFunction(this, id, {
-        runtime: Runtime.NODEJS_22_X,
-        entry: path.join(__dirname, "../../packages/backend/src", entry),
-        handler: "handler",
-        bundling: {
-          minify: true,
-          sourceMap: true
-        }
+    const secureParameter = (id: string, name: string) =>
+      StringParameter.fromSecureStringParameterAttributes(this, id, {
+        parameterName: `${parameterPrefix}/${name}`
       });
 
-    const postsTable = new Table(this, "PostsTable", {
-      partitionKey: {
-        name: "PK",
-        type: AttributeType.STRING
-      },
-      sortKey: {
-        name: "SK",
-        type: AttributeType.STRING
-      },
+    const firebaseServiceAccount = secureParameter(
+      "FirebaseServiceAccountParameter", "firebase-service-account"
+    );
+    const mediaSigningPublicKey = StringParameter.fromStringParameterName(
+      this, "MediaSigningPublicKeyParameter", `${parameterPrefix}/media-signing-public-key`
+    );
+    const mediaSigningPrivateKey = secureParameter(
+      "MediaSigningPrivateKeyParameter", "media-signing-private-key"
+    );
+    const stripeConfig = props.stripeMode
+      ? secureParameter("StripeConfigParameter", "stripe-config")
+      : undefined;
+
+    const key = (name: string) => ({ name, type: AttributeType.STRING });
+    const table = (id: string, timeToLiveAttribute?: string) => new Table(this, id, {
+      partitionKey: key("PK"),
+      sortKey: key("SK"),
       billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: production,
+      pointInTimeRecoverySpecification: production
+        ? { pointInTimeRecoveryEnabled: true }
+        : undefined,
+      timeToLiveAttribute
     });
-    postsTable.addGlobalSecondaryIndex({
+    const posts = table("PostsTable", "expiresAt");
+    posts.addGlobalSecondaryIndex({
       indexName: "GSI1",
-      partitionKey: {
-        name: "GSI1PK",
-        type: AttributeType.STRING
-      },
-      sortKey: {
-        name: "GSI1SK",
-        type: AttributeType.STRING
-      },
+      partitionKey: key("GSI1PK"),
+      sortKey: key("GSI1SK"),
       projectionType: ProjectionType.ALL
     });
-
-    const usersTable = new Table(this, "UsersTable", {
-      partitionKey: {
-        name: "PK",
-        type: AttributeType.STRING
-      },
-      sortKey: {
-        name: "SK",
-        type: AttributeType.STRING
-      },
-      billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY
+    posts.addGlobalSecondaryIndex({
+      indexName: "GSI2",
+      partitionKey: key("GSI2PK"),
+      sortKey: key("GSI2SK"),
+      projectionType: ProjectionType.KEYS_ONLY
     });
-
-    const profilesTable = new Table(this, "ProfilesTable", {
-      partitionKey: {
-        name: "PK",
-        type: AttributeType.STRING
-      },
-      sortKey: {
-        name: "SK",
-        type: AttributeType.STRING
-      },
-      billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY
-    });
-
-    const subscriptionsTable = new Table(this, "SubscriptionsTable", {
-      partitionKey: {
-        name: "PK",
-        type: AttributeType.STRING
-      },
-      sortKey: {
-        name: "SK",
-        type: AttributeType.STRING
-      },
-      billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY
-    });
+    const tables = {
+      posts,
+      users: table("UsersTable"),
+      profiles: table("ProfilesTable"),
+      subscriptions: table("SubscriptionsTable")
+    };
 
     const mediaBucket = new Bucket(this, "MediaBucket", {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
-      cors: [
-        {
-          allowedMethods: [HttpMethods.POST],
-          allowedOrigins: ["*"],
-          allowedHeaders: ["*"]
-        }
-      ],
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-      autoDeleteObjects: true
+      enforceSSL: true,
+      cors: [{
+        allowedMethods: [HttpMethods.POST],
+        allowedOrigins: origins,
+        allowedHeaders: ["*"],
+        maxAge: 600
+      }],
+      // The new prefixes contain temporary inputs only. Existing customer
+      // originals and processed media are outside the expiration rules.
+      lifecycleRules: ["posts/original-v2/", "posts/input-v2/", "profiles/original-v2/"].map(prefix => ({
+        prefix,
+        expiration: cdk.Duration.days(30)
+      })),
+      removalPolicy: production ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: !production
     });
+    if (!production) {
+      // Preserve the legacy dev custom resource as well as the bucket.
+      // Removing that resource during an update could trigger a purge.
+      // The L2 auto-delete construct requires DESTROY at validation. Set the
+      // retention policies on the generated CloudFormation resources directly.
+      const bucket = mediaBucket.node.defaultChild as cdk.CfnResource;
+      bucket.addOverride("DeletionPolicy", "Retain");
+      bucket.addOverride("UpdateReplacePolicy", "Retain");
+      const cleanup = mediaBucket.node.findChild("AutoDeleteObjectsCustomResource");
+      (cleanup.node.defaultChild as cdk.CfnResource).applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+    }
 
     const cloudFrontLogsBucket = new Bucket(this, "CloudFrontLogsBucket", {
       autoDeleteObjects: true,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
-      lifecycleRules: [
-        {
-          expiration: cdk.Duration.days(7)
-        }
-      ],
+      lifecycleRules: [{ expiration: cdk.Duration.days(7) }],
       objectOwnership: ObjectOwnership.OBJECT_WRITER,
       removalPolicy: cdk.RemovalPolicy.DESTROY
     });
+    const mediaLayer = createMediaLayer(this);
 
-    const mediaConvertRole = new Role(this, "MediaConvertRole", {
-      assumedBy: new ServicePrincipal("mediaconvert.amazonaws.com")
-    });
+    // Keep environment bindings and their permissions together. Preserve the
+    // original logical IDs so existing stacks update the same functions.
+    const handler = (name: string, file: string, options: HandlerOptions = {}) => {
+      const worker = options.mediaWorker;
+      const fn = new NodejsFunction(this, `${name}Handler`, {
+        runtime: Runtime.NODEJS_22_X,
+        entry: path.join(handlers, `${file}.ts`),
+        handler: "handler",
+        logGroup: new LogGroup(this, `${name}Logs`, {
+          retention: RetentionDays.TWO_WEEKS,
+          removalPolicy: cdk.RemovalPolicy.DESTROY
+        }),
+        timeout: cdk.Duration.seconds(worker ? 300 : options.stripeConfig ? 20 : 10),
+        memorySize: worker ? 1024 : 256,
+        layers: worker ? [mediaLayer] : [],
+        bundling: {
+          // The runtime SDK can lag MediaConvert Probe and signing helpers.
+          bundleAwsSDK: true,
+          externalModules: worker ? ["sharp"] : [],
+          minify: true
+        }
+      });
+
+      for (const tableName of Object.keys(tables) as (keyof typeof tables)[]) {
+        const access = options[tableName];
+        if (!access) continue;
+        const table = tables[tableName];
+        fn.addEnvironment(`${tableName.toUpperCase()}_TABLE_NAME`, table.tableName);
+        // DynamoDB transactions authorize the actions on each item.
+        table.grant(fn, ...tableActions[access]);
+      }
+      if (options.signMedia) {
+        fn.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
+        fn.addEnvironment("MEDIA_SIGNING_KEY_PAIR_ID", mediaPublicKey.publicKeyId);
+        fn.addEnvironment("MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME", mediaSigningPrivateKey.parameterName);
+        mediaSigningPrivateKey.grantRead(fn);
+      }
+      if (options.subscriptions && props.stripeMode) {
+        fn.addEnvironment("STRIPE_MODE", props.stripeMode);
+      }
+      if (options.stripeConfig && stripeConfig) {
+        fn.addEnvironment("STRIPE_CONFIG_PARAMETER_NAME", stripeConfig.parameterName);
+        stripeConfig.grantRead(fn);
+      }
+      return fn;
+    };
 
     const mediaPublicKey = new PublicKey(this, "MediaPublicKey", {
-      encodedKey: mediaSigningPublicKeyParameter.stringValue
+      encodedKey: mediaSigningPublicKey.stringValue
     });
     const mediaKeyGroup = new KeyGroup(this, "MediaKeyGroup", {
       items: [mediaPublicKey]
     });
     const mediaCachePolicy = new CachePolicy(this, "MediaCachePolicy", {
-      defaultTtl: cdk.Duration.minutes(1),
-      maxTtl: cdk.Duration.minutes(1),
+      // CloudFront verifies the signature on every request, including cache hits.
+      defaultTtl: cdk.Duration.hours(1),
+      maxTtl: cdk.Duration.days(1),
       minTtl: cdk.Duration.seconds(0)
     });
-    const getSignedHlsManifestHandler = createHandler(
-      "GetSignedHlsManifestHandler",
-      "handlers/get-signed-hls-manifest.ts"
-    );
-    const getSignedHlsManifestUrl =
-      getSignedHlsManifestHandler.addFunctionUrl({
-        authType: FunctionUrlAuthType.AWS_IAM
-      });
-
+    const manifest = handler("GetSignedHlsManifest", "get-signed-hls-manifest");
+    manifest.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    mediaBucket.grantRead(manifest, "posts/processed/*.m3u8");
+    const manifestUrl = manifest.addFunctionUrl({
+      authType: FunctionUrlAuthType.AWS_IAM
+    });
+    const signedBehavior = {
+      allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
+      responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
+      trustedKeyGroups: [mediaKeyGroup],
+      viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
+    };
     const mediaDistribution = new Distribution(this, "MediaDistribution", {
       defaultBehavior: {
-        allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
+        ...signedBehavior,
         cachePolicy: mediaCachePolicy,
-        origin: S3BucketOrigin.withOriginAccessControl(mediaBucket),
-        responseHeadersPolicy:
-          ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
-        trustedKeyGroups: [mediaKeyGroup],
-        viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
+        origin: S3BucketOrigin.withOriginAccessControl(mediaBucket)
       },
       enableLogging: true,
       logBucket: cloudFrontLogsBucket,
@@ -237,665 +268,261 @@ export class ApplicationStack extends cdk.Stack {
     const mediaBaseUrl = `https://${mediaDistribution.distributionDomainName}`;
     mediaDistribution.addBehavior(
       "posts/processed/*.m3u8",
-      FunctionUrlOrigin.withOriginAccessControl(getSignedHlsManifestUrl),
+      FunctionUrlOrigin.withOriginAccessControl(manifestUrl),
       {
-        allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
+        ...signedBehavior,
         cachePolicy: CachePolicy.CACHING_DISABLED,
-        originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-        responseHeadersPolicy:
-          ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
-        trustedKeyGroups: [mediaKeyGroup],
-        viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
+        originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER
       }
     );
-    getSignedHlsManifestHandler.addPermission(
-      "AllowMediaDistributionFunctionUrlInvoke",
-      {
-        action: "lambda:InvokeFunction",
-        invokedViaFunctionUrl: true,
-        principal: new ServicePrincipal("cloudfront.amazonaws.com"),
-        sourceArn: mediaDistribution.distributionArn
-      }
-    );
-    const postProcessingQueue = new Queue(this, "PostProcessingQueue", {
-      visibilityTimeout: cdk.Duration.minutes(5)
+    manifest.addPermission("AllowMediaDistributionFunctionUrlInvoke", {
+      action: "lambda:InvokeFunction",
+      invokedViaFunctionUrl: true,
+      principal: new ServicePrincipal("cloudfront.amazonaws.com"),
+      sourceArn: mediaDistribution.distributionArn
     });
-    const profilePictureProcessingQueue = new Queue(
-      this,
-      "ProfilePictureProcessingQueue",
-      {
-        visibilityTimeout: cdk.Duration.minutes(5)
-      }
-    );
 
-    const healthHandler = createHandler("HealthHandler", "handlers/health.ts");
-    const firebaseAuthorizerHandler = createHandler(
-      "FirebaseAuthorizerHandler",
-      "handlers/firebase-authorizer.ts"
-    );
-    const completeOnboardingHandler = createHandler(
-      "CompleteOnboardingHandler",
-      "handlers/complete-onboarding.ts"
-    );
-    const getCurrentUserHandler = createHandler(
-      "GetCurrentUserHandler",
-      "handlers/get-current-user.ts"
-    );
-    const updateCurrentProfileHandler = createHandler(
-      "UpdateCurrentProfileHandler",
-      "handlers/update-current-profile.ts"
-    );
-    const createProfilePictureUploadHandler = createHandler(
-      "CreateProfilePictureUploadHandler",
-      "handlers/create-profile-picture-upload.ts"
-    );
-    const completeProfilePictureUploadHandler = createHandler(
-      "CompleteProfilePictureUploadHandler",
-      "handlers/complete-profile-picture-upload.ts"
-    );
-    const getProfilePictureStatusHandler = createHandler(
-      "GetProfilePictureStatusHandler",
-      "handlers/get-profile-picture-status.ts"
-    );
-    const createPostUploadHandler = createHandler(
-      "CreatePostUploadHandler",
-      "handlers/create-post-upload.ts"
-    );
-    const finalizePostHandler = createHandler(
-      "FinalizePostHandler",
-      "handlers/finalize-post.ts"
-    );
-    const getPostStatusHandler = createHandler(
-      "GetPostStatusHandler",
-      "handlers/get-post-status.ts"
-    );
-    const getProfileHandler = createHandler(
-      "GetProfileHandler",
-      "handlers/get-profile.ts"
-    );
-    const getProfilePostsHandler = createHandler(
-      "GetProfilePostsHandler",
-      "handlers/get-profile-posts.ts"
-    );
-    const getPostDetailHandler = createHandler(
-      "GetPostDetailHandler",
-      "handlers/get-post-detail.ts"
-    );
-    const deletePostHandler = createHandler(
-      "DeletePostHandler",
-      "handlers/delete-post.ts"
-    );
-    const likePostHandler = createHandler(
-      "LikePostHandler",
-      "handlers/like-post.ts"
-    );
-    const getProfileSubscriptionHandler = createHandler(
-      "GetProfileSubscriptionHandler",
-      "handlers/get-profile-subscription.ts"
-    );
-    const updateProfileSubscriptionHandler = createHandler(
-      "UpdateProfileSubscriptionHandler",
-      "handlers/update-profile-subscription.ts"
-    );
-    const getSubscriptionsHandler = createHandler(
-      "GetSubscriptionsHandler",
-      "handlers/get-subscriptions.ts"
-    );
-    const createMediaWorker = (id: string, entry: string) =>
-      new NodejsFunction(this, id, {
-        runtime: Runtime.NODEJS_22_X,
-        entry: path.join(__dirname, "../../packages/backend/src/handlers", entry),
-        handler: "handler",
-        memorySize: 1024,
-        timeout: cdk.Duration.minutes(5),
-        bundling: {
-          forceDockerBundling: true,
-          minify: true,
-          sourceMap: true,
-          nodeModules: ["sharp"]
-        }
-      });
-    const processPostMediaHandler = createMediaWorker(
-      "ProcessPostMediaHandler", "process-post-media.ts"
-    );
-    const processProfilePictureHandler = createMediaWorker(
-      "ProcessProfilePictureHandler", "process-profile-picture.ts"
-    );
-    const completePostVideoProcessingHandler = createMediaWorker(
-      "CompletePostVideoProcessingHandler", "complete-post-video-processing.ts"
-    );
+    const mediaConvertRole = new Role(this, "MediaConvertRole", {
+      assumedBy: new ServicePrincipal("mediaconvert.amazonaws.com")
+    });
+    mediaBucket.grantRead(mediaConvertRole, "posts/input-v2/*");
+    mediaBucket.grantPut(mediaConvertRole, "posts/processed/*");
 
-    createPostUploadHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    createProfilePictureUploadHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    createProfilePictureUploadHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    firebaseAuthorizerHandler.addEnvironment(
-      "USERS_TABLE_NAME",
-      usersTable.tableName
-    );
-    firebaseAuthorizerHandler.addEnvironment(
-      "FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME",
-      firebaseServiceAccountParameterName
-    );
-    finalizePostHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    finalizePostHandler.addEnvironment(
-      "POST_PROCESSING_QUEUE_URL",
-      postProcessingQueue.queueUrl
-    );
-    finalizePostHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    finalizePostHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    finalizePostHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    completeProfilePictureUploadHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    completeProfilePictureUploadHandler.addEnvironment(
-      "PROFILE_PICTURE_PROCESSING_QUEUE_URL",
-      profilePictureProcessingQueue.queueUrl
-    );
-    getProfilePictureStatusHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getPostStatusHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    getProfilePostsHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    getProfilePostsHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getProfilePostsHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    getProfilePostsHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    getProfilePostsHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    getPostDetailHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    getPostDetailHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getPostDetailHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    getPostDetailHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    getPostDetailHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    getSignedHlsManifestHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    deletePostHandler.addEnvironment("POSTS_TABLE_NAME", postsTable.tableName);
-    deletePostHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    deletePostHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    likePostHandler.addEnvironment("POSTS_TABLE_NAME", postsTable.tableName);
-    likePostHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    processPostMediaHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    processPostMediaHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    processPostMediaHandler.addEnvironment(
-      "MEDIACONVERT_ROLE_ARN",
-      mediaConvertRole.roleArn
-    );
-    completePostVideoProcessingHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    completePostVideoProcessingHandler.addEnvironment(
-      "POSTS_TABLE_NAME",
-      postsTable.tableName
-    );
-    processProfilePictureHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    processProfilePictureHandler.addEnvironment(
-      "MEDIA_BUCKET_NAME",
-      mediaBucket.bucketName
-    );
-    completeOnboardingHandler.addEnvironment(
-      "USERS_TABLE_NAME",
-      usersTable.tableName
-    );
-    completeOnboardingHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getCurrentUserHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    updateCurrentProfileHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    updateCurrentProfileHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    updateCurrentProfileHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    updateCurrentProfileHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    getProfileHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getProfileHandler.addEnvironment("POSTS_TABLE_NAME", postsTable.tableName);
-    getProfileHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    getProfileHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    getProfileHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    getProfileSubscriptionHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getProfileSubscriptionHandler.addEnvironment(
-      "SUBSCRIPTIONS_TABLE_NAME",
-      subscriptionsTable.tableName
-    );
-    updateProfileSubscriptionHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    updateProfileSubscriptionHandler.addEnvironment(
-      "SUBSCRIPTIONS_TABLE_NAME",
-      subscriptionsTable.tableName
-    );
-    getSubscriptionsHandler.addEnvironment(
-      "PROFILES_TABLE_NAME",
-      profilesTable.tableName
-    );
-    getSubscriptionsHandler.addEnvironment(
-      "SUBSCRIPTIONS_TABLE_NAME",
-      subscriptionsTable.tableName
-    );
-    getSubscriptionsHandler.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-    getSubscriptionsHandler.addEnvironment(
-      "MEDIA_SIGNING_KEY_PAIR_ID",
-      mediaPublicKey.publicKeyId
-    );
-    getSubscriptionsHandler.addEnvironment(
-      "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
-      mediaSigningPrivateKeyParameterName
-    );
-    mediaBucket.grantPut(createPostUploadHandler);
-    mediaBucket.grantPut(createProfilePictureUploadHandler);
-    mediaBucket.grantRead(getSignedHlsManifestHandler);
-    mediaBucket.grantRead(deletePostHandler);
-    mediaBucket.grantDelete(deletePostHandler);
-    mediaBucket.grantReadWrite(mediaConvertRole);
-    usersTable.grantReadData(firebaseAuthorizerHandler);
-    firebaseServiceAccountParameter.grantRead(firebaseAuthorizerHandler);
-    mediaSigningPrivateKeyParameter.grantRead(finalizePostHandler);
-    mediaSigningPrivateKeyParameter.grantRead(updateCurrentProfileHandler);
-    mediaSigningPrivateKeyParameter.grantRead(getProfileHandler);
-    mediaSigningPrivateKeyParameter.grantRead(getSubscriptionsHandler);
-    mediaSigningPrivateKeyParameter.grantRead(getProfilePostsHandler);
-    mediaSigningPrivateKeyParameter.grantRead(getPostDetailHandler);
-    mediaBucket.grantReadWrite(processPostMediaHandler);
-    mediaBucket.grantRead(completePostVideoProcessingHandler, "posts/processed/*/thumbnail.0000000.jpg");
-    mediaBucket.grantPut(completePostVideoProcessingHandler, "posts/processed/*-preview.webp");
-    mediaBucket.grantReadWrite(processProfilePictureHandler);
-    processPostMediaHandler.addToRolePolicy(
-      new PolicyStatement({
-        effect: Effect.ALLOW,
-        actions: [
-          "mediaconvert:CreateJob",
-          "mediaconvert:Probe"
-        ],
-        resources: ["*"]
-      })
-    );
-    processPostMediaHandler.addToRolePolicy(
-      new PolicyStatement({
-        effect: Effect.ALLOW,
-        actions: ["iam:PassRole"],
-        resources: [mediaConvertRole.roleArn]
-      })
-    );
-    deletePostHandler.addToRolePolicy(
-      new PolicyStatement({
-        effect: Effect.ALLOW,
-        actions: ["mediaconvert:CancelJob"],
-        resources: ["*"]
-      })
-    );
-    postProcessingQueue.grantSendMessages(finalizePostHandler);
-    postProcessingQueue.grantConsumeMessages(processPostMediaHandler);
-    profilePictureProcessingQueue.grantSendMessages(
-      completeProfilePictureUploadHandler
-    );
-    profilePictureProcessingQueue.grantConsumeMessages(
-      processProfilePictureHandler
-    );
-    processPostMediaHandler.addEventSource(
-      new SqsEventSource(postProcessingQueue, {
-        batchSize: 5
-      })
-    );
-    processProfilePictureHandler.addEventSource(
-      new SqsEventSource(profilePictureProcessingQueue, {
-        batchSize: 5
-      })
-    );
-    postsTable.grantWriteData(finalizePostHandler);
-    postsTable.grantReadData(getPostStatusHandler);
-    postsTable.grantReadWriteData(processPostMediaHandler);
-    postsTable.grantReadWriteData(completePostVideoProcessingHandler);
-    postsTable.grantReadData(getProfileHandler);
-    postsTable.grantReadData(getProfilePostsHandler);
-    postsTable.grantReadData(getPostDetailHandler);
-    postsTable.grantReadWriteData(deletePostHandler);
-    postsTable.grantReadWriteData(likePostHandler);
-    usersTable.grantWriteData(completeOnboardingHandler);
-    profilesTable.grantWriteData(completeOnboardingHandler);
-    usersTable.grant(
-      completeOnboardingHandler,
-      "dynamodb:TransactWriteItems"
-    );
-    profilesTable.grant(
-      completeOnboardingHandler,
-      "dynamodb:TransactWriteItems"
-    );
-    profilesTable.grantReadData(getCurrentUserHandler);
-    profilesTable.grantWriteData(updateCurrentProfileHandler);
-    profilesTable.grantWriteData(createProfilePictureUploadHandler);
-    profilesTable.grant(
-      createProfilePictureUploadHandler,
-      "dynamodb:ConditionCheckItem",
-      "dynamodb:TransactWriteItems"
-    );
-    profilesTable.grantWriteData(completeProfilePictureUploadHandler);
-    profilesTable.grantReadData(getProfilePictureStatusHandler);
-    profilesTable.grantReadWriteData(processProfilePictureHandler);
-    profilesTable.grant(
-      processProfilePictureHandler,
-      "dynamodb:TransactWriteItems"
-    );
-    profilesTable.grantReadData(getProfileHandler);
-    profilesTable.grantReadData(getProfilePostsHandler);
-    profilesTable.grantReadData(getPostDetailHandler);
-    profilesTable.grantReadData(deletePostHandler);
-    profilesTable.grantReadData(likePostHandler);
-    profilesTable.grantReadData(getProfileSubscriptionHandler);
-    profilesTable.grantReadData(updateProfileSubscriptionHandler);
-    profilesTable.grantReadData(getSubscriptionsHandler);
-    subscriptionsTable.grantReadData(getProfileSubscriptionHandler);
-    subscriptionsTable.grantReadWriteData(updateProfileSubscriptionHandler);
-    subscriptionsTable.grantReadData(getSubscriptionsHandler);
+    const processPost = handler("ProcessPostMedia", "process-post-media", {
+      posts: "readWrite", mediaWorker: true
+    });
+    processPost.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    processPost.addEnvironment("MEDIACONVERT_ROLE_ARN", mediaConvertRole.roleArn);
+    mediaBucket.grantRead(processPost, "posts/original*/*");
+    mediaBucket.grantReadWrite(processPost, "posts/input-v2/*");
+    mediaBucket.grantPut(processPost, "posts/processed/*");
+    processPost.addToRolePolicy(new PolicyStatement({
+      actions: ["mediaconvert:CreateJob", "mediaconvert:Probe"],
+      resources: ["*"]
+    }));
+    processPost.addToRolePolicy(new PolicyStatement({
+      actions: ["iam:PassRole"],
+      resources: [mediaConvertRole.roleArn],
+      conditions: { StringEquals: { "iam:PassedToService": "mediaconvert.amazonaws.com" } }
+    }));
 
+    const processPicture = handler("ProcessProfilePicture", "process-profile-picture", {
+      profiles: "readWrite", mediaWorker: true
+    });
+    processPicture.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    mediaBucket.grantReadWrite(processPicture, "profiles/*");
+
+    const completeVideo = handler("CompletePostVideoProcessing", "complete-post-video-processing", {
+      posts: "readWrite", mediaWorker: true
+    });
+    completeVideo.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    mediaBucket.grantRead(completeVideo, "posts/processed/*/thumbnail.0000000.jpg");
+    mediaBucket.grantPut(completeVideo, "posts/processed/*-preview.webp");
     new Rule(this, "MediaConvertPostVideoCompletionRule", {
       eventPattern: {
         source: ["aws.mediaconvert"],
         detailType: ["MediaConvert Job State Change"],
         detail: {
-          status: ["COMPLETE", "ERROR"]
+          status: ["COMPLETE", "ERROR"],
+          userMetadata: {
+            postId: [{ exists: true }],
+            // Jobs submitted before the dev upgrade had no bucket identifier.
+            bucket: production ? [mediaBucket.bucketName] : [mediaBucket.bucketName, { exists: false }]
+          }
         }
       },
-      targets: [new LambdaFunction(completePostVideoProcessingHandler)]
+      targets: [new LambdaFunction(completeVideo)]
     });
+
+    const connectQueue = (
+      id: string, variable: string, producer: NodejsFunction, consumer: NodejsFunction
+    ) => {
+      const queue = new Queue(this, id, {
+        visibilityTimeout: cdk.Duration.minutes(30),
+        deadLetterQueue: {
+          maxReceiveCount: 5,
+          queue: new Queue(this, `${id}DLQ`, { retentionPeriod: cdk.Duration.days(14) })
+        }
+      });
+      producer.addEnvironment(variable, queue.queueUrl);
+      queue.grantSendMessages(producer);
+      consumer.addEventSource(new SqsEventSource(queue, {
+        batchSize: 5,
+        reportBatchItemFailures: true,
+        // Preserve low-traffic polling optimization for the dev queues.
+        maxConcurrency: production ? 20 : undefined
+      }));
+    };
 
     const api = new HttpApi(this, "HttpApi", {
       corsPreflight: {
-        allowHeaders: [
-          "content-type",
-          "authorization"
-        ],
+        allowHeaders: ["content-type", "authorization"],
         allowMethods: [
-          CorsHttpMethod.GET,
-          CorsHttpMethod.POST,
-          CorsHttpMethod.PATCH,
-          CorsHttpMethod.PUT,
-          CorsHttpMethod.DELETE,
-          CorsHttpMethod.OPTIONS
+          CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.PATCH,
+          CorsHttpMethod.PUT, CorsHttpMethod.DELETE, CorsHttpMethod.OPTIONS
         ],
-        allowOrigins: ["*"]
+        allowOrigins: origins,
+        maxAge: cdk.Duration.minutes(10)
       }
     });
+    const authorizer = handler("FirebaseAuthorizer", "firebase-authorizer", { users: "read" });
+    authorizer.addEnvironment("FIREBASE_SERVICE_ACCOUNT_PARAMETER_NAME", firebaseServiceAccount.parameterName);
+    firebaseServiceAccount.grantRead(authorizer);
+    const firebase = new HttpLambdaAuthorizer("FirebaseAuthorizer", authorizer, {
+      responseTypes: [HttpLambdaResponseType.SIMPLE],
+      identitySource: ["$request.header.Authorization"],
+      resultsCacheTtl: cdk.Duration.minutes(1)
+    });
 
-    const firebaseAuthorizer = new HttpLambdaAuthorizer(
-      "FirebaseAuthorizer",
-      firebaseAuthorizerHandler,
-      {
-        responseTypes: [HttpLambdaResponseType.SIMPLE],
-        identitySource: ["$request.header.Authorization"],
-        resultsCacheTtl: cdk.Duration.minutes(5)
+    const stage = api.defaultStage!.node.defaultChild as CfnStage;
+    stage.defaultRouteSettings = {
+      throttlingBurstLimit: production ? 1_000 : 80,
+      throttlingRateLimit: production ? 500 : 40
+    };
+    const writeLimit = {
+      ThrottlingBurstLimit: production ? 50 : 5,
+      ThrottlingRateLimit: production ? 20 : 2
+    };
+    const limitedPosts = [
+      "/posts/upload", "/me/profile-picture",
+      "/billing/connect", "/billing/checkout", "/billing/portal"
+    ];
+    stage.routeSettings = Object.fromEntries(limitedPosts.map(url => [`POST ${url}`, writeLimit]));
+
+    const { GET, POST, PATCH, PUT, DELETE } = HttpMethod;
+    const routes = (
+      name: string,
+      file: string,
+      options: HandlerOptions,
+      endpoints: { path: string; methods: HttpMethod[]; public?: boolean }[]
+    ) => {
+      const fn = handler(name, file, options);
+      const integration = new HttpLambdaIntegration(`${name}Integration`, fn);
+      for (const endpoint of endpoints) {
+        const created = api.addRoutes({
+          path: endpoint.path,
+          methods: endpoint.methods,
+          integration,
+          authorizer: endpoint.public ? undefined : firebase
+        });
+        // API Gateway validates that route-specific throttle targets exist.
+        if (limitedPosts.includes(endpoint.path) && endpoint.methods.includes(POST)) {
+          stage.node.addDependency(...created);
+        }
       }
-    );
+      return fn;
+    };
 
-    api.addRoutes({
-      path: "/health",
-      methods: [HttpMethod.GET],
-      integration: new HttpLambdaIntegration("HealthIntegration", healthHandler)
-    });
+    routes("Health", "health", {}, [
+      { methods: [GET], path: "/health", public: true }
+    ]);
+    routes("CompleteOnboarding", "complete-onboarding", {
+      users: "put", profiles: "put"
+    }, [{ methods: [POST], path: "/me/onboarding" }]);
+    routes("GetCurrentUser", "get-current-user", { profiles: "read" }, [
+      { methods: [GET], path: "/me" }
+    ]);
+    routes("UpdateCurrentProfile", "update-current-profile", {
+      profiles: "update", signMedia: true
+    }, [{ methods: [PATCH], path: "/me/profile" }]);
 
-    api.addRoutes({
-      path: "/me/onboarding",
-      methods: [HttpMethod.POST],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "CompleteOnboardingIntegration",
-        completeOnboardingHandler
-      )
-    });
+    const pictureUpload = routes("CreateProfilePictureUpload", "create-profile-picture-upload", {
+      profiles: "put", posts: "update"
+    }, [{ methods: [POST], path: "/me/profile-picture" }]);
+    pictureUpload.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    tables.profiles.grant(pictureUpload, "dynamodb:ConditionCheckItem");
+    mediaBucket.grantPut(pictureUpload, "profiles/original-v2/*");
+    const completePicture = routes("CompleteProfilePictureUpload", "complete-profile-picture-upload", {
+      profiles: "update"
+    }, [{ methods: [POST], path: "/me/profile-picture/complete" }]);
+    connectQueue("ProfilePictureProcessingQueue", "PROFILE_PICTURE_PROCESSING_QUEUE_URL", completePicture, processPicture);
+    routes("GetProfilePictureStatus", "get-profile-picture-status", { profiles: "read" }, [
+      { methods: [GET], path: "/me/profile-picture/{imageId}" }
+    ]);
 
-    api.addRoutes({
-      path: "/me",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetCurrentUserIntegration",
-        getCurrentUserHandler
-      )
-    });
+    const postUpload = routes("CreatePostUpload", "create-post-upload", { posts: "write" }, [
+      { methods: [POST], path: "/posts/upload" }
+    ]);
+    postUpload.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    postUpload.addEnvironment("VIDEO_UPLOADS_PER_DAY", String(props.videoUploadsPerDay));
+    mediaBucket.grantPut(postUpload, "posts/original-v2/*");
+    const finalizePost = routes("FinalizePost", "finalize-post", {
+      posts: "update", subscriptions: "read", signMedia: true
+    }, [{ methods: [POST], path: "/posts" }]);
+    connectQueue("PostProcessingQueue", "POST_PROCESSING_QUEUE_URL", finalizePost, processPost);
+    routes("GetPostStatus", "get-post-status", { posts: "read" }, [
+      { methods: [GET], path: "/posts/{postId}" }
+    ]);
 
-    api.addRoutes({
-      path: "/me/profile",
-      methods: [HttpMethod.PATCH],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "UpdateCurrentProfileIntegration",
-        updateCurrentProfileHandler
-      )
-    });
+    const profilePosts = "/profiles/{username}/posts";
+    const postDetail = `${profilePosts}/{postId}`;
+    const readFeed = {
+      profiles: "read", posts: "read", subscriptions: "read", signMedia: true
+    } as const;
+    routes("GetProfile", "get-profile", {
+      profiles: "read", posts: "read", signMedia: true
+    }, [{ methods: [GET], path: "/profiles/{username}", public: true }]);
+    routes("GetProfilePosts", "get-profile-posts", readFeed, [
+      { methods: [GET], path: profilePosts },
+      { methods: [GET], path: `/public${profilePosts}`, public: true }
+    ]);
+    routes("GetPostDetail", "get-post-detail", readFeed, [
+      { methods: [GET], path: postDetail },
+      { methods: [GET], path: `/public${postDetail}`, public: true }
+    ]);
+    routes("GetFeed", "get-feed", readFeed, [
+      { methods: [GET], path: "/discover", public: true },
+      { methods: [GET], path: "/feed" }
+    ]);
+    routes("UpdatePost", "update-post", { profiles: "read", posts: "update" }, [
+      { methods: [PATCH], path: postDetail }
+    ]);
+    const deletePost = routes("DeletePost", "delete-post", {
+      profiles: "read", posts: "readWrite"
+    }, [{ methods: [DELETE], path: postDetail }]);
+    deletePost.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
+    mediaBucket.grantRead(deletePost, "posts/*");
+    mediaBucket.grantDelete(deletePost, "posts/*");
+    deletePost.addToRolePolicy(new PolicyStatement({
+      actions: ["mediaconvert:CancelJob"], resources: ["*"]
+    }));
+    routes("LikePost", "like-post", {
+      profiles: "read", posts: "readWrite", subscriptions: "read"
+    }, [{ methods: [POST, DELETE], path: `${postDetail}/like` }]);
 
-    api.addRoutes({
-      path: "/me/profile-picture",
-      methods: [HttpMethod.POST],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "CreateProfilePictureUploadIntegration",
-        createProfilePictureUploadHandler
-      )
-    });
+    routes("Social", "social", { ...readFeed, posts: "readWrite" }, [
+      { methods: [GET], path: "/me/saved" },
+      { methods: [GET, PUT, DELETE], path: "/posts/{postId}/saved" },
+      { methods: [POST], path: "/posts/{postId}/reports" },
+      { methods: [GET, POST], path: "/posts/{postId}/comments" },
+      { methods: [DELETE], path: "/posts/{postId}/comments/{commentId}" }
+    ]);
 
-    api.addRoutes({
-      path: "/me/profile-picture/complete",
-      methods: [HttpMethod.POST],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "CompleteProfilePictureUploadIntegration",
-        completeProfilePictureUploadHandler
-      )
-    });
+    const subscription = "/subscriptions/profile/{profileId}";
+    routes("GetProfileSubscription", "get-profile-subscription", {
+      profiles: "read", subscriptions: "read"
+    }, [{ methods: [GET], path: subscription }]);
+    routes("UpdateProfileSubscription", "update-profile-subscription", {
+      profiles: "read", subscriptions: "readWrite"
+    }, [{ methods: [PUT, DELETE], path: subscription }]);
+    routes("GetSubscriptions", "get-subscriptions", {
+      profiles: "read", subscriptions: "read", signMedia: true
+    }, [{ methods: [GET], path: "/me/subscriptions" }]);
 
-    api.addRoutes({
-      path: "/me/profile-picture/{imageId}",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetProfilePictureStatusIntegration",
-        getProfilePictureStatusHandler
-      )
-    });
+    routes("Billing", "billing", {
+      profiles: "read", subscriptions: "readWrite", stripeConfig: true
+    }, [
+      { methods: [GET], path: "/me/memberships" },
+      { methods: [GET], path: "/billing/creators/{profileId}" },
+      { methods: [POST], path: "/billing/checkout" },
+      { methods: [POST], path: "/billing/portal" },
+      { methods: [POST], path: "/billing/connect" }
+    ]);
+    routes("StripeWebhook", "stripe-webhook", {
+      subscriptions: "readWrite", stripeConfig: true
+    }, [{ methods: [POST], path: "/billing/webhook", public: true }]);
 
-    api.addRoutes({
-      path: "/posts/upload",
-      methods: [HttpMethod.POST],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "CreatePostUploadIntegration",
-        createPostUploadHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/posts",
-      methods: [HttpMethod.POST],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "FinalizePostIntegration",
-        finalizePostHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/posts/{postId}",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetPostStatusIntegration",
-        getPostStatusHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/profiles/{username}",
-      methods: [HttpMethod.GET],
-      integration: new HttpLambdaIntegration(
-        "GetProfileIntegration",
-        getProfileHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/profiles/{username}/posts",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetProfilePostsIntegration",
-        getProfilePostsHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/profiles/{username}/posts/{postId}",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetPostDetailIntegration",
-        getPostDetailHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/profiles/{username}/posts/{postId}",
-      methods: [HttpMethod.DELETE],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "DeletePostIntegration",
-        deletePostHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/profiles/{username}/posts/{postId}/like",
-      methods: [HttpMethod.POST, HttpMethod.DELETE],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "LikePostIntegration",
-        likePostHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/subscriptions/profile/{profileId}",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetProfileSubscriptionIntegration",
-        getProfileSubscriptionHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/subscriptions/profile/{profileId}",
-      methods: [HttpMethod.PUT, HttpMethod.DELETE],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "UpdateProfileSubscriptionIntegration",
-        updateProfileSubscriptionHandler
-      )
-    });
-
-    api.addRoutes({
-      path: "/me/subscriptions",
-      methods: [HttpMethod.GET],
-      authorizer: firebaseAuthorizer,
-      integration: new HttpLambdaIntegration(
-        "GetSubscriptionsIntegration",
-        getSubscriptionsHandler
-      )
-    });
-
-    new cdk.CfnOutput(this, "ApiUrl", {
-      value: api.apiEndpoint
-    });
-
-    new cdk.CfnOutput(this, "MediaUrl", {
-      value: mediaBaseUrl
-    });
+    new cdk.CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
+    new cdk.CfnOutput(this, "MediaUrl", { value: mediaBaseUrl });
   }
 }

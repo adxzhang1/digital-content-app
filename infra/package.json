@@ -11,6 +11,8 @@
     "deploy": "cdk deploy",
     "destroy": "cdk destroy",
     "synth": "cdk synth",
+    "publish:web": "node scripts/publish-web.mjs",
+    "test": "npm run synth -- --quiet && node --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

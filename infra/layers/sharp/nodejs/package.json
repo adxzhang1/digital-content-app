@@ -1,0 +1,7 @@
+{
+  "name": "media-processing-layer",
+  "private": true,
+  "dependencies": {
+    "sharp": "0.35.6"
+  }
+}

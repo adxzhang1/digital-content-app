@@ -3,12 +3,61 @@ import * as cdk from "aws-cdk-lib";
 import { ApplicationStack } from "../lib/application-stack.js";
 
 const app = new cdk.App();
-const stage = "dev";
+const stage = app.node.tryGetContext("stage") ?? "dev";
+if (stage !== "dev" && stage !== "prod") {
+  throw new Error("Expected -c stage=dev or -c stage=prod.");
+}
+const stripeMode = app.node.tryGetContext("stripe");
+if (stripeMode !== undefined && stripeMode !== "test" && stripeMode !== "live") {
+  throw new Error("Expected -c stripe=test, -c stripe=live or no Stripe configuration.");
+}
+if (stripeMode && stripeMode !== (stage === "dev" ? "test" : "live")) {
+  throw new Error("Use Stripe test mode in dev, live mode in prod, or leave billing disabled.");
+}
+const videoUploadsPerDay = Number(app.node.tryGetContext("videoUploadsPerDay") ?? 20);
+if (!Number.isSafeInteger(videoUploadsPerDay) || videoUploadsPerDay < 0) {
+  throw new Error("videoUploadsPerDay must be a non-negative integer.");
+}
 
-new ApplicationStack(app, `DigitalContentApp-${stage}`, {
+const stack = new ApplicationStack(app, `DigitalContentApp-${stage}`, {
   stage,
+  stripeMode,
+  videoUploadsPerDay,
+  terminationProtection: stage === "prod",
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION
   }
 });
+if (stage === "prod" && !stripeMode) {
+  cdk.Annotations.of(stack).addWarning(
+    "Stripe is disabled. Existing Stripe subscriptions would keep billing without access or portal links. " +
+    "Pass -c stripe=live on every deployment of a paying site."
+  );
+}
+
+// Account-wide spend alerts also include data transfer and service costs that
+// may be absent from per-resource cost allocation tags.
+const recipient = app.node.tryGetContext("budgetEmail");
+const amount = Number(app.node.tryGetContext("budgetUsd") ?? 10);
+if (recipient !== undefined || app.node.tryGetContext("budgetUsd") !== undefined) {
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient) || !Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Specify a valid budgetEmail and positive budgetUsd for AWS Budgets.");
+  }
+  new cdk.aws_budgets.CfnBudget(stack, "MonthlyAccountBudget", {
+    budget: {
+      budgetType: "COST",
+      timeUnit: "MONTHLY",
+      budgetLimit: { amount, unit: "USD" }
+    },
+    notificationsWithSubscribers: [50, 80, 100].map(threshold => ({
+      notification: {
+        notificationType: "ACTUAL",
+        comparisonOperator: "GREATER_THAN",
+        thresholdType: "PERCENTAGE",
+        threshold
+      },
+      subscribers: [{ subscriptionType: "EMAIL", address: recipient }]
+    }))
+  });
+}
