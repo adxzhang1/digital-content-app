@@ -1,176 +1,171 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, CreditCard, Crown, LockKeyhole, Wallet } from "lucide-react";
 import { Modal } from "@/app/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
 import {
-  beginCheckout,
-  demoBilling,
-  isActive,
-  periodEnd,
-  plan,
+  canJoin,
+  checkoutStatus,
+  membershipLabel,
+  monthlyPrice,
   type BillingAction,
-  type Creator,
-  type Membership,
-} from "./demo-billing";
+  type BillingConfig,
+  type Offer,
+} from "./billing";
+import { fetchMemberships, fetchOffer, openStripe } from "./billing-api";
 import styles from "./membership.module.css";
 
-const price = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: plan.currency,
-}).format(plan.unitAmount / 100);
-const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format;
-const billingKey = (account: AppAccount) => [
-  "demo-memberships",
-  account.userId,
-];
-
-function useMemberships(account: AppAccount) {
-  const [now, setNow] = useState(() => Date.now());
-  const query = useQuery({
-    queryKey: billingKey(account),
-    queryFn: () => demoBilling(window.localStorage, account).list(),
-    staleTime: 0,
-    networkMode: "always",
-    refetchOnWindowFocus: true,
-  });
-  const { refetch } = query;
-  useEffect(() => {
-    const refresh = () => {
-      setNow(Date.now());
-      void refetch();
-    };
-    const timer = window.setInterval(() => setNow(Date.now()), 60000);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [refetch]);
-  return { query, now };
-}
-
-type Props = { account: AppAccount; creator: Creator };
-
-export function SupportButton({ account, creator }: Props) {
-  const { query, now } = useMemberships(account);
-  if (account.profileId === creator.profileId || query.isPending) return null;
-  if (query.isError)
-    return (
-      <button className={styles.trigger} onClick={() => void query.refetch()}>
-        Retry demo billing
-      </button>
-    );
-  const membership = query.data.find(
-    (record) =>
-      record.creator.profileId === creator.profileId && isActive(record, now),
-  );
-  return (
-    <MembershipButton
-      account={account}
-      creator={creator}
-      membership={membership}
-    />
-  );
-}
-
-export function Memberships() {
+export function useMemberships(checkoutProfileId?: string) {
   const { account } = useAuth();
-  return account ? (
-    <MembershipList account={account} key={account.userId} />
-  ) : null;
+  const query = useQuery({
+    enabled: Boolean(account),
+    queryKey: ["memberships", account?.userId],
+    queryFn: fetchMemberships,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+    // The Checkout redirect can beat Stripe's webhook. Only the API can
+    // confirm activation. Avoid long-lived polling if reconciliation fails.
+    refetchInterval: ({ state }) =>
+      state.data && !state.error && state.dataUpdateCount < 6 &&
+      checkoutStatus(state.data, checkoutProfileId) === "waiting" ? 3_000 : false,
+  });
+  const creatorStatus = query.isPending ? "loading" :
+    query.isError ? "error" :
+    query.data.creatorStatus === "unlinked" ? "inactive" :
+    query.data.creatorStatus;
+  return { ...query, creatorStatus };
 }
 
-function MembershipList({ account }: { account: AppAccount }) {
-  const { query, now } = useMemberships(account);
-  if (query.isError)
-    return (
-      <p role="alert">
-        Demo memberships unavailable.{" "}
-        <button onClick={() => void query.refetch()}>Retry</button>
-      </p>
-    );
-  if (!query.data?.length) return null;
-  const active = query.data.filter((item) => isActive(item, now));
+function TestMode({ mode }: Pick<BillingConfig, "mode">) {
+  if (mode !== "test") return null;
+  return <span className={styles.badge}>Stripe test mode</span>;
+}
+
+function StripeLink({
+  action,
+  profileId,
+  label,
+}: {
+  action: BillingAction;
+  profileId?: string;
+  label: string;
+}) {
+  const request = useMutation({
+    mutationFn: () => openStripe(action, profileId),
+  });
   return (
-    <section className={styles.list} aria-label="Demo memberships">
-      <h2>
-        Creator memberships <span className={styles.badge}>Demo</span>
-      </h2>
-      <p>Saved in this browser only. No money changes hands.</p>
-      {active.map((item) => (
-        <div className={styles.row} key={item.id}>
-          <div>
-            <Link
-              href={"/profiles/" + encodeURIComponent(item.creator.username)}
-            >
-              @{item.creator.username}
-            </Link>
-            <p>
-              {price} / month · {item.cancelAt ? "Ends" : "Renews"}{" "}
-              {date(item.cancelAt ?? periodEnd(item.startedAt, now))}
-            </p>
-          </div>
-          <MembershipButton
-            account={account}
-            creator={item.creator}
-            membership={item}
-            compact
+    <div className={styles.link}>
+      <button
+        type="button"
+        className={action === "checkout" ? styles.primary : styles.trigger}
+        disabled={request.isPending}
+        onClick={() => request.mutate()}
+      >
+        {request.isPending ? "Opening Stripe…" : label}
+        <ArrowUpRight size={16} aria-hidden />
+      </button>
+      {request.error && (
+        <p role="alert">
+          {request.error instanceof TypeError || request.error instanceof SyntaxError
+            ? "Could not reach Stripe. Check your connection and try again."
+            : request.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function BillingError({ retry }: { retry: () => void }) {
+  return (
+    <p className={styles.message} role="alert">
+      Couldn’t load memberships.{" "}
+      <button type="button" onClick={retry}>Try again</button>
+    </p>
+  );
+}
+
+export function CreatorBilling() {
+  const { data, isError, refetch, creatorStatus } = useMemberships();
+  if (isError) return <BillingError retry={refetch} />;
+  if (!data) return <p role="status">Checking payout status…</p>;
+
+  const ready = creatorStatus === "ready";
+  const pending = creatorStatus === "pending";
+  return (
+    <section className={styles.creator} aria-label="Creator memberships">
+      <div className={styles.heading}>
+        <Wallet size={19} aria-hidden />
+        <h2>Paid memberships</h2>
+        <TestMode mode={data.mode} />
+      </div>
+      {data.enabled ? (
+        <>
+          <p>
+            {ready
+              ? "Payouts connected. You can publish members-only posts."
+              : pending
+                ? "Stripe is reviewing your details or needs more information. Complete setup before publishing members-only posts."
+                : "Connect your Stripe account to publish members-only posts and receive payouts."}
+          </p>
+          <strong>{monthlyPrice(data)} USD per member each month</strong>
+          <StripeLink
+            action="connect"
+            label={ready ? "View payouts" : pending ? "Review setup" : "Connect Stripe"}
           />
-        </div>
-      ))}
-      {!active.length && <p>No active memberships.</p>}
-      <details>
-        <summary>Demo payment history</summary>
-        {query.data.map((item) => (
-          <div className={styles.row} key={item.id}>
-            <div>
-              <strong>@{item.creator.username}</strong>
-              <p>
-                Initial checkout · {date(item.startedAt)} ·{" "}
-                {isActive(item, now) ? "Approved" : "Ended"}
-              </p>
-            </div>
-            <strong>{price}</strong>
-          </div>
-        ))}
-      </details>
-      <h2>Free subscriptions</h2>
+        </>
+      ) : (
+        <p>
+          Paid memberships aren’t available yet. Share exclusive posts with
+          followers for free.
+        </p>
+      )}
     </section>
   );
 }
 
-function MembershipButton({
+type Creator = { profileId: string; username: string };
+
+export function SupportButton({
   account,
   creator,
-  membership,
-  compact,
-}: Props & { membership?: Membership; compact?: boolean }) {
+  showUnavailable = false,
+}: {
+  account: AppAccount;
+  creator: Creator;
+  showUnavailable?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const { data, isError, refetch } = useQuery({
+    enabled: account.profileId !== creator.profileId,
+    queryKey: ["membership-offer", account.userId, creator.profileId],
+    queryFn: () => fetchOffer(creator.profileId),
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  });
+  if (isError) return <BillingError retry={refetch} />;
+  if (!data) return null;
+  const join = canJoin(data);
+  if (!data.enabled || (!join && !data.membership)) {
+    return showUnavailable ? <p className={styles.message}>Memberships unavailable</p> : null;
+  }
+  if (!join) {
+    return <Link className={styles.trigger} href="/me/subscriptions/">Manage membership</Link>;
+  }
   return (
     <>
-      <button
-        type="button"
-        className={styles.trigger}
-        onClick={() => setOpen(true)}
-      >
-        {compact
-          ? "Manage"
-          : membership
-            ? "Manage membership"
-            : "Support · " + price + "/mo"}
-        {!compact && <span className={styles.badge}>Demo</span>}
+      <button className={styles.trigger} type="button" onClick={() => setOpen(true)}>
+        <Crown size={16} aria-hidden />
+        Join · {monthlyPrice(data)}/mo
+        <TestMode mode={data.mode} />
       </button>
       {open && (
-        <BillingDialog
-          account={account}
+        <CheckoutDialog
+          offer={data}
           creator={creator}
-          membership={membership}
           onClose={() => setOpen(false)}
         />
       )}
@@ -178,140 +173,95 @@ function MembershipButton({
   );
 }
 
-function BillingDialog({
-  account,
+function CheckoutDialog({
+  offer,
   creator,
-  membership,
   onClose,
-}: Props & { membership?: Membership; onClose: () => void }) {
-  const client = useQueryClient();
-  const [session] = useState(() =>
-    membership ? null : beginCheckout(account, creator),
-  );
-  const [decline, setDecline] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState("");
-  const [now] = useState(() => Date.now());
-
-  function submit(action: BillingAction) {
-    try {
-      const records = demoBilling(window.localStorage, account).submit(action);
-      client.setQueryData(billingKey(account), records);
-      setResult(
-        action.type === "checkout"
-          ? "Membership started"
-          : action.type === "cancel"
-            ? "Renewal canceled"
-            : "Renewal resumed",
-      );
-      setError("");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Please try again.");
-      void client.invalidateQueries({ queryKey: billingKey(account) });
-    }
-  }
-  const end =
-    membership?.cancelAt ?? periodEnd(membership?.startedAt ?? now, now);
+}: {
+  offer: Offer;
+  creator: Creator;
+  onClose: () => void;
+}) {
   return (
-    <Modal
-      title={result || (membership ? "Manage membership" : "Creator checkout")}
-      onClose={onClose}
-    >
+    <Modal title="Join membership" onClose={onClose}>
       <div className={styles.checkout}>
-        <div className={styles.banner}>
-          <span className={styles.badge}>Stripe demo</span> No real payments or
-          payouts.
-        </div>
+        <TestMode mode={offer.mode} />
         <div className={styles.row}>
-          <div>
-            <strong>@{creator.username}</strong>
-            <p>Monthly supporter membership</p>
-          </div>
-          <strong>{price} USD</strong>
+          <strong>@{creator.username}</strong>
+          <strong>{monthlyPrice(offer)} USD / month</strong>
         </div>
-        {result ? (
-          <>
-            <p role="status">
-              {result}.{" "}
-              {membership?.cancelAt
-                ? "Your demo membership ends"
-                : "Next simulated renewal"}{" "}
-              {date(end)}.
-            </p>
-            <button className={styles.primary} onClick={onClose}>
-              Done
-            </button>
-          </>
-        ) : membership ? (
-          <>
-            <p>
-              Started {date(membership.startedAt)} ·{" "}
-              {membership.cancelAt ? "Ends" : "Renews"} {date(end)}
-            </p>
-            <p>
-              {membership.cancelAt
-                ? "Resume monthly renewals to keep this membership after the end date."
-                : "Cancel renewal to end this membership after the current month. Your free subscription stays unchanged."}
-            </p>
-            <button
-              className={membership.cancelAt ? styles.primary : styles.cancel}
-              onClick={() =>
-                submit({
-                  type: membership.cancelAt ? "resume" : "cancel",
-                  id: membership.id,
-                })
-              }
-            >
-              {membership.cancelAt ? "Resume renewal" : "Cancel renewal"}
-            </button>
-          </>
-        ) : session ? (
-          <>
-            <p>For {account.email}</p>
-            <fieldset>
-              <legend>Choose a demo card</legend>
-              {[false, true].map((value) => (
-                <label key={String(value)}>
-                  <input
-                    type="radio"
-                    name="demo-card"
-                    checked={decline === value}
-                    onChange={() => {
-                      setDecline(value);
-                      setError("");
-                    }}
-                  />
-                  <span>Visa •••• {value ? "0002" : "4242"}</span>
-                  <small>{value ? "Decline" : "Approve"}</small>
-                </label>
-              ))}
-            </fieldset>
-            <div className={styles.row}>
-              Demo total today <strong>{price} USD</strong>
-            </div>
-            <p>
-              Simulates {price} monthly starting today. Cancel anytime in
-              Subscriptions. This demo stays in this browser and doesn’t change
-              post access.
-            </p>
-            <button
-              className={styles.primary}
-              onClick={() =>
-                submit({
-                  type: "checkout",
-                  session,
-                  outcome: decline ? "declined" : "approved",
-                })
-              }
-            >
-              Simulate payment · {price}
-            </button>
-          </>
-        ) : (
-          <p>This membership ended. Close and reopen checkout to rejoin.</p>
-        )}
-        {error && <p role="alert">{error}</p>}
+        <div className={styles.heading}>
+          <LockKeyhole size={18} aria-hidden />
+          Access all members-only posts
+        </div>
+        <p>
+          Your subscription renews monthly until canceled. Manage payment
+          details or cancel from Memberships. You’ll review the total on Stripe
+          before paying.
+        </p>
+        <StripeLink action="checkout" profileId={creator.profileId} label="Continue to Stripe" />
       </div>
     </Modal>
+  );
+}
+
+export function Memberships({
+  checkout,
+  profileId,
+}: {
+  checkout: string | null;
+  profileId: string | null;
+}) {
+  const target = (checkout === "success" && profileId) || undefined;
+  const { data, isError, refetch, isFetching } = useMemberships(target);
+  if (isError) return <BillingError retry={refetch} />;
+  if (!data) return <p role="status">Loading memberships…</p>;
+  const status = checkoutStatus(data, target);
+  return (
+    <section className={styles.list} aria-label="Paid memberships">
+      <div className={styles.heading}>
+        <CreditCard aria-hidden size={20} />
+        <h2>Paid memberships</h2>
+        <TestMode mode={data.mode} />
+      </div>
+      {data.enabled && checkout === "cancel" && (
+        <p role="status">Checkout closed.</p>
+      )}
+      {status === "confirmed" && (
+        <p role="status">Your membership is active. Open the creator’s profile to see exclusive posts.</p>
+      )}
+      {status === "waiting" && (
+        <p role="status" className={styles.message}>
+          Waiting for payment confirmation from Stripe. This can take a few
+          minutes.{" "}
+          <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? "Checking…" : "Check again"}
+          </button>
+        </p>
+      )}
+      {!data.enabled ? (
+        <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
+      ) : !data.memberships.length ? (
+        !status && <p>Join a creator to unlock their members-only posts.</p>
+      ) : (
+        data.memberships.map(item => (
+          <div className={styles.row} key={item.profileId}>
+            <div>
+              <a href={`/profiles/${encodeURIComponent(item.username)}/`}>
+                {item.displayName}
+              </a>
+              <p>@{item.username}</p>
+            </div>
+            <div className={styles.status}>
+              {item.active && <strong>{monthlyPrice(data)} / month</strong>}
+              <p>{membershipLabel(item)}</p>
+            </div>
+          </div>
+        ))
+      )}
+      {data.enabled && data.portalAvailable && (
+        <StripeLink label="Manage billing" action="portal" />
+      )}
+    </section>
   );
 }
