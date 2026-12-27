@@ -12,6 +12,7 @@ async function services(page: Page, baseURL?: string) {
     refreshed: 0,
     uploaded: 0,
     deleted: false,
+    permanent: false,
     visibility: "",
     caption: "",
   };
@@ -73,7 +74,10 @@ async function services(page: Page, baseURL?: string) {
       case "/posts/post_test":
         return send({ post: { postId, status: "READY" } });
       case "/profiles/tester/posts/post_test":
-        if (request.method() === "DELETE") state.deleted = true;
+        if (request.method() === "DELETE") {
+          state.deleted = true;
+          state.permanent = url.searchParams.get("deleteMode") === "force";
+        }
         if (request.method() === "PATCH") state.caption = request.postDataJSON().caption;
         return send({ post: { postId, caption: state.caption } });
       default:
@@ -102,6 +106,11 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   await page.reload();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await page.getByText("A second take").click();
+  await dialog.getByRole("textbox").fill("A third take");
+  await dialog.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("A third take")).toBeVisible();
+  await expect(page.getByText("A second take")).not.toBeVisible();
+  await page.getByText("A third take").click();
   await expect(dialog.getByRole("img").first()).toHaveAttribute("alt", "02.webp");
   await expect(dialog.getByRole("button", { name: "Public" })).toHaveAttribute("aria-pressed", "true");
   await dialog.getByRole("button", { name: "Publish" }).click();
@@ -109,7 +118,7 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   expect(state.uploaded).toBe(2);
   expect(state.visibility).toBe("PUBLIC");
   await dialog.getByRole("button", { name: "Back to posts" }).click();
-  await expect(page.getByText("A second take")).toBeVisible();
+  await expect(page.getByText("A third take")).toBeVisible();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await expect(page.getByText("No drafts yet")).toBeVisible();
 });
@@ -148,9 +157,13 @@ test("Studio filters, edits and confirms deletion of a published post", async ({
   await page.getByRole("button", { name: "Manage post", exact: true }).click();
   await dialog.getByRole("button", { name: "Delete" }).click();
   expect(state.deleted).toBe(false);
-  await dialog.getByRole("button", { name: "Delete post", exact: true }).click();
+  const erase = dialog.getByRole("checkbox", { name: /media files/ });
+  await expect(erase).not.toBeChecked();
+  await erase.check();
+  await dialog.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(page.getByText("Share your first post")).toBeVisible();
   expect(state.deleted).toBe(true);
+  expect(state.permanent).toBe(true);
 });
 
 test("unverified creators can draft and explicitly request verification before uploading", async ({ page, baseURL }) => {

@@ -16,10 +16,11 @@ export function ManagePost({ username, post, onClose }: Props) {
   const client = useQueryClient();
   const [caption, setCaption] = useState(post.caption);
   const [confirming, setConfirming] = useState(false);
+  const [eraseMedia, setEraseMedia] = useState(false);
   const dirty = caption.trim() !== post.caption;
   const mutation = useMutation({
     mutationFn: async (remove: boolean) => {
-      if (remove) return deletePost({ username, post });
+      if (remove) return deletePost({ username, post, deleteMode: eraseMedia ? "force" : "soft" });
       return updateCaption(username, post.postId, caption.trim());
     },
     onSuccess: () => {
@@ -41,13 +42,24 @@ export function ManagePost({ username, post, onClose }: Props) {
       {confirming ? (
         <div className={styles.form}>
           <p>This removes the post from your profile and feeds. You can’t restore it from Studio.</p>
+          <label className={styles.erase}>
+            <input type="checkbox" checked={eraseMedia} disabled={busy}
+              onChange={event => setEraseMedia(event.target.checked)} />
+            Also delete the media files permanently
+          </label>
+          <p className={styles.hint}>
+            {eraseMedia
+              ? "Cached previews or previously downloaded copies may remain."
+              : "Orbit will keep the media files in storage."}
+          </p>
           <div className={styles.actions}>
             <button className={styles.button} disabled={busy} onClick={() => {
               mutation.reset();
+              setEraseMedia(false);
               setConfirming(false);
             }}>Cancel</button>
             <button className={styles.destructive} disabled={busy} onClick={() => mutation.mutate(true)}>
-              {busy ? "Deleting…" : "Delete post"}
+              {busy ? "Deleting…" : eraseMedia ? "Delete permanently" : "Delete post"}
             </button>
           </div>
         </div>

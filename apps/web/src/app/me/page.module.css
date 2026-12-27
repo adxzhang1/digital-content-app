@@ -259,6 +259,8 @@
 .form, .form label { display: grid; gap: 18px; }
 .form, .form label, .form input, .form textarea { min-width: 0; width: 100%; }
 .form label { gap: 8px; font-size: .93rem; }
+.form .erase { display: flex; gap: 10px; align-items: center; }
+.form .erase input { width: 20px; height: 20px; accent-color: var(--accent); flex-shrink: 0; }
 .form input, .form textarea {
   background: var(--background);
   border: 1px solid var(--border);

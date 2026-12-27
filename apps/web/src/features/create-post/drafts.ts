@@ -79,7 +79,9 @@ export async function saveDraft(
   const { profileId, caption, visibility, files } = draft;
   const summary: DraftSummary = {
     profileId,
-    id: draft.id ?? crypto.randomUUID(),
+    // Identify the exact revision. Publishing a stale draft in another tab
+    // may remove that revision but must never discard a newer local save.
+    id: crypto.randomUUID(),
     savedAt: Date.now(),
     caption,
     visibility,
@@ -87,6 +89,10 @@ export async function saveDraft(
     video: files[0]?.type.startsWith("video/") ?? false,
   };
   await access("readwrite", (summaries, media) => {
+    if (draft.id) {
+      summaries.delete([profileId, draft.id]);
+      media.delete([profileId, draft.id]);
+    }
     media.put(files, [profileId, summary.id]);
     return summaries.put(summary);
   });
