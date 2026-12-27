@@ -39,6 +39,16 @@ npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-o
 
 The publisher verifies the selected stack and build endpoint, uploads assets before HTML, and requests one wildcard invalidation. It syncs immutable chunks and recopies mutable assets on each publish to restore even same-size files with older timestamps. Publishing preserves previous chunks for open tabs. **Removing a page or file from the export leaves the previous URL available.**
 
+After deploying the moderation handler, run the read-only role check from the repository root before [granting moderator access](../packages/backend/MODERATOR-ACCESS.md).
+
+```sh
+AWS_REGION=us-west-2 node infra/scripts/check-moderation-role.mjs dev
+```
+
+Choose the deployed region and stage. The caller needs `cloudformation:ListStackResources`, `iam:GetRole` and `iam:SimulatePrincipalPolicy`. The check uses synthetic keys and the deployed Lambda role to simulate expected table access and denials. It reads no app records and grants no privileges. It complements the [local transaction suite](../packages/backend/scripts/moderation-local.md) and [hosted access tests](../packages/backend/ACCEPTANCE.md). It cannot establish that a live reviewer successfully submitted a decision.
+
+Keep `dynamodb:EnclosingOperation` on the three ordinary write actions. The [DynamoDB authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html) lists different supported condition keys for `ConditionCheckItem`. Requiring that extra condition on a check caused the [IAM policy simulator](https://docs.aws.amazon.com/cli/latest/reference/iam/simulate-principal-policy.html) to deny the action. Preserve the partition restrictions and the no-return-value condition on all transaction items.
+
 Keep the last known good static export, matching source revision, CDK context and stack outputs in your release system. To roll back the UI, restore that exact export to a clean `apps/web/out`, dry-run the publisher against the same API and publish again. Verify the home page, profile links and sign-in after invalidation. The publisher updates files in sequence, so an interrupted publish can leave a partial release. For an API rollback, review the previous revision's CDK diff for retained data compatibility and use the original stage, billing, budget and upload limits.
 
 To review retired URLs, run this optional read-only command with the exact deployed export still in `apps/web/out`.
