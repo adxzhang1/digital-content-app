@@ -10,8 +10,8 @@ import {
   authErrorResponse,
   requireVerifiedCreator
 } from "../lib/auth.js";
-import { documentClient } from "../lib/dynamodb.js";
-import { maxImageBytes, quotaError, uploadQuotas } from "../lib/upload-quota.js";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { maxImageBytes, quotaError, reserveUpload, uploadQuotas } from "../lib/upload-quota.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { s3Client } from "../lib/s3.js";
@@ -85,7 +85,7 @@ export async function handler(
   };
 
   try {
-    await documentClient.send(
+    await reserveUpload(
       new TransactWriteCommand({
         TransactItems: [
           {
@@ -94,6 +94,7 @@ export async function handler(
               Item: {
                 PK: `PROFILE_IMAGE#${imageId}`,
                 SK: "METADATA",
+                uploadExpiresAt: Math.floor(Date.now() / 1000) + 3600,
                 ...profilePicture
               },
               ConditionExpression: "attribute_not_exists(PK)"
@@ -109,7 +110,7 @@ export async function handler(
               ConditionExpression: "attribute_exists(PK)"
             }
           },
-          ...uploadQuotas(authenticatedUser.profileId, "AVATAR")
+          ...uploadQuotas(authenticatedUser.profileId, { type: "AVATAR", imageBytes: sizeBytes })
         ]
       })
     );
@@ -117,8 +118,8 @@ export async function handler(
     const limited = quotaError(error, 2);
     if (limited) return limited;
     if (
-      error instanceof Error &&
-      error.name === "TransactionCanceledException"
+      error instanceof TransactionCanceledException &&
+      error.CancellationReasons?.[1]?.Code === "ConditionalCheckFailed"
     ) {
       return json(404, {
         code: "PROFILE_NOT_FOUND",

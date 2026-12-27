@@ -6,13 +6,14 @@ import { TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { documentClient } from "../lib/dynamodb.js";
 import { sqsClient } from "../lib/sqs.js";
-import { maxImageBytes, maxVideoBytes } from "../lib/upload-quota.js";
+import { maxImageBytes, maxVideoBytes, uploadQuotas } from "../lib/upload-quota.js";
 
 Object.assign(process.env, {
   AWS_REGION: "us-west-2", AWS_ACCESS_KEY_ID: "TEST", AWS_SECRET_ACCESS_KEY: "TEST",
   POSTS_TABLE_NAME: "posts", PROFILES_TABLE_NAME: "profiles",
   MEDIA_BUCKET_NAME: "media", POST_PROCESSING_QUEUE_URL: "queue",
-  VIDEO_UPLOADS_PER_DAY: "13", STRIPE_MODE: "disabled",
+  VIDEO_UPLOADS_PER_DAY: "13", STRIPE_MODE: "disabled", IMAGE_UPLOAD_MIB_PER_DAY: "100",
+  PROFILE_PICTURE_PROCESSING_QUEUE_URL: "avatars",
   MEDIA_BASE_URL: "https://cdn.test", MEDIA_SIGNING_KEY_PAIR_ID: "test",
   MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "test"
 });
@@ -62,7 +63,7 @@ test("site and per-user limits are checked atomically with the reservation and q
   t.mock.method(documentClient, "send", async (command: unknown) => {
     assert.ok(command instanceof TransactWriteCommand);
     const items = command.input.TransactItems!;
-    assert.deepEqual(items.slice(1).map(item => item.Update?.ExpressionAttributeValues?.[":max"]), [20, 5, 13]);
+    assert.deepEqual(items.slice(1).map(item => item.Update?.ExpressionAttributeValues?.[":remaining"]), [19, 4, 12]);
     assert.equal(items[3].Update?.Key?.PK, "UPLOAD_QUOTA#SITE");
     assert.match(items[3].Update?.Key?.SK, /^\d{4}-\d\d-\d\d#VIDEO$/);
     throw new TransactionCanceledException({
@@ -78,10 +79,15 @@ test("profile picture grants use a temporary prefix and debit the avatar quota",
   const { handler } = await import("./create-profile-picture-upload.js");
   t.mock.method(documentClient, "send", async (command: unknown) => {
     assert.ok(command instanceof TransactWriteCommand);
-    const [image, check, quota] = command.input.TransactItems!;
+    const [image, check, quota, global] = command.input.TransactItems!;
     assert.match(image.Put?.Item?.originalKey, /^profiles\/original-v2\/creator\//);
     assert.equal(check.ConditionCheck?.Key?.PK, "PROFILE#creator");
-    assert.equal(quota.Update?.ExpressionAttributeValues?.[":max"], 10);
+    assert.equal(quota.Update?.ExpressionAttributeValues?.[":remaining"], 9);
+    assert.ok(image.Put?.Item?.uploadExpiresAt > Date.now() / 1000 + 3500);
+    assert.equal(global.Update?.Key?.PK, "UPLOAD_QUOTA#SITE");
+    assert.match(global.Update?.Key?.SK, /#IMAGE_BYTES$/);
+    assert.equal(global.Update?.ExpressionAttributeValues?.[":debit"], maxImageBytes);
+    assert.equal(global.Update?.ExpressionAttributeValues?.[":remaining"], 9 * maxImageBytes);
     return {};
   });
   const result = await handler(request(image));
@@ -132,5 +138,73 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
   assert.equal((await finalize(request(changed))).statusCode, 409);
   assert.equal((await finalize(request(entry))).statusCode, 201);
   assert.equal((await finalize(request(entry))).statusCode, 409);
+  assert.equal(queued, 1);
+});
+
+test("one shared image budget debits the maximum size of every signed upload and retries conflicts only", async t => {
+  const { handler: reserve } = await import("./create-post-upload.js");
+  const { handler: avatar } = await import("./create-profile-picture-upload.js");
+  let attempts = 0;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof TransactWriteCommand);
+    const items = command.input.TransactItems!;
+    const shared = items.at(-1)!.Update!;
+    assert.equal(shared.Key?.PK, "UPLOAD_QUOTA#SITE");
+    assert.match(shared.Key?.SK, /#IMAGE_BYTES$/);
+    assert.match(shared.ConditionExpression!, /#used <= :remaining/);
+    attempts++;
+    if (attempts <= 2) {
+      assert.equal(shared.ExpressionAttributeValues?.[":debit"], 10 * maxImageBytes);
+      assert.equal(shared.ExpressionAttributeValues?.[":remaining"], 0);
+      if (attempts === 1) {
+        throw new TransactionCanceledException({
+          $metadata: {}, message: "conflict", CancellationReasons: [{}, {}, { Code: "TransactionConflict" }]
+        });
+      }
+      return {};
+    }
+    throw new TransactionCanceledException({
+      $metadata: {}, message: "limit", CancellationReasons: [{}, {}, {}, { Code: "ConditionalCheckFailed" }]
+    });
+  });
+  const result = await reserve(request({ ...upload, media: Array(10).fill(image) }));
+  assert.equal(result.statusCode, 200);
+  for (const grant of JSON.parse(result.body!).media) {
+    const { conditions } = JSON.parse(Buffer.from(grant.upload.fields.Policy, "base64").toString());
+    assert.ok(conditions.some((rule: string[]) => rule[0] === "content-length-range" && Number(rule[2]) === maxImageBytes));
+  }
+  assert.equal((await avatar(request(image))).statusCode, 429);
+  assert.equal(attempts, 3);
+});
+
+test("zero image budget denies the first reservation even when there is no counter", () => {
+  const previous = process.env.IMAGE_UPLOAD_MIB_PER_DAY;
+  try {
+    process.env.IMAGE_UPLOAD_MIB_PER_DAY = "0";
+    const quota = uploadQuotas("creator", { type: "AVATAR", imageBytes: 1 }).at(-1)!.Update;
+    assert.equal(quota.ExpressionAttributeValues[":remaining"], -1);
+    assert.match(quota.ConditionExpression, /^attribute_exists/);
+    assert.doesNotMatch(quota.ConditionExpression, /attribute_not_exists/);
+  } finally {
+    process.env.IMAGE_UPLOAD_MIB_PER_DAY = previous;
+  }
+});
+
+test("avatar completion rejects expired reservations and atomically clears expiry when consumed", async t => {
+  const { handler } = await import("./complete-profile-picture-upload.js");
+  let queued = 0;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof UpdateCommand);
+    assert.match(command.input.ConditionExpression!, /uploadExpiresAt > :now/);
+    assert.match(command.input.ConditionExpression!, /attribute_not_exists\(uploadExpiresAt\) AND createdAt > :cutoff/);
+    assert.match(command.input.UpdateExpression!, /REMOVE uploadExpiresAt/);
+    if (command.input.Key?.PK === "PROFILE_IMAGE#expired") {
+      throw Object.assign(new Error("expired"), { name: "ConditionalCheckFailedException" });
+    }
+    return { Attributes: { imageId: "ok", status: "PROCESSING" } };
+  });
+  t.mock.method(sqsClient, "send", async () => { queued++; return {}; });
+  assert.equal((await handler(request({ imageId: "expired" }))).statusCode, 404);
+  assert.equal((await handler(request({ imageId: "ok" }))).statusCode, 202);
   assert.equal(queued, 1);
 });

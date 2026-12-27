@@ -51,7 +51,8 @@ export async function handler(
   );
   const image = result.Item;
 
-  if (!image || image.profileId !== authenticatedUser.profileId) {
+  if (!image || image.profileId !== authenticatedUser.profileId ||
+      (image.status === "UPLOADING" && image.uploadExpiresAt <= Date.now() / 1000)) {
     return json(404, {
       code: "PROFILE_PICTURE_NOT_FOUND",
       message: "Profile picture not found."

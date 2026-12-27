@@ -3,8 +3,7 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { documentClient } from "../lib/dynamodb.js";
-import { maxImageBytes, maxVideoBytes, quotaError, uploadQuotas } from "../lib/upload-quota.js";
+import { maxImageBytes, maxVideoBytes, quotaError, reserveUpload, uploadQuotas } from "../lib/upload-quota.js";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
@@ -139,7 +138,7 @@ export async function handler(
   // Finalization must match this exact one-use reservation. A caller cannot
   // invent post IDs, switch from image to video or reference another upload.
   try {
-    await documentClient.send(new TransactWriteCommand({
+    await reserveUpload(new TransactWriteCommand({
       TransactItems: [
         {
           Put: {
@@ -156,7 +155,9 @@ export async function handler(
             ConditionExpression: "attribute_not_exists(PK)"
           }
         },
-        ...uploadQuotas(profileId, reserved[0].type === "VIDEO" ? "VIDEO" : "POST")
+        ...uploadQuotas(profileId, reserved[0].type === "VIDEO"
+          ? { type: "VIDEO" }
+          : { type: "POST", imageBytes: mediaItems.reduce((sum, file) => sum + file.sizeBytes, 0) })
       ]
     }));
   } catch (error) {

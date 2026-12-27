@@ -7,7 +7,7 @@ import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import {
   authErrorResponse,
-  requireOnboardedUser
+  requireVerifiedCreator
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
@@ -29,7 +29,7 @@ export async function handler(
   let authenticatedUser;
 
   try {
-    authenticatedUser = requireOnboardedUser(event);
+    authenticatedUser = requireVerifiedCreator(event);
   } catch (error) {
     const response = authErrorResponse(error);
 
@@ -74,13 +74,16 @@ export async function handler(
           SK: "METADATA"
         },
         ConditionExpression:
-          "profileId = :profileId AND #status = :uploading",
-        UpdateExpression: "SET #status = :processing, updatedAt = :updatedAt",
+          "profileId = :profileId AND #status = :uploading AND " +
+          "(uploadExpiresAt > :now OR (attribute_not_exists(uploadExpiresAt) AND createdAt > :cutoff))",
+        UpdateExpression: "SET #status = :processing, updatedAt = :updatedAt REMOVE uploadExpiresAt",
         ExpressionAttributeNames: {
           "#status": "status"
         },
         ExpressionAttributeValues: {
           ":profileId": authenticatedUser.profileId,
+          ":now": Math.floor(Date.now() / 1000),
+          ":cutoff": new Date(Date.now() - 3600_000).toISOString(),
           ":uploading": "UPLOADING",
           ":processing": "PROCESSING",
           ":updatedAt": updatedAt
