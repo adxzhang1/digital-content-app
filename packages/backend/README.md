@@ -24,6 +24,12 @@ The API rejects new members-only posts when creator billing is unavailable. It v
 
 `GET /profiles/{username}/posts` uses the signed-in viewer. The equivalent `GET /public/profiles/{username}/posts` always uses the anonymous view. Both list at most 36 records, newest first. Pass the URL-encoded `nextCursor` back as `cursor` until it is absent. Stale index entries can leave a short or empty page. A locked entry has no caption or thumbnail. The `thumbnailIds` query accepts up to 24 comma-separated IDs, rechecks the profile, status and audience and skips inaccessible thumbnails. Append `/{postId}` to either route for full detail. Locked details return 403 with `POST_LOCKED`, profile ID and audience.
 
+## Creator insights
+
+`GET /me/insights` requires an onboarded creator and always uses the profile in the Firebase authorizer context. It returns `{asOf, partial, posts}` with up to 100 published posts in descending creation order. Each entry contains `postId`, `createdAt`, `visibility`, `caption`, `mediaType`, `likeCount`, `commentCount` and an optional signed `thumbnailUrl`. The counters reflect current likes and comments on the returned posts. Views, revenue and historical interaction times are unavailable.
+
+The endpoint reads at most two GSI1 pages. It checks each candidate against the current base record in a strongly consistent batch before sharing any data. Each page has at most 100 candidates and only unprocessed keys are retried, up to four attempts. `partial` means additional entries exist or the page budget ran out. `asOf` is the UTC request time. A newly published post may still be propagating through the index, and counters can change during the request. Avoid treating these results as a complete account history.
+
 ## Upload and transcode limits
 
 | Resource | Limit |
