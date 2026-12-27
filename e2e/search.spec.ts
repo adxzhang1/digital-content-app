@@ -1,0 +1,108 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const aria = { profileId: "p_aria", username: "aria", displayName: "Aria Kim", bio: "Photographer" };
+const arlo = { profileId: "p_arlo", username: "arlo", displayName: "Arlo Ray", bio: "" };
+const headers = { "access-control-allow-origin": "*" };
+const input = (page: Page) => page.getByRole("textbox", { name: "Search creators and posts" });
+
+type Result = { status?: number; json: unknown };
+
+async function mockSearch(page: Page, respond: (q: string, cursor: string) => Result | Promise<Result>) {
+  const requests: string[] = [];
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/creators/search")) {
+      const q = url.searchParams.get("q") ?? "";
+      const cursor = url.searchParams.get("cursor") ?? "";
+      requests.push(cursor ? q + "/" + cursor : q);
+      const result = await respond(q, cursor);
+      return route.fulfill({ headers, ...result });
+    }
+    if (url.pathname.endsWith("/discover")) return route.fulfill({ headers, json: { posts: [] } });
+    if (url.hostname === "127.0.0.1") return route.continue();
+    return route.abort();
+  });
+  return requests;
+}
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+test("normalizes a mobile handle, debounces typing and clears old results immediately", async ({ page }) => {
+  const requests = await mockSearch(page, () => ({ json: { profiles: [aria] } }));
+  await page.goto("/explore/?view=creators");
+  const field = input(page);
+  await field.fill(" @A");
+  await field.fill(" @Ar");
+  await field.fill(" @Ari ");
+  const creator = page.getByRole("link", { name: "Aria Kim @aria" });
+  await expect(creator).toHaveAttribute("href", "/profiles/aria/");
+  await expect(creator).toBeInViewport({ ratio: 1 });
+  expect(requests).toEqual(["ari"]);
+  await field.fill("a");
+  await expect(creator).toHaveCount(0);
+  await field.fill("two words");
+  await expect(page.getByText("No matches here")).toBeVisible();
+  // Wait past the debounce so disabled requests would be observable.
+  await page.waitForTimeout(400);
+  expect(requests).toEqual(["ari"]);
+  await page.getByRole("button", { name: "Clear search" }).tap();
+  await expect(field).toHaveValue("");
+});
+
+test("topic filters suppress directory lookups while a creators-only search supports pagination", async ({ page }) => {
+  const requests = await mockSearch(page, (_q, cursor) => cursor
+    ? { json: { profiles: [aria, arlo], nextCursor: "aria" } }
+    : { json: { profiles: [aria], nextCursor: "aria" } });
+  await page.goto("/explore/?topic=Travel&q=ar");
+  await expect(input(page)).toHaveValue("ar");
+  await page.waitForTimeout(450);
+  expect(requests).toEqual([]);
+  await page.getByRole("link", { name: "Creators", exact: true }).tap();
+  const next = page.getByRole("button", { name: "Load more creators" });
+  await next.tap();
+  await expect(page.getByRole("link", { name: "Arlo Ray @arlo" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Aria Kim @aria" })).toHaveCount(1);
+  await expect(next).toHaveCount(0);
+  expect(requests).toEqual(["ar", "ar/aria"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("initial and next-page errors retry only the failed page and keep earlier matches", async ({ page }) => {
+  let attempt = 0;
+  const requests = await mockSearch(page, () => {
+    switch (++attempt) {
+      case 1: return { json: { unexpected: "missing profiles" } };
+      case 2: return { json: { profiles: [aria], nextCursor: "aria" } };
+      case 3: return { status: 503, json: {} };
+      default: return { json: { profiles: [arlo] } };
+    }
+  });
+  await page.goto("/explore/?q=ar");
+  const retry = page.getByRole("button", { name: "Retry search" });
+  await retry.tap();
+  await page.getByRole("button", { name: "Load more creators" }).tap();
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("link", { name: "Aria Kim @aria" })).toBeVisible();
+  await retry.tap();
+  await expect(page.getByRole("link", { name: "Arlo Ray @arlo" })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(requests).toEqual(["ar", "ar", "ar/aria", "ar/aria"]);
+});
+
+test("a slow previous prefix cannot replace a newer result", async ({ page }) => {
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const requests = await mockSearch(page, async q => {
+    if (q === "ari") await delayed;
+    return { json: { profiles: q === "ari" ? [aria] : [arlo] } };
+  });
+  await page.goto("/explore/?q=ari");
+  await expect.poll(() => requests.length).toBe(1);
+  await input(page).fill("arl");
+  const current = page.getByRole("link", { name: "Arlo Ray @arlo" });
+  await expect(current).toBeVisible();
+  release();
+  await expect(page.getByRole("link", { name: "Aria Kim @aria" })).toHaveCount(0);
+  await expect(current).toBeVisible();
+  expect(requests).toEqual(["ari", "arl"]);
+});

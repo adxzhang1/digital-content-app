@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Images, LockKeyhole, Play, Search, X } from "lucide-react";
-import { getProfile, profileQueryKey } from "@/features/profile/profile-api";
-import { usernamePattern } from "@/features/auth/flow";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
+import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
 import { collections, matches, originals, uniqueCreators, type Creator, type FeedPost } from "@/features/discover/catalog";
 import { postLink } from "@/features/social/editorial";
@@ -65,29 +63,15 @@ const topics = [...new Set(collections.map(c => c.topic))];
 function Directory({ initial, focus, topic, people }: {
   initial: string; focus: boolean; topic: string; people: boolean;
 }) {
-  const { feed, posts } = useFeed({ grid: true });
+  const { feed, posts, waiting } = useFeed({ grid: true });
   const router = useRouter();
   const [search, setSearch] = useState(initial);
   const username = search.trim().toLowerCase().replace(/^@/, "");
-  const [lookup, setLookup] = useState("");
+  const remote = useCreatorSearch(topic ? "" : search);
   const filtered = posts.filter(post => (!topic || post.profile.topic === topic) && matches(post, search));
-  const hasExact = posts.some(post => !post.location && post.profile.username === username);
-
-  useEffect(() => {
-    if (usernamePattern.test(username) && !hasExact) {
-      const timer = setTimeout(() => setLookup(username), 400);
-      return () => clearTimeout(timer);
-    }
-  }, [username, hasExact]);
-
-  const remote = useQuery({
-    queryKey: profileQueryKey(lookup),
-    queryFn: ({ signal }) => getProfile(lookup, { signal }),
-    enabled: lookup === username && usernamePattern.test(lookup) && !hasExact,
-  });
-  const exact = lookup === username && !hasExact && !topic ? remote.data : undefined;
+  const found = new Set(remote.creators.map(creator => creator.profileId));
   const creators = uniqueCreators([
-    ...(exact ? [exact] : []), ...filtered.map(post => post.profile),
+    ...remote.creators, ...filtered.filter(post => !found.has(post.profileId)).map(post => post.profile),
   ]);
 
   function url(next: string, creators = false) {
@@ -121,30 +105,42 @@ function Directory({ initial, focus, topic, people }: {
           <Link key={name} aria-current={name === topic ? "page" : undefined} href={url(name ?? "")}>{name}</Link>
         ))}
       </nav>
-      {username && !topic && !hasExact && usernamePattern.test(username) && (
-        <div className={styles.status} role="status">
-          {lookup !== username || remote.isPending ? "Looking up @" + username + "…"
-            : remote.isError ? <button onClick={() => void remote.refetch()}>Retry creator lookup</button> : null}
-        </div>
+      {remote.loading && !remote.more && (
+        <p className={styles.status} role="status">Searching creators…</p>
       )}
       {(people || username) && creators.length > 0 && (
         <div className={styles.creators}>
-          {creators.map(creator => <CreatorRow creator={creator} key={creator.profileId} />)}
+          {creators.map(creator => (
+            <CreatorRow
+              creator={creator} key={creator.profileId}
+              showFollow={!found.has(creator.profileId)}
+            />
+          ))}
         </div>
+      )}
+      {remote.error ? (
+        <div role="alert" className={styles.status}>
+          Couldn’t search creators.
+          <button type="button" onClick={remote.retry}>Retry search</button>
+        </div>
+      ) : remote.more && (
+        <button type="button" className={styles.load} disabled={remote.loading} onClick={remote.loadMore}>
+          {remote.loading ? "Loading creators…" : "Load more creators"}
+        </button>
       )}
       {!people && filtered.length > 0 && (
         <div className={styles.grid}>
           {filtered.map(post => <Tile post={post} key={post.postId} />)}
         </div>
       )}
-      {creators.length === 0 && !remote.isFetching && !feed.isFetching && (
+      {creators.length === 0 && !remote.loading && !remote.error && !remote.more && !waiting && !feed.isFetching && (
         <section className={styles.empty}>
           <h2>No matches here</h2>
-          <p>Try the creator’s full username or choose another topic.</p>
+          <p>Try the first letters of a username or choose another topic.</p>
           <Link href="/explore/" onClick={() => setSearch("")}>Reset filters</Link>
         </section>
       )}
-      {(feed.hasNextPage || feed.isError) && !topic && (
+      {(feed.hasNextPage || feed.isError) && !topic && (!people || !username) && (
         <button className={styles.load} disabled={feed.isFetching}
           onClick={() => void (feed.hasNextPage ? feed.fetchNextPage() : feed.refetch())}>
           {feed.isFetching ? "Loading…" : feed.isError ? "Retry live feed" : "Load more"}

@@ -72,8 +72,11 @@
 }
 .status, .note, .back, .empty p, .profile p { color: var(--text-muted); font-size: 14px; line-height: 1.6; }
 .note a, .empty a, .status button { color: var(--accent); }
+.status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.status button { align-items: center; min-height: 44px; font-weight: 650; }
+.creators a { flex: 1; min-width: 0; }
 .note { margin-block: 16px 30px; }
-.load { display: block; margin: 25px auto; }
+.load { display: block; min-height: 44px; margin: 25px auto; }
 .empty { margin: 12vh auto; display: grid; gap: 15px; text-align: center; }
 .back { gap: 6px; width: fit-content; margin-bottom: 26px; }
 .profile { gap: 20px; flex-wrap: wrap; }

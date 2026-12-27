@@ -1,6 +1,10 @@
 import type { Profile, ProfilePostDetail } from "@/features/profile/profile-data";
 
-export type Creator = Omit<Profile, "counts"> & { topic?: string };
+export type Creator = Omit<Profile, "counts" | "userId" | "bio"> & {
+  userId?: string;
+  bio?: string;
+  topic?: string;
+};
 export type FeedPost = ProfilePostDetail & {
   profile: Creator;
   saved?: boolean;
