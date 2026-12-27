@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 const profile = {
   profileId: "creator",
@@ -109,4 +110,76 @@ test("permalinks outside the first page resolve directly and honor access", asyn
   expect(details).toContain("p11");
   await page.goto("/profiles/missing/");
   await expect(page.getByRole("heading", { name: "Profile unavailable" })).toBeVisible();
+});
+
+test("a static shell keeps the requested creator in links and avoids hydration errors", async ({
+  page, baseURL,
+}) => {
+  const errors: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error" && /hydrat/i.test(message.text())) errors.push(message.text());
+  });
+  await mockProfile(page);
+  // Serve the shared placeholder without changing the address bar, as the
+  // CloudFront viewer-request function does for the exported HTML.
+  await page.route(new URL("/profiles/mira/", baseURL).href, route =>
+    route.continue({ url: new URL("/profiles/view/", baseURL).href }));
+  await page.goto("/profiles/mira/");
+  await expect(page.getByRole("heading", { name: profile.displayName })).toBeVisible();
+  await expect(page.locator('nav[aria-label="Main"] a[aria-label="Sign in"]'))
+    .toHaveAttribute("href", "/auth/?next=%2Fprofiles%2Fmira%2F");
+  expect(errors).toEqual([]);
+});
+
+test("following from the viewer unlocks media only after an authorized response", async ({
+  page, baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const post = posts[3];
+  const unlocked = {
+    ...post,
+    caption: "A private update",
+    locked: false,
+    thumbnail: { ...posts[0].thumbnail, mediaId: "private" },
+  };
+  let following = false;
+  let readsBeforeFollow = 0;
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin) return route.continue();
+    if (["identitytoolkit.googleapis.com", "securetoken.googleapis.com"].includes(url.hostname)) {
+      return mockIdentity(route);
+    }
+    const send = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
+    if (request.method() === "OPTIONS") return send({});
+    switch (url.pathname) {
+      case "/me":
+        return send({ status: "ready", user: viewer });
+      case "/profiles/mira/posts":
+        return send({ posts: [following ? unlocked : post] });
+      case "/profiles/mira/posts/p3":
+        if (!following) {
+          readsBeforeFollow++;
+          return send({ code: "POST_LOCKED", profileId: post.profileId, visibility: post.visibility }, 403);
+        }
+        return send({ post: { ...unlocked, media: [unlocked.thumbnail], liked: false } });
+      case "/subscriptions/profile/creator":
+        if (request.method() === "PUT" && request.headers().authorization) following = true;
+        return send({ subscribed: following });
+      case "/posts/p3/saved":
+        return send({ saved: false });
+      default:
+        return route.abort();
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "/profiles/mira/posts/p3/");
+  await expect(page.getByRole("heading", { name: "Followers only" })).toBeVisible();
+  await expect(page.getByText(unlocked.caption)).toHaveCount(0);
+  await page.getByRole("button", { name: "Follow", exact: true }).click();
+  await expect(page.getByText(unlocked.caption)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Like post" })).toBeVisible();
+  expect(readsBeforeFollow).toBe(0);
+  expect(following).toBe(true);
 });
