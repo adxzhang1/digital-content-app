@@ -1,58 +1,68 @@
 # Backend
 
-AWS Lambda API handlers and media-processing workers. Infrastructure is defined in [`infra/lib/application-stack.ts`](../../infra/lib/application-stack.ts).
+The [CDK stack](../../infra/lib/application-stack.ts) connects API Gateway to Lambda handlers, DynamoDB tables, private S3 media storage, CloudFront and asynchronous media workers. See [discovery and following](DISCOVERY.md), [comments, saves and moderation](SOCIAL.md) and [Stripe memberships](BILLING.md) for the other routes and operating procedures.
 
-## DynamoDB Tables
+## Publishing
 
-All tables use string keys `PK` (partition key) and `SK` (sort key). The names below are CDK construct IDs.
+1. A creator requests a reservation with `POST /posts/upload`, passing their own `profileId` and an ordered `media` list of `{contentType, sizeBytes}` objects. The server generates all IDs and object keys. The response includes a 15-minute S3 POST policy for each file.
+2. Upload each original directly to the signed S3 endpoint. Call `POST /posts` with the returned `postId`, the same profile, ordered media descriptors, a caption of up to 2,200 characters and an explicit `visibility`. A conditional write consumes the one-hour reservation. A changed, expired or reused reservation returns 409. Legacy clients with uploads started before this change must refresh and upload again.
+3. Check `GET /posts/{postId}` as the owner. The post moves from `PROCESSING` to `READY` or `FAILED`. Only a ready post joins the profile and discovery indexes. Workers process each SQS record independently. The queues send persistent failures to their dead-letter queues after five receives. Check worker logs and post status before redriving. A failed post needs a fresh upload.
+4. Owners can send `PATCH /profiles/{username}/posts/{postId}` with `{caption}` to edit a ready post. The audience cannot be changed in place. DELETE hides the post and removes index keys. The explicit `deleteMode=force` option also removes known media objects and post metadata. Social records and previously delivered copies have separate lifetimes.
 
-### `UsersTable`
+## Audience controls
 
-Stores private account identity and Firebase lookups.
+| Stored visibility | Viewers allowed to read media and captions |
+| --- | --- |
+| `PUBLIC` | Everyone |
+| `FOLLOWERS` | The creator, active followers and current paid members |
+| `MEMBERS` | The creator and current paid members |
+| Missing on older posts | Signed-in viewers with completed profiles. The API reports `SIGNED_IN` and skips discovery. |
 
-| Record | PK | SK |
-| --- | --- | --- |
-| User | `USER#<userId>` | `METADATA` |
-| Firebase UID lookup | `FIREBASE_UID#<firebaseUid>` | `METADATA` |
+The API rejects new members-only posts when creator billing is unavailable. It verifies current grants with strongly consistent reads before issuing [CloudFront signed URLs](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-urls.html). A URL already issued can remain usable for 30 minutes after a follow ends, a membership lapses or a post is hidden. Treat signed URLs as temporary credentials and keep query strings out of analytics.
 
-The Lambda authorizer uses the Firebase UID lookup to resolve the internal `userId` and `profileId`.
+`GET /profiles/{username}/posts` uses the signed-in viewer. The equivalent `GET /public/profiles/{username}/posts` always uses the anonymous view. Both list at most 36 records, newest first. Pass the URL-encoded `nextCursor` back as `cursor` until it is absent. Stale index entries can leave a short or empty page. A locked entry has no caption or thumbnail. The `thumbnailIds` query accepts up to 24 comma-separated IDs, rechecks the profile, status and audience and skips inaccessible thumbnails. Append `/{postId}` to either route for full detail. Locked details return 403 with `POST_LOCKED`, profile ID and audience.
 
-### `ProfilesTable`
+## Upload and transcode limits
 
-Stores profile metadata, username lookups, and profile-picture processing records.
+| Resource | Limit |
+| --- | --- |
+| Photo post | 1–10 JPEG, PNG or WebP images. Each file has a 10 MiB limit and a 55 megapixel decode limit. |
+| Avatar | One image with the same limits |
+| Video post | One MP4, MOV or WebM, up to 50 MiB, 180 seconds and 9 megapixels per frame |
+| Per creator per UTC day | 20 post reservations including at most 5 videos, plus 10 avatar reservations |
+| Per stack per UTC day | 20 video reservations by default |
 
-| Record | PK | SK |
-| --- | --- | --- |
-| Profile | `PROFILE#<profileId>` | `METADATA` |
-| Username lookup | `USERNAME#<username>` | `METADATA` |
-| Profile image | `PROFILE_IMAGE#<imageId>` | `METADATA` |
+A transaction reserves quota **before** issuing upload URLs. Abandoned grants count toward the limit. Use the CDK context option `-c videoUploadsPerDay=0` to disable new video reservations. Set a different non-negative integer on every deployment to adjust the stack limit. Review actual output minutes, delivery, storage, Lambda and database usage before increasing it. Reservation counts cannot guarantee a dollar ceiling.
 
-Username lookups resolve public usernames to profile IDs. Profile-image records track upload and processing status; successful processing updates the profile's `imageId` and `image` metadata.
+The worker copies each video into an uploader-inaccessible prefix before calling [MediaConvert Probe](https://docs.aws.amazon.com/mediaconvert/latest/apireference/probe.html). It rejects absent or excessive duration, then conditionally claims a dispatch and submits that exact input for 30 fps HLS encoding. The job uses [automatic rotation](https://docs.aws.amazon.com/mediaconvert/latest/ug/auto-rotate.html) and omits audio output for silent clips. Redelivery cannot start another job for the same claim. EventBridge completes the matching job. Drain active video jobs before deploying a change to the MediaConvert role's permitted prefixes.
 
-### `PostsTable`
+New temporary originals and video snapshots under `posts/original-v2/`, `profiles/original-v2/` and `posts/input-v2/` expire after 30 days. Previous originals and processed assets are outside that lifecycle policy.
 
-Stores post metadata, media entries, processing status, and like counts.
+## DynamoDB keys
 
-| Record | PK | SK |
-| --- | --- | --- |
-| Post | `POST#<postId>` | `METADATA` |
-| Like | `POST#<postId>` | `LIKE#<userId>` |
+All tables use string partition and sort keys. The table names here are CDK construct IDs.
 
-POST and DELETE on `/profiles/{username}/posts/{postId}/like` set the viewer’s like state. Each change writes the marker and counter in one transaction. Older counts remain as a baseline because the original API stored no viewer IDs. Post detail includes `liked` for the current viewer.
+| Table | Record | PK | SK |
+| --- | --- | --- | --- |
+| UsersTable | Account | `USER#<userId>` | `METADATA` |
+| UsersTable | Authorizer lookup | `FIREBASE_UID#<firebaseUid>` | `METADATA` |
+| ProfilesTable | Creator profile | `PROFILE#<profileId>` | `METADATA` |
+| ProfilesTable | Username lookup | `USERNAME#<username>` | `METADATA` |
+| ProfilesTable | Avatar processing | `PROFILE_IMAGE#<imageId>` | `METADATA` |
+| PostsTable | Upload reservation, then post | `POST#<postId>` | `METADATA` |
+| PostsTable | Like | `POST#<postId>` | `LIKE#<userId>` |
+| PostsTable | Upload counter | `UPLOAD_QUOTA#<profileId or SITE>` | `<UTC date>#<POST, VIDEO or AVATAR>` |
+| SubscriptionsTable | Free follow | `USER#<userId>` | `SUBSCRIPTION#<profileId>` |
 
-Profile post lists use the `GSI1` index:
+DynamoDB TTL on `PostsTable.expiresAt` eventually removes expired reservations and quota records. Each UTC day has a fresh sort key. Finalization removes the reservation expiry. Both profile and discovery indexes sort by `POST#<createdAt>#<postId>`. GSI1 groups posts under `PROFILE#<profileId>` and GSI2 uses the discovery shards. POST and DELETE on `/profiles/{username}/posts/{postId}/like` atomically change a viewer's marker and the post counter.
 
-- `GSI1PK`: `PROFILE#<profileId>`
-- `GSI1SK`: `POST#<createdAt>#<postId>`
+## Verification
 
-Index keys are added when a post reaches `READY` and removed on soft delete (`DELETED`). Profile post queries return newest posts first.
+Run from the repository root.
 
-### `SubscriptionsTable`
+```sh
+npm run typecheck --workspace=@digital-content/backend
+node --import tsx --test packages/backend/src/{lib,handlers}/*.test.ts
+```
 
-Stores subscriptions from users to profiles.
-
-| Record | PK | SK |
-| --- | --- | --- |
-| Subscription | `USER#<userId>` | `SUBSCRIPTION#<profileId>` |
-
-Query by `PK` to list a user's subscriptions. Subscribing sets the record's status to `ACTIVE`; unsubscribing deletes the record.
+The tests stub service calls. Before launch, use a development stack to verify a photo upload, rotated video with sound, silent video, private thumbnail refresh and access removal using separate creator and viewer accounts.
