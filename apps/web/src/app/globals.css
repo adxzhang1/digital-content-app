@@ -43,6 +43,13 @@ html:has(dialog[open]) { overflow: hidden; }
     --bottom-nav: calc(61px + env(safe-area-inset-bottom));
   }
 }
+@media (min-width: 540px) and (max-width: 1020px) and (max-height: 500px) {
+  :root {
+    --sidebar: calc(64px + env(safe-area-inset-left));
+    --bottom-nav: 0px;
+  }
+  body { padding-right: env(safe-area-inset-right); }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0s !important;

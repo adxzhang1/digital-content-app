@@ -59,7 +59,9 @@ test("a topic and the mobile creator search work during paging", async ({ page }
   expect((await input.boundingBox())!.width).toBeGreaterThan(150);
   await page.getByRole("link", { name: "Mia Reyes @miareyes" }).click();
   await expect(page.getByRole("heading", { name: "Mia Reyes" })).toBeVisible();
-  await page.getByRole("button", { name: "Follow" }).click();
+  const follow = page.getByRole("button", { name: "Follow", exact: true });
+  await follow.click();
+  await expect(page.getByRole("button", { name: "Following", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.goto("/?tab=following");
   await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeInViewport({ ratio: 0.95 });
 });
@@ -78,4 +80,25 @@ test("the original clip plays only in view and responds to a tap", async ({ page
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeInViewport({ ratio: .95 });
   await expect(page.locator("article video")).toHaveCount(0);
+});
+
+test("rotation keeps the playing post and all phone controls in view", async ({ page }) => {
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [] },
+  }));
+  await page.goto("/");
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  const post = page.getByRole("article", { name: "Post by Nia James" });
+  const video = post.locator("video");
+  await expect(video).toHaveJSProperty("paused", false);
+  for (const [width, height] of [[932, 341], [667, 305], [390, 766]]) {
+    await page.setViewportSize({ width, height });
+    await expect(post).toBeInViewport({ ratio: 0.97 });
+    await expect(video).toHaveJSProperty("paused", false);
+    await expect(post.getByRole("button", { name: "Like post" })).toBeInViewport({ ratio: 1 });
+    await expect(post.getByRole("button", { name: "More options" })).toBeInViewport({ ratio: 1 });
+    const nav = page.getByRole("navigation", { name: "Mobile" });
+    await expect(nav.getByRole("button", { name: "More" })).toBeInViewport({ ratio: 1 });
+  }
 });

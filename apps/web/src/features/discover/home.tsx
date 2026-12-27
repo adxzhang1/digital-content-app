@@ -50,6 +50,27 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
     previousOrder.current = posts.map(post => post.postId);
   }, [posts, index, selected]);
 
+  // Safari can resize the scrollport before finishing a swipe or updating
+  // the snap target. Re-anchor to the active post before interpreting any
+  // scroll offset in the new viewport.
+  const frameHeight = useRef(0);
+  const anchorOnResize = useCallback((element: HTMLDivElement) => {
+    const height = element.clientHeight;
+    if (!height || height === frameHeight.current) return false;
+    frameHeight.current = height;
+    element.scrollTo({ top: index * height, behavior: "instant" });
+    return true;
+  }, [index]);
+  const hasPosts = posts.length > 0;
+  useLayoutEffect(() => {
+    const element = viewer.current;
+    if (!element) return;
+    anchorOnResize(element);
+    const observer = new ResizeObserver(() => anchorOnResize(element));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [anchorOnResize, hasPosts]);
+
   const step = useCallback((direction: number) => {
     const element = viewer.current;
     if (!element) return;
@@ -95,7 +116,8 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
         {posts.length > 0 && (
           <div className={styles.viewer} ref={viewer} onScroll={event => {
             const el = event.currentTarget;
-            const next = Math.round(el.scrollTop / el.clientHeight);
+            if (anchorOnResize(el)) return;
+            const next = Math.round(el.scrollTop / frameHeight.current);
             if (posts[next] && next !== index) select(posts[next].postId);
           }}>
             {posts.map((post, i) => (

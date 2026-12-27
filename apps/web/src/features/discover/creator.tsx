@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { Check, Plus } from "lucide-react";
 import { useState } from "react";
-import { useAuth } from "@/features/auth/auth-provider";
+import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { useEditorial } from "@/features/social/editorial";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
 import { creatorUrl, type Creator } from "./catalog";
@@ -21,7 +21,7 @@ export function Avatar({ creator, size = 44 }: { creator: Creator; size?: number
 }
 
 export function Follow({ creator }: { creator: Creator }) {
-  const { account } = useAuth();
+  const { account, session } = useAuth();
   const local = useEditorial(account?.userId);
   const [error, setError] = useState(false);
   if (!creator.profileId.startsWith("orbit-")) {
@@ -30,7 +30,8 @@ export function Follow({ creator }: { creator: Creator }) {
   const followed = Boolean(local.collection[creator.profileId]?.saved);
   return (
     <button
-      type="button" aria-pressed={followed} title="Follow this Orbit Original on this device"
+      type="button" disabled={isAuthSessionLoading(session)}
+      aria-pressed={followed} title="Follow this Orbit Original on this device"
       className={styles.follow} onClick={() => {
         try {
           local.update(creator.profileId, { saved: !followed });

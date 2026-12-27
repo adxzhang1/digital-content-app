@@ -94,3 +94,10 @@
   .action { gap: 0; }
   .action:last-of-type { min-height: 38px; }
 }
+
+@media (max-height: 345px) {
+  .rail { gap: 0; }
+  .action { height: min(44px, 15dvh); justify-content: center; }
+  .action:last-of-type { min-height: 0; }
+  .action .icon + span { display: none; }
+}

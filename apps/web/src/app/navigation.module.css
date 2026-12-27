@@ -93,7 +93,7 @@
   .sidebar a, .sidebar button { padding: 0; width: 48px; justify-content: center; }
   .sidebar .user { display: flex; }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1020px) and (max-height: 500px) {
   .sidebar { display: none; }
   .mobile {
     display: grid;
@@ -129,5 +129,18 @@
   }
   .logo { font-size: 25px; padding-left: 0; margin: 0; }
   .logo svg { width: 31px; height: 31px; }
+}
+@media (min-width: 540px) and (max-width: 1020px) and (max-height: 500px) {
+  .mobile {
+    inset: 0 auto 0 0;
+    height: 100dvh;
+    width: var(--sidebar);
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(5, minmax(0, 1fr));
+    padding: 0 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-top: none;
+    border-right: 1px solid #ffffff12;
+  }
+  .mobile .create { grid-row: 3; grid-column: 1; }
 }
 body:has([data-post-viewer]) :is(.sidebar,.mobile) { display: none; }
