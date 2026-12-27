@@ -2,7 +2,9 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { DeleteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { newActivity, removeActivity } from "../lib/activity.js";
 import {
   authErrorResponse,
   requireOnboardedUser
@@ -65,38 +67,61 @@ export async function handler(
   };
 
   if (event.requestContext.http.method === "DELETE") {
-    await documentClient.send(
-      new DeleteCommand({
-        TableName: subscriptionsTableName,
-        Key: key
-      })
-    );
+    const readSubscription = () => documentClient.send(new GetCommand({
+      TableName: subscriptionsTableName, Key: key, ConsistentRead: true
+    }));
+    const { Item } = await readSubscription();
+    if (!Item) return json(200, { subscribed: false });
 
-    return json(200, {
-      subscribed: false
-    });
+    // Bind removal to the original follow. An overlapping re-follow may
+    // already have put a different marker in this subscription slot.
+    const id = Item.activityId;
+    try {
+      await documentClient.send(new TransactWriteCommand({
+        TransactItems: [
+          { Delete: {
+            TableName: subscriptionsTableName, Key: key,
+            ConditionExpression: id ? "activityId = :id" : "attribute_not_exists(activityId)",
+            ExpressionAttributeValues: id ? { ":id": id } : undefined
+          } },
+          ...removeActivity(targetProfileId, id)
+        ]
+      }));
+    } catch (error) {
+      if (!(error instanceof TransactionCanceledException) ||
+          error.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw error;
+      const latest = await readSubscription();
+      return json(200, { subscribed: latest.Item?.status === "ACTIVE" });
+    }
+    return json(200, { subscribed: false });
   }
 
   const now = new Date().toISOString();
-  await documentClient.send(
-    new UpdateCommand({
-      TableName: subscriptionsTableName,
-      Key: key,
-      UpdateExpression:
-        "SET subscriberUserId = :subscriberUserId, targetProfileId = :targetProfileId, #status = :active, createdAt = if_not_exists(createdAt, :now), updatedAt = :now",
-      ExpressionAttributeNames: {
-        "#status": "status"
-      },
-      ExpressionAttributeValues: {
-        ":subscriberUserId": authenticatedUser.userId,
-        ":targetProfileId": targetProfileId,
-        ":active": "ACTIVE",
-        ":now": now
-      }
-    })
-  );
+  const activity = newActivity(authenticatedUser, targetProfileId, { kind: "FOLLOW" });
+  try {
+    await documentClient.send(new TransactWriteCommand({
+      TransactItems: [
+        { Update: {
+          TableName: subscriptionsTableName,
+          Key: key,
+          ConditionExpression: "attribute_not_exists(#status) OR #status <> :active",
+          UpdateExpression:
+            "SET subscriberUserId = :user, targetProfileId = :target, #status = :active, " +
+            "createdAt = :now, updatedAt = :now, activityId = :id",
+          ExpressionAttributeNames: { "#status": "status" },
+          ExpressionAttributeValues: {
+            ":user": authenticatedUser.userId, ":target": targetProfileId, ":active": "ACTIVE",
+            ":id": activity.activityId, ":now": now
+          }
+        } },
+        ...activity.writes
+      ]
+    }));
+  } catch (error) {
+    // An already active subscription is a successful, idempotent PUT.
+    if (!(error instanceof TransactionCanceledException) ||
+        error.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw error;
+  }
 
-  return json(200, {
-    subscribed: true
-  });
+  return json(200, { subscribed: true });
 }

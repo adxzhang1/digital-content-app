@@ -4,10 +4,12 @@ All social endpoints require a Firebase token and completed account setup. The r
 
 | Method and path | Behavior |
 | --- | --- |
+| GET /me/activity | Returns a page of the creator’s own current likes, follows and comments. |
+| PUT /me/activity/read | Accepts `throughId` and returns the latest acknowledged event ID. |
 | GET /me/saved | Returns `saved` in descending post ID order (newest UUIDv7 posts first). Deleted or inaccessible entries contain only a post ID. |
 | GET, PUT, DELETE /posts/{postId}/saved | Returns, sets or clears the viewer's `saved` flag. |
 | GET /posts/{postId}/comments | Returns `comments` with current author names and viewer-specific `canDelete`, newest first. |
-| POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters. Limited to one comment per account per two seconds. |
+| POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters and an optional UUIDv4 `requestId` for retries. Limited to one comment per account per two seconds. |
 | DELETE /posts/{postId}/comments/{commentId} | Allows the comment author or post owner to delete a comment. |
 | POST /posts/{postId}/reports | Accepts a `reason` of `spam`, `harassment`, `unsafe`, `rights` or `other`. |
 
@@ -19,11 +21,26 @@ List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` t
 | --- | --- | --- |
 | Bookmark | USER#userId | SAVED#postId |
 | Comment | POST#postId | COMMENT#commentId |
+| Comment retry | USER#userId | COMMENT_REQUEST#requestId |
+| Activity | PROFILE#recipientProfileId | ACTIVITY#uuidv7 |
+| Read watermark | PROFILE#recipientProfileId | ACTIVITY_READ |
 | Rate limit | USER#userId | LAST_COMMENT |
 | Open report | MODERATION#OPEN | POST#postId#USER#userId |
 | Decision | MODERATION#CLOSED | CASE#caseId#uuid |
 
 Comment creation and removal update the post's `commentCount` in the same transaction. Bookmark resolution reads the metadata and current viewer entitlements before signing thumbnail URLs. No media URLs are persisted in bookmarks.
+
+## Creator activity
+
+Each new like, follow or comment writes at most one inbox entry in the same transaction as the action. The actor’s own posts generate no entries. There is no backfill, polling loop or scheduled fanout. Inbox entries expire after 60 days using the existing `expiresAt` TTL in PostsTable. The watermark is one durable record per recipient.
+
+The follow and like markers store their event ID. Unfollowing or unliking removes the matching event. A new follow gets a fresh ID. Comments use the same UUIDv7 for the comment and its event. The composer generates a fresh request UUID for each submission and reuses it after a dropped response. A receipt scoped to the submitting account is retained for at least 24 hours. Replaying the same request returns the original comment ID. Reusing a request UUID with a different post, different text or a since-deleted comment returns 409. The receipt stores no comment text.
+
+`GET /me/activity` queries at most 24 inbox records newest first. Strongly consistent batch reads check the action marker, post ownership, publication status and actor identity. This limits reads to the current page and skips expired events even if TTL cleanup is delayed. A page can be empty and still have a `nextCursor`. The cursor supplies only a UUID suffix. Authentication always determines the recipient.
+
+Each event returns `id`, `kind` (`LIKE`, `FOLLOW` or `COMMENT`), `createdAt`, `read` and a public actor summary. Likes and comments also carry `postId`. The response excludes private user IDs, captions, post media and comment text. A profile picture, when available, uses a signed small avatar URL.
+
+Pass the newest seen event ID to `PUT /me/activity/read` as `{"throughId":"…"}`. The transaction checks that the event still exists in this recipient’s inbox and has not expired. It advances the read boundary by UUIDv7 order. Older or repeated requests return the existing boundary. If the event is gone, refresh the inbox after the 404 response.
 
 ## Report review
 

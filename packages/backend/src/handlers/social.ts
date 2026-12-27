@@ -11,7 +11,10 @@ import { listComments, listSaved } from "../lib/social-queries.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
 const validId = /^[A-Za-z0-9_-]{1,100}$/;
-const comment = z.object({ body: z.string().trim().min(1).max(500) });
+const comment = z.object({
+  body: z.string().trim().min(1).max(500),
+  requestId: z.uuidv4().optional()
+});
 const report = z.object({ reason: z.enum(["spam", "harassment", "unsafe", "rights", "other"]) });
 
 export async function handler(
@@ -73,7 +76,7 @@ export async function handler(
     case "POST /posts/{postId}/comments": {
       const parsed = comment.safeParse(body);
       if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
-      return changeComment(viewer, post, { add: true, body: parsed.data.body });
+      return changeComment(viewer, post, { add: true, ...parsed.data });
     }
     case "DELETE /posts/{postId}/comments/{commentId}":
       if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });

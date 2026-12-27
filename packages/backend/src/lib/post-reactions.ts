@@ -16,5 +16,6 @@ export async function readViewerPost(table: string, postId: string, userId: stri
       Get: { TableName: table, Key }
     }))
   }));
-  return { post: Responses?.[0].Item, liked: Boolean(Responses?.[1].Item) };
+  const marker = Responses?.[1].Item;
+  return { post: Responses?.[0].Item, liked: Boolean(marker), activityId: marker?.activityId };
 }

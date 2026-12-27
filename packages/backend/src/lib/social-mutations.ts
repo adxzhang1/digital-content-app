@@ -1,6 +1,7 @@
 import { ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { PutCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
+import { newActivity, removeActivity } from "./activity.js";
 import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
@@ -8,7 +9,25 @@ import { json } from "./http.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
 
-type CommentChange = { add: true; body: string } | { add: false; commentId: string };
+type CommentChange =
+  | { add: true; body: string; requestId?: string }
+  | { add: false; commentId: string };
+
+async function repeatedComment(
+  key: { PK: string; SK: string }, postId: string, body: string
+) {
+  const { Item } = await documentClient.send(new GetCommand({
+    TableName, Key: key, ConsistentRead: true
+  }));
+  if (Item?.postId === postId) {
+    const { Item: original } = await documentClient.send(new GetCommand({
+      TableName, Key: { PK: "POST#" + postId, SK: "COMMENT#" + Item.commentId },
+      ConsistentRead: true
+    }));
+    if (original?.body === body) return json(200, { commentId: Item.commentId });
+  }
+  return json(409, { message: "This comment request has already been used." });
+}
 
 export async function changeComment(
   viewer: OnboardedUser,
@@ -20,6 +39,14 @@ export async function changeComment(
   const key = { PK, SK: "COMMENT#" + commentId };
   const owner = post.profileId === viewer.profileId;
   const now = Date.now();
+  const postId = String(post.postId);
+  const recipientId = String(post.profileId);
+  const activity = change.add
+    ? newActivity(viewer, recipientId, { kind: "COMMENT", postId, commentId }).writes
+    : removeActivity(recipientId, commentId);
+  const request = change.add && change.requestId
+    ? { PK: "USER#" + viewer.userId, SK: "COMMENT_REQUEST#" + change.requestId }
+    : undefined;
 
   try {
     await documentClient.send(new TransactWriteCommand({
@@ -68,11 +95,23 @@ export async function changeComment(
             ConditionExpression: "attribute_not_exists(PK) OR createdMs <= :cutoff",
             ExpressionAttributeValues: { ":cutoff": now - 2000 }
           }
-        }] : [])
+        }] : []),
+        // Only the ID is retained for retries. The comment text is stored once.
+        ...(request ? [{
+          Put: {
+            TableName,
+            Item: { ...request, postId, commentId, expiresAt: Math.floor(now / 1000) + 86400 },
+            ConditionExpression: "attribute_not_exists(PK)"
+          }
+        }] : []),
+        ...activity
       ]
     }));
   } catch (error) {
     if (!(error instanceof TransactionCanceledException)) throw error;
+    if (change.add && request && error.CancellationReasons?.[3]?.Code === "ConditionalCheckFailed") {
+      return repeatedComment(request, postId, change.body);
+    }
     if (error.CancellationReasons?.[2]?.Code === "ConditionalCheckFailed") {
       return json(429, { message: "Wait a couple seconds before commenting again." });
     }

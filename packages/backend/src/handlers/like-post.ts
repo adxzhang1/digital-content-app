@@ -3,6 +3,7 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { newActivity, removeActivity } from "../lib/activity.js";
 import { canViewPost } from "../lib/post-access.js";
 import { reactionKeys, readViewerPost } from "../lib/post-reactions.js";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
@@ -78,6 +79,7 @@ export async function handler(
     const likeCount = Number(before.post.likeCount ?? 0);
     return json(200, { postId, liked: add, likeCount, likes: formatCount(likeCount) });
   }
+  const activity = add ? newActivity(viewer, profileId, { kind: "LIKE", postId }) : undefined;
   try {
     await documentClient.send(new TransactWriteCommand({
       TransactItems: [
@@ -96,8 +98,17 @@ export async function handler(
           }
         } },
         add
-          ? { Put: { TableName, Item: reaction, ConditionExpression: "attribute_not_exists(PK)" } }
-          : { Delete: { TableName, Key: reaction, ConditionExpression: "attribute_exists(PK)" } }
+          ? { Put: {
+              TableName,
+              Item: { ...reaction, activityId: activity?.activityId },
+              ConditionExpression: "attribute_not_exists(PK)"
+            } }
+          : { Delete: {
+              TableName, Key: reaction,
+              ConditionExpression: before.activityId ? "activityId = :id" : "attribute_exists(PK)",
+              ExpressionAttributeValues: before.activityId ? { ":id": before.activityId } : undefined
+            } },
+        ...(activity ? activity.writes : removeActivity(profileId, before.activityId))
       ]
     }));
   } catch (error) {
