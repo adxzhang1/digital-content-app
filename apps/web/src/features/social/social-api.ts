@@ -29,6 +29,14 @@ export const commentsKey = (userId: string | undefined, postId: string) =>
 const page = (cursor?: string) => cursor ? "?" + new URLSearchParams({ cursor }) : "";
 const postPath = (id: string) => "/posts/" + encodeURIComponent(id);
 
+export class SocialRequestError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, method = "GET", payload?: object, signal?: AbortSignal) {
   const token = await getCurrentIdToken();
   const response = await fetch(publicConfig.apiBaseUrl + path, {
@@ -43,7 +51,7 @@ async function request<T>(path: string, method = "GET", payload?: object, signal
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || "Something went wrong. Try again.");
+    throw new SocialRequestError(error.message || "Something went wrong. Try again.", response.status);
   }
   return response.json() as Promise<T>;
 }

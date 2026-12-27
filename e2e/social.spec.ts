@@ -246,6 +246,10 @@ test("retrying a comment reuses its request ID until delivery is confirmed", asy
   await send.tap();
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(input).toHaveValue("I love this trail.");
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" }).tap();
+  await expect(input).toHaveValue("I love this trail.");
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("I love this trail.");
   await send.tap();
   await expect(dialog.getByText("I love this trail.")).toBeVisible();
   expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
@@ -256,11 +260,61 @@ test("retrying a comment reuses its request ID until delivery is confirmed", asy
   expect(ids[2]).not.toBe(ids[0]);
 });
 
+test("comments revalidate before composing or revealing previously accessible replies", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await login(page, "/");
+  const button = page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" });
+  const dialog = page.getByRole("dialog");
+  let release!: () => void;
+  const initial = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/posts/post_record/comments", async route => {
+    if (route.request().method() === "GET") await initial;
+    return route.fallback();
+  });
+  await button.tap();
+  await expect(dialog.getByText("Loading comments…")).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  release();
+  await dialog.getByRole("textbox").fill("Private discussion");
+  await dialog.getByRole("button", { name: "Post comment" }).tap();
+  await expect(dialog.getByText("Private discussion")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  const reopen = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/posts/post_record/comments", async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await reopen;
+    return route.fulfill({ headers: cors, status: 404, json: { message: "Post unavailable." } });
+  });
+  await button.tap();
+  await expect(dialog.getByText("Loading comments…")).toBeVisible();
+  await expect(dialog.getByText("Private discussion")).toHaveCount(0);
+  release();
+  await expect(dialog.getByRole("alert")).toHaveText("Post unavailable.");
+  await expect(dialog.getByText("Private discussion")).toHaveCount(0);
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+});
+
 async function openMuted(page: Page) {
   await page.getByRole("button", { name: "More", exact: true }).tap();
   await page.getByRole("button", { name: "Muted creators" }).tap();
   return page.getByRole("dialog", { name: "Muted creators" });
 }
+
+test("a locked post redacts stale counters, hearts and saves but keeps mute available", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: [{
+    ...post, media: [], caption: "", visibility: "FOLLOWERS", locked: true,
+    liked: true, saved: true, likeCount: 930, commentCount: 125,
+  }] } }));
+  await login(page, "/");
+  const actions = page.getByRole("article", { name: "Post by The Trails" }).getByRole("group", { name: "Post actions" });
+  await expect(actions.getByRole("button", { name: "Like post" })).toHaveAttribute("aria-pressed", "false");
+  await expect(actions.getByRole("button", { name: "Save post" })).toHaveAttribute("aria-pressed", "false");
+  await expect(actions).not.toContainText(/930|125/);
+  await actions.getByRole("button", { name: "More options" }).tap();
+  await expect(page.getByRole("button", { name: "Mute @trails" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Report post" })).toHaveCount(0);
+});
 
 test("muting hides a creator in both home feeds and preserves deliberate visits and follows", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);

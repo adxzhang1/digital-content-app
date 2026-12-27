@@ -1,32 +1,44 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, MessageCircle, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useEditorial } from "./editorial";
-import { commentsKey, socialApi, type Comment } from "./social-api";
+import { commentsKey, socialApi, SocialRequestError, type Comment } from "./social-api";
 import styles from "./sheet.module.css";
 
-type Change = { body: string } | { deleteId: string };
+type Submission = { body: string; requestId: string };
+type Change = Submission | { deleteId: string };
 
 export function Comments({ postId, userId }: { postId: string; userId?: string }) {
-  const [draft, setDraft] = useState("");
+  const [edited, setEdited] = useState<string>();
   const [confirm, setConfirm] = useState<string>();
   const local = postId.startsWith("orbit-");
   const feed = useRef<HTMLDivElement>(null);
-  const pending = useRef<{ body: string; id: string } | null>(null);
   const editorial = useEditorial(userId);
   const queryKey = commentsKey(userId, postId);
   const client = useQueryClient();
+  // An ambiguous submission survives closing the sheet in this tab. This
+  // account-scoped cache is cleared on sign-out and never persisted.
+  const pendingKey = ["social", userId, "pending-comment", postId];
+  const { data: pending } = useQuery<Submission | null>({
+    queryKey: pendingKey, queryFn: skipToken, gcTime: 5 * 60_000,
+  });
+  const draft = edited ?? pending?.body ?? "";
+  const busy = useIsMutating({ mutationKey: pendingKey }) > 0;
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) => socialApi.comments(postId, pageParam, signal),
     enabled: !local && Boolean(userId),
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: page => page.nextCursor,
+    getNextPageParam: (page, _pages, _last, previous) =>
+      page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
     staleTime: 0,
   });
+  // Recheck access before showing cached text. Waiting for the initial GET
+  // also prevents its old empty result from masking a freshly committed reply.
+  const ready = local || (query.isFetchedAfterMount && query.isSuccess);
   const comments = local
     ? editorial.collection[postId]?.comments ?? []
-    : query.data?.pages.flatMap(page => page.comments) ?? [];
+    : ready ? query.data?.pages.flatMap(page => page.comments) ?? [] : [];
 
   function changeNote(change: Change) {
     if ("deleteId" in change) {
@@ -44,35 +56,39 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
   }
 
   const mutation = useMutation({
+    mutationKey: pendingKey,
+    gcTime: 0,
     mutationFn: async (change: Change) => {
       if (local) return changeNote(change);
       if ("deleteId" in change) return socialApi.deleteComment(postId, change.deleteId);
-      // A retry after a dropped response must not create a second comment.
-      if (pending.current?.body !== change.body) {
-        pending.current = { body: change.body, id: crypto.randomUUID() };
-      }
-      return socialApi.comment(postId, change.body, pending.current.id);
+      client.setQueryData(pendingKey, change);
+      return socialApi.comment(postId, change.body, change.requestId);
     },
     onSuccess: async (_, change) => {
       setConfirm(undefined);
       if ("body" in change) {
-        pending.current = null;
-        setDraft("");
+        if (!local) client.setQueryData(pendingKey, null);
+        setEdited(undefined);
         feed.current?.scrollTo({ top: 0 });
       }
       if (!local) await client.invalidateQueries({ queryKey });
     },
+    onError: async error => {
+      if (error instanceof SocialRequestError && [401, 403, 404].includes(error.status)) {
+        client.setQueryData(queryKey, { pages: [{ comments: [], commentCount: 0 }], pageParams: [undefined] });
+        await client.invalidateQueries({ queryKey });
+      }
+    },
   });
   const noun = local ? "note" : "comment";
   const error = mutation.error || query.error;
-  const busy = mutation.isPending;
 
   return (
     <>
       {local && <p className={styles.info}>Notes on Orbit Originals stay in this browser.</p>}
       <div className={styles.comments} ref={feed}>
-        {!local && query.isPending && <p role="status">Loading comments…</p>}
-        {!comments.length && (local || query.isSuccess) && (
+        {!ready && !query.isError && <p role="status">Loading comments…</p>}
+        {!comments.length && ready && !query.hasNextPage && (
           <div className={styles.empty}>
             <MessageCircle size={32} aria-hidden />
             <strong>{local ? "No notes yet" : "No comments yet"}</strong>
@@ -111,7 +127,7 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
             )}
           </article>
         ))}
-        {query.hasNextPage && (
+        {ready && query.hasNextPage && (
           <button className={styles.row} disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
             {query.isFetching ? "Loading…" : "Older comments"}
           </button>
@@ -123,9 +139,12 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
           Try again
         </button>
       )}
-      <form className={styles.composer} onSubmit={event => {
+      {ready && <form className={styles.composer} onSubmit={event => {
         event.preventDefault();
-        if (draft.trim() && !busy) mutation.mutate({ body: draft.trim() });
+        const body = draft.trim();
+        if (!body || busy || mutation.isPending) return;
+        const requestId = pending?.body === body ? pending.requestId : crypto.randomUUID();
+        mutation.mutate({ body, requestId });
       }}>
         <input
           type="text"
@@ -135,7 +154,7 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
           maxLength={500}
           value={draft}
           readOnly={busy}
-          onChange={event => setDraft(event.target.value)}
+          onChange={event => setEdited(event.target.value)}
         />
         <button
           type="submit"
@@ -144,7 +163,7 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
         >
           <ArrowUp size={20} aria-hidden />
         </button>
-      </form>
+      </form>}
     </>
   );
 }

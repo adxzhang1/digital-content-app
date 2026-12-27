@@ -92,7 +92,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     queryFn: skipToken,
     select: (data: InfiniteData<CommentPage>) => data.pages[0]?.commentCount,
   });
-  const replies = local ? localPost?.comments?.length ?? 0 : commentCount ?? post.commentCount ?? 0;
+  const replies = locked ? 0 : local ? localPost?.comments?.length ?? 0 : commentCount ?? post.commentCount ?? 0;
 
   const likeKey = ["social", userId, "like", postId];
   const cached = useQuery<Pick<ProfilePostDetail, "likeCount" | "liked">>({
@@ -100,7 +100,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     queryFn: skipToken,
   });
   const liked = local ? Boolean(localPost?.liked) : (cached.data?.liked ?? post.liked ?? false);
-  const likes = local ? Number(liked) : (cached.data?.likeCount ?? post.likeCount);
+  const likes = locked ? 0 : local ? Number(liked) : (cached.data?.likeCount ?? post.likeCount);
 
   const like = useMutation({
     mutationFn: async () => {
@@ -155,8 +155,8 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     }
   }
 
-  const heart = like.isPending && !local ? !liked : liked;
-  const marked = save.isPending && !local ? !saved : saved;
+  const heart = !locked && (like.isPending && !local ? !liked : liked);
+  const marked = !locked && (save.isPending && !local ? !saved : saved);
   return (
     <div className={styles.rail} role="group" aria-label="Post actions">
       <Action
