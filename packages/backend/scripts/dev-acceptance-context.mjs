@@ -106,9 +106,9 @@ export function createContext(withWeb = false) {
     const { uid } = await auth.createUser({ email, password, emailVerified: verified });
     const person = { uid, username, email };
     if (withWeb && !verified) {
-      person.checkWeb = async (path, photoKey) => {
+      person.checkWeb = async (path, photoKey, video) => {
         const { checkHostedViewer } = await import("./dev-hosted-viewer.mjs");
-        await checkHostedViewer(stack, { email, password }, path, run.title, run.preview, photoKey);
+        await checkHostedViewer(stack, { email, password }, path, run.title, run.preview, photoKey, video);
       };
     }
     run.people.push(person);
@@ -176,7 +176,7 @@ export function createContext(withWeb = false) {
       const [creator, viewer] = run.people;
       let purged = false;
       if (creator?.verifiedOwner && run.postId) {
-        await attempt("disposable photo", async () => {
+        await attempt("disposable media", async () => {
           const path = "/profiles/" + creator.username + "/posts/" + run.postId + "?deleteMode=force";
           // A crash or timeout can interrupt the upload check before READY.
           // Only retry against this run's authenticated, disposable post.
@@ -227,6 +227,9 @@ export function createContext(withWeb = false) {
           }, "profileId", p.profileId);
           for (const day of run.days) {
             remove(stack.posts, { PK: "UPLOAD_QUOTA#" + p.profileId, SK: day + "#POST" }, "used", 1);
+            if (run.video && p === creator) {
+              remove(stack.posts, { PK: "UPLOAD_QUOTA#" + p.profileId, SK: day + "#VIDEO" }, "used", 1);
+            }
           }
         }
         if (creator?.verifiedOwner && viewer?.verifiedOwner) {

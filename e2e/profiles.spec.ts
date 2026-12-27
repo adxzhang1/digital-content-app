@@ -116,6 +116,9 @@ test("permalinks outside the first page resolve directly and honor access", asyn
   await page.goto("/profiles/mira/posts/p11/");
   await expect(page.getByRole("link", { name: "Sign in to follow" })).toBeVisible();
   await expect(page.getByText(posts[11].publicPreview!)).toBeVisible();
+  const noPlayback = await page.evaluate(() => Array.from(document.querySelectorAll("video")).every(player =>
+    !player.currentSrc && !player.src && !player.srcObject && player.readyState < 2 && !player.videoWidth));
+  expect(noPlayback).toBe(true);
   expect(details).toContain("p10");
   expect(details).toContain("p11");
   await page.goto("/profiles/missing/");

@@ -1,27 +1,33 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import { CheckFailed, check, createContext } from "./dev-acceptance-context.mjs";
+import { fixedVideo, verifyStream } from "./dev-video.mjs";
 
 const network = () => ({ redirect: "error", signal: AbortSignal.timeout(20000) });
 const today = () => new Date().toISOString().slice(0, 10);
 
-async function eventually(read, attempts = 12) {
+async function eventually(read, attempts = 12, delay = 1500) {
   for (let i = 0; i < attempts; i++) {
     const result = await read();
     if (result) return result;
-    await pause(1500);
+    await pause(delay);
   }
   throw new CheckFailed("Timed out waiting for the dev post or index.");
 }
 
-async function photo({ api, run, stack }, creator, viewer) {
-  const bytes = readFileSync(new URL("../../../apps/web/public/editorial/avatar-1.webp", import.meta.url));
-  check(bytes.length <= 32768 && bytes.toString("ascii", 8, 12) === "WEBP", "Expected a tiny WebP fixture.");
-  const media = [{ contentType: "image/webp", sizeBytes: bytes.length }];
+async function uploadFixture({ api, run, stack }, creator, viewer, video) {
+  const bytes = video ?? readFileSync(new URL("../../../apps/web/public/editorial/avatar-1.webp", import.meta.url));
+  if (!video) check(bytes.length <= 32768 && bytes.toString("ascii", 8, 12) === "WEBP", "Expected a tiny WebP fixture.");
+  const contentType = video ? "video/mp4" : "image/webp";
+  const extension = video ? ".mp4" : ".webp";
   run.days.add(today());
-  const denied = await api(viewer, "/posts/upload", "POST", { profileId: viewer.profileId, media }, 403);
+  const denied = await api(viewer, "/posts/upload", "POST", {
+    profileId: viewer.profileId, media: [{ contentType: "image/webp", sizeBytes: 1024 }]
+  }, 403);
   check(denied.code === "EMAIL_VERIFICATION_REQUIRED", "Verification gate failed.");
   const { profileId } = creator;
+  const media = [{ contentType, sizeBytes: bytes.length }];
+  run.video = !!video;
   const reservation = await api(creator, "/posts/upload", "POST", { profileId, media });
   const { postId } = reservation;
   check(/^post_[0-9a-f-]{36}$/.test(postId), "Invalid reservation ID.");
@@ -29,23 +35,24 @@ async function photo({ api, run, stack }, creator, viewer) {
   run.days.add(today());
   const [{ upload, ...item }] = reservation.media;
   const target = new URL(upload.url);
-  const expected = "posts/original-v2/" + profileId + "/" + postId + "/0-" + item.mediaId + ".webp";
+  const expected = "posts/original-v2/" + profileId + "/" + postId + "/0-" + item.mediaId + extension;
   check(reservation.media.length === 1 && /^m_[0-9a-f-]{36}$/.test(item.mediaId) &&
+    item.contentType === contentType && item.type === (video ? "VIDEO" : "IMAGE") &&
     item.originalKey === expected && upload.fields.key === expected && upload.fields.bucket === stack.bucket &&
     target.origin === `https://${stack.bucket}.s3.${stack.region}.amazonaws.com` && target.pathname === "/",
     "Unexpected dev upload target.");
   const form = new FormData();
   for (const [key, value] of Object.entries(upload.fields)) form.append(key, value);
-  form.append("file", new Blob([bytes], { type: "image/webp" }), "fixture.webp");
+  form.append("file", new Blob([bytes], { type: contentType }), "fixture" + extension);
   check((await fetch(target, { ...network(), method: "POST", body: form })).ok, "Dev S3 upload failed.");
   await api(creator, "/posts", "POST", {
     postId, profileId, media: [item], visibility: "FOLLOWERS", caption: run.title, publicPreview: run.preview
   }, 201);
   await eventually(async () => {
     const { post } = await api(creator, "/posts/" + postId);
-    check(post.status !== "FAILED", "Dev image processing failed.");
+    check(post.status !== "FAILED", "Dev media processing failed.");
     return post.status === "READY";
-  }, 40);
+  }, video ? 48 : 40, video ? 4000 : 1500);
   return "/profiles/" + creator.username + "/posts/" + postId;
 }
 
@@ -73,7 +80,7 @@ async function privateHelp({ api, run }, creator, viewer) {
   console.log("Passed private support, safe retry, account isolation and withdrawal.");
 }
 
-async function exercise(context) {
+async function exercise(context, video) {
   const { account, api, run, stack } = context;
   const creator = await account(true);
   const viewer = await account(false);
@@ -93,7 +100,7 @@ async function exercise(context) {
   console.log("Passed Firebase authentication, onboarding and prefix search.");
   await privateHelp(context, creator, viewer);
 
-  const path = await photo(context, creator, viewer);
+  const path = await uploadFixture(context, creator, viewer, video);
   const { postId } = run;
   for (const [person, route] of [[null, "/public" + path], [viewer, path]]) {
     const denied = await api(person, route, "GET", undefined, 403);
@@ -105,7 +112,7 @@ async function exercise(context) {
   await api(viewer, reportPath, "POST", { target: "post", reason: "other" }, 404);
   const previewReceipt = await api(viewer, reportPath, "POST", { target: "preview", reason: "other" }, 202);
   check(previewReceipt.received === true, "Preview reporting failed.");
-  console.log("Passed verification, photo processing, private post gates and preview-only reporting.");
+  console.log("Passed verification, media processing, private post gates and preview-only reporting.");
 
   const orbitPath = "/me/orbits/1";
   const orbitFeed = "/feed?orbitId=1";
@@ -133,16 +140,20 @@ async function exercise(context) {
     (await onlyPost("/feed?following=true"))?.locked === false, "Followed media missing.");
   const { post } = await api(viewer, path);
   const signed = new URL(post.media[0].url);
-  check(signed.origin === stack.media && signed.pathname.startsWith(
-    `/posts/processed/images-v2/${creator.profileId}/${postId}/`), "Wrong media origin or key.");
+  const prefix = `/posts/processed/${video ? "" : "images-v2/"}${creator.profileId}/${postId}/`;
+  check(signed.origin === stack.media && signed.pathname.startsWith(prefix), "Wrong media origin or key.");
+  if (video) {
+    await verifyStream(stack.media, prefix, post.media[0]);
+    console.log("Passed both signed HLS renditions, private manifests, segment delivery and unsigned denial.");
+  }
   const delivered = await fetch(signed, network());
-  check(delivered.ok && (await delivered.arrayBuffer()).byteLength > 0, "Signed photo unavailable.");
+  check(delivered.ok && (await delivered.arrayBuffer()).byteLength > 0, "Signed photo or poster unavailable.");
   signed.search = "";
   const unsigned = await fetch(signed, network());
   await unsigned.body?.cancel();
   check(unsigned.status === 403, "Unsigned media request succeeded.");
   console.log("Passed private orbits, edit conflicts, following and signed CloudFront delivery.");
-  await viewer.checkWeb?.(path, signed.pathname);
+  await viewer.checkWeb?.(path, signed.pathname, !!video);
 
   const saved = "/posts/" + postId + "/saved";
   const comments = "/posts/" + postId + "/comments";
@@ -203,12 +214,14 @@ async function exercise(context) {
 
 async function main() {
   const withWeb = process.argv.length === 4 && process.argv[3] === "--check-web";
-  check((process.argv.length === 3 || withWeb) && process.argv[2] === "--run-dev",
+  const oneVideo = process.argv[2] === "--run-one-dev-video";
+  check((process.argv.length === 3 || withWeb) && (process.argv[2] === "--run-dev" || oneVideo),
     "No action taken. Pass --run-dev to explicitly test the configured dev stack.");
   check(!withWeb || (!process.env.PWDEBUG && !process.env.DEBUG), "Turn off debugging for private browser checks.");
+  const video = oneVideo ? fixedVideo() : undefined;
   const context = createContext(withWeb);
   try {
-    await exercise(context);
+    await exercise(context, video);
   } finally {
     await context.cleanup();
   }

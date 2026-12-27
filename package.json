@@ -15,7 +15,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p packages/backend/scripts",
     "test": "npm run test:web && npm run test:backend",
     "test:web": "node --test apps/web/tests/*.test.mjs",
-    "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts",
+    "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts packages/backend/scripts/*.test.mjs",
     "test:e2e": "playwright test",
     "test:export": "ORBIT_PREVIEW=1 playwright test",
     "cdk": "npm run cdk --workspace=@digital-content/infra --",
