@@ -1,6 +1,6 @@
 # Local moderation transaction test
 
-Run this optional check after changing moderation guards, indexes, audit records or the shape of a report. It calls the actual API handler with synthetic gateway events and exercises its AWS SDK requests against DynamoDB Local. Normal `npm test` runs without a database.
+Run this optional check after changing moderation guards, indexes, audit records, report formats or private notices. It calls the moderation and Activity API handlers with synthetic gateway events and exercises their AWS SDK requests against DynamoDB Local. Normal `npm test` runs without a database.
 
 ## Start a disposable local service
 
@@ -28,4 +28,11 @@ node --import tsx packages/backend/scripts/moderation-local.ts
 
 The runner takes no arguments. It replaces AWS settings in its own process with dummy credentials and checks every DynamoDB request against `http://127.0.0.1:18127/` before sending it. Each invocation creates three uniquely named local tables, including both real post indexes, then drops only the tables it created. Stop the local server with Ctrl+C when finished.
 
-The test changes rows between the handler’s final reads and DynamoDB transaction evaluation. It checks permission revocation, single-winner decisions, comment and notification rollback, post hiding and restoration, private visibility, preview edits and filtered pagination. It does not exercise deployed IAM policies, production throughput, media signing or AWS services.
+## Coverage
+
+- Changes rows between the final application checks and transaction evaluation to exercise permission revocation, comment and notification rollback, concurrent decisions and stale preview edits.
+- Queries both indexes after hiding and restoring posts. Changes audience, version, creation date and deletion state to check stale restoration and paginated history.
+- Checks that a moderator cannot review their own replies, including through old report formats. Verifies both queue and history cursors are tied to one moderator.
+- Forces a notice key collision to prove that a failed delivery rolls back the whole decision. Checks exact stored and returned notice fields, recipient isolation, separate activity IDs, read updates and compatibility with clients that omit `?notices=1`.
+
+The test does not exercise deployed IAM policies, production throughput, media signing or AWS services.

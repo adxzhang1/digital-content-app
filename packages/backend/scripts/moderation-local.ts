@@ -7,14 +7,16 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { devNull } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { CreateTableCommand, DeleteTableCommand } from "@aws-sdk/client-dynamodb";
-import { GetCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  CreateTableCommand, DeleteTableCommand, type TransactWriteItemsCommandInput
+} from "@aws-sdk/client-dynamodb";
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuid } from "uuid";
 import type {
   Action, Decision, Decisions, Reports, Review, ReviewSource, Target
 } from "../../../apps/web/src/features/moderation/types.js";
 import { mappingKey } from "../src/lib/account-mapping.js";
-import { inboxKey } from "../src/lib/activity.js";
+import { activityIdPattern, inboxKey } from "../src/lib/activity.js";
 import { feedIndexKeys } from "../src/lib/feed-index.js";
 import { reportKey } from "../src/lib/reports.js";
 
@@ -39,7 +41,8 @@ Object.assign(process.env, {
 });
 
 const { documentClient: db } = await import("../src/lib/dynamodb.js");
-let beforeWrite: (() => Promise<void>) | undefined;
+type BeforeWrite = (request: TransactWriteItemsCommandInput) => Promise<void>;
+let beforeWrite: BeforeWrite | undefined;
 const databaseErrors: string[] = [];
 // Check the actual, resolved wire target on *every* command. Also allow tests
 // to change a real row between final application checks and transaction commit.
@@ -52,7 +55,9 @@ db.middlewareStack.add(next => async args => {
   assert.equal(request.hostname, "127.0.0.1");
   assert.equal(request.port, 18127);
   assert.equal(request.path, "/");
-  if (request.headers["x-amz-target"]?.endsWith(".TransactWriteItems")) await beforeWrite?.();
+  if (request.headers["x-amz-target"]?.endsWith(".TransactWriteItems")) {
+    await beforeWrite?.(args.input as TransactWriteItemsCommandInput);
+  }
   try {
     return await next(args);
   } catch (error) {
@@ -63,6 +68,7 @@ db.middlewareStack.add(next => async args => {
   }
 }, { step: "finalizeRequest", name: "requireLocalModeratorDatabase" });
 const { handler } = await import("../src/handlers/moderation.js");
+const { handler: activityHandler } = await import("../src/handlers/activity.js");
 
 const created: string[] = [];
 async function createTable(TableName: string) {
@@ -98,6 +104,10 @@ async function read({ PK, SK }: Key) {
   }))).Item;
 }
 
+async function remove({ PK, SK }: Key) {
+  await db.send(new DeleteCommand({ TableName: posts, Key: { PK, SK } }));
+}
+
 function actor(username: string) {
   const user = {
     userId: "u_" + uuid(), profileId: "p_" + uuid(), firebaseUid: "local-" + uuid(),
@@ -119,9 +129,10 @@ const peer = actor("otherreviewer");
 const creator = actor("creator");
 const commenter = actor("commenter");
 const reporter = actor("reporter");
+const actors = [primary, peer, creator, commenter, reporter];
 
 async function seedActors() {
-  for (const person of [primary, peer, creator, commenter, reporter]) await put(profiles, person.metadata);
+  for (const person of actors) await put(profiles, person.metadata);
   for (const mod of [primary, peer]) await put(users, mod.grant);
 }
 
@@ -220,7 +231,7 @@ async function api<T>(route: Route, input: object = {}, mod = primary): Promise<
 
 const inspect = (source: ReviewSource, mod = primary) =>
   api<Review>("POST /moderation/review", source, mod);
-const history = async () => (await api<Decisions>("GET /moderation/decisions")).decisions;
+const history = async (mod = primary) => (await api<Decisions>("GET /moderation/decisions", {}, mod)).decisions;
 
 async function review({ report }: Fixture, mod = primary) {
   const { reports } = await api<Reports>("GET /moderation/reports", {
@@ -243,29 +254,46 @@ function decision(reviewed: Review, action: Action, mod = primary) {
   }, mod);
 }
 
-async function commit(reviewed: Review, action: Action) {
-  const result = await decision(reviewed, action);
+const expectedNotices = new Map<string, { saved: Decision; recipient: typeof creator }>();
+
+// This tiny table belongs exclusively to this invocation. Inspect every
+// notice, including any incorrectly delivered outside the known recipients.
+async function noticeRows() {
+  const result = await db.send(new ScanCommand({
+    TableName: posts, ConsistentRead: true,
+    FilterExpression: "#kind = :notice",
+    ExpressionAttributeNames: { "#kind": "kind" },
+    ExpressionAttributeValues: { ":notice": "MODERATION" }
+  }));
+  assert.equal(result.LastEvaluatedKey, undefined, "The local fixture exceeded one scan page");
+  return (result.Items ?? []).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function commit(reviewed: Review, action: Action, recipient = creator, mod = primary) {
+  const result = await decision(reviewed, action, mod);
   assert.equal(result.statusCode, 200, action + " failed with " + result.statusCode);
   const { decision: saved } = JSON.parse(result.body!) as { decision: Decision };
   assert.equal(saved.action, action);
   assert.equal(saved.postId, reviewed.postId);
   const archive = await read({ PK: "MODERATION#CLOSED", SK: "REVIEW#" + saved.caseId });
-  assert.equal(archive?.reviewerId, primary.user.userId);
+  assert.equal(archive?.reviewerId, mod.user.userId);
   assert.doesNotMatch(JSON.stringify(archive), /reporterId|moderatorKey|Synthetic post caption|Synthetic reply/);
-  assert.deepEqual((await history()).find(row => row.caseId === saved.caseId), saved);
+  assert.deepEqual((await history(mod)).find(row => row.caseId === saved.caseId), saved);
+  if (action !== "resolve") expectedNotices.set(saved.caseId, { saved, recipient });
   return saved;
 }
 
 // Change database state after the handler's last authorization and content
 // reads, before DynamoDB evaluates the transaction. No SDK calls are mocked.
 async function conflict(
-  reviewed: Review, action: Action, expected: 403 | 409, change: () => Promise<void>
+  reviewed: Review, action: Action, expected: 403 | 409, change: BeforeWrite
 ) {
-  const prior = await history();
+  const prior = await history(peer);
+  const notices = await noticeRows();
   let changed = false;
-  beforeWrite = async () => {
+  beforeWrite = async request => {
     assert.equal(changed, false);
-    await change();
+    await change(request);
     changed = true;
   };
   try {
@@ -275,8 +303,8 @@ async function conflict(
   } finally {
     beforeWrite = undefined;
   }
-  const decisions = await api<Decisions>("GET /moderation/decisions", {}, peer);
-  assert.deepEqual(decisions.decisions, prior, "A rejected decision changed the audit trail");
+  assert.deepEqual(await history(peer), prior, "A rejected decision changed the audit trail");
+  assert.deepEqual(await noticeRows(), notices, "A rejected decision changed a private notice");
 }
 
 async function checkAccessAndResolve() {
@@ -325,7 +353,7 @@ async function checkComment() {
   assert.deepEqual(await read(post), post);
   await put(posts, activity);
 
-  await commit(ready, "remove-comment");
+  await commit(ready, "remove-comment", commenter);
   assert.equal(await read(comment), undefined);
   assert.equal(await read(activity), undefined);
   assert.equal(await read(report), undefined);
@@ -333,7 +361,7 @@ async function checkComment() {
   assert.equal((await decision(ready, "remove-comment")).statusCode, 409);
   assert.equal((await read(post))?.commentCount, 0);
 
-  // An owner replying to their own post has no notification. DynamoDB also
+  // An owner replying to their own post has no social event. DynamoDB also
   // rejects a transaction with two condition checks on the same profile.
   const self = await seedReport("comment", creator);
   assert.equal(await read(self.activity), undefined);
@@ -397,6 +425,20 @@ async function checkPreview() {
   assert.equal(ready.publicPreview, post.publicPreview);
   assert.equal(ready.caption, undefined);
   assert.equal(ready.canShowMedia, false);
+  // Force a collision on the notice key after the handler builds the real
+  // transaction. The notice, decision and edit must commit together.
+  let occupied: Key | undefined;
+  await conflict(ready, "clear-preview", 409, async request => {
+    const notice = request.TransactItems?.find(item => item.Put?.Item?.kind?.S === "MODERATION")?.Put?.Item;
+    assert.ok(notice?.PK?.S && notice.SK?.S);
+    occupied = { PK: notice.PK.S, SK: notice.SK.S };
+    await put(posts, occupied);
+  });
+  assert.ok(occupied);
+  assert.deepEqual(await read(occupied), occupied);
+  assert.deepEqual(await read(post), post);
+  assert.deepEqual(await read(report), report);
+  await remove(occupied);
   const edited = { ...post, publicPreview: "Revised preview" };
   await conflict(ready, "clear-preview", 409, () => put(posts, edited));
   assert.deepEqual(await read(post), edited);
@@ -437,12 +479,133 @@ async function checkRace() {
     clearTimeout(timeout);
     release();
   }
-  assert.equal((await history()).length, prior.length + 1);
+  const after = await history();
+  assert.equal(after.length, prior.length + 1);
+  const saved = after.find(item => item.postId === fixture.post.postId);
+  assert.ok(saved);
+  expectedNotices.set(saved.caseId, { saved, recipient: commenter });
   assert.equal((await read(fixture.post))?.commentCount, 0);
   assert.equal(await read(fixture.comment), undefined);
   assert.equal(await read(fixture.activity), undefined);
   assert.equal(await read(fixture.report), undefined);
   console.log("Passed simultaneous moderator decisions with exactly one commit.");
+}
+
+async function checkUnavailable() {
+  const fixture = await seedReport("post");
+  const saved = await commit(await review(fixture), "hide-post");
+  const source = { caseId: saved.caseId };
+  const approved = await inspect(source);
+  const hidden = await read(fixture.post);
+  assert.ok(hidden);
+  for (const change of [
+    { visibility: "MEMBERS" }, { version: hidden.version + 1 }, { status: "DELETED" },
+    { createdAt: new Date(0).toISOString() }, undefined
+  ]) {
+    if (change) await put(posts, { ...hidden, ...change });
+    else await remove(fixture.post);
+    assert.deepEqual((await history())[0], { ...saved, unavailable: true });
+    assert.equal((await invoke("POST /moderation/review", source, primary)).statusCode, 409);
+    assert.equal((await decision(approved, "restore-post")).statusCode, 409);
+    assert.deepEqual(await read(fixture.post), change ? { ...hidden, ...change } : undefined);
+  }
+  console.log("Passed changed, deleted and missing post checks on history, review and restore.");
+  return saved.caseId;
+}
+
+async function checkOwnReplies() {
+  const current = await seedReport("comment", primary);
+  const legacy = await seedReport("comment", primary);
+  await put(posts, { ...legacy.report, target: undefined });
+  const missing = await seedReport("comment");
+  await remove(missing.comment);
+  await remove(missing.activity);
+  const inbox = await api<Reports>("GET /moderation/reports");
+  assert.deepEqual(inbox.reports.map(row => row.postId), [missing.post.postId]);
+  const stale = await review(missing);
+  assert.deepEqual(stale.actions, ["resolve"]);
+  await commit(stale, "resolve");
+
+  for (const fixture of [current, legacy]) {
+    const saved = await commit(await review(fixture, peer), "remove-comment", primary, peer);
+    assert.ok(!(await history()).some(row => row.caseId === saved.caseId));
+  }
+  console.log("Passed own-reply filtering on current and legacy reports, history and missing replies.");
+}
+
+async function checkHistoryCursor(oldestCaseId: string) {
+  const route = "GET /moderation/decisions";
+  const expected = await history(peer);
+  assert.ok(expected.length < 20 && expected.at(-1)?.caseId === oldestCaseId);
+  // Fill one page with real decisions. Keep an eligible hide on page one
+  // and an unavailable hide on page two to exercise both batch reads.
+  while (expected.length < 21) {
+    const action = expected.length === 20 ? "hide-post" : "resolve";
+    expected.unshift(await commit(await review(await seedReport("post")), action));
+  }
+  const first = await api<Decisions>(route, {}, peer);
+  assert.equal(first.decisions.length, 20);
+  const cursor = first.nextCursor;
+  assert.ok(cursor);
+  assert.equal((await invoke(route, { cursor }, primary)).statusCode, 409);
+  const second = await api<Decisions>(route, { cursor }, peer);
+  assert.deepEqual([...first.decisions, ...second.decisions], expected);
+  assert.equal(second.decisions[0].unavailable, true);
+  assert.equal(second.nextCursor, undefined);
+  console.log("Passed moderator-bound history pages with current and unavailable restoration states.");
+}
+
+async function checkNotices() {
+  const rows = await noticeRows();
+  assert.deepEqual(rows.map(row => row.caseId).sort(), [...expectedNotices.keys()].sort());
+  const events = new Map<string, object[]>();
+  for (const { id, caseId, ...rest } of rows) {
+    const { saved, recipient } = expectedNotices.get(caseId)!;
+    const { action, postId, commentId, sourceCaseId, rationale, decidedAt } = saved;
+    const recipientProfileId = recipient.user.profileId;
+    assert.match(id, activityIdPattern);
+    assert.ok(!expectedNotices.has(id), "Activity pagination must not reveal a case ID");
+    const event = {
+      kind: "MODERATION", action, postId, rationale, createdAt: decidedAt,
+      ...(commentId && { commentId }), ...(sourceCaseId && { sourceCaseId })
+    };
+    // Exact field sets exclude all actors, reporters, content and audit markers.
+    assert.deepEqual(rest, {
+      ...inboxKey(recipientProfileId, id), recipientProfileId,
+      ...event, expiresAt: Math.floor(Date.parse(decidedAt) / 1000) + 60 * 86400
+    });
+    const inbox = events.get(recipientProfileId) ?? [];
+    inbox.unshift({ ...event, caseId, id, read: false });
+    events.set(recipientProfileId, inbox);
+  }
+  const activity = (viewer: typeof creator, query: object, throughId?: string) =>
+    activityHandler({
+      routeKey: throughId ? "PUT /me/activity/read" : "GET /me/activity",
+      requestContext: { authorizer: { lambda: viewer.user } },
+      queryStringParameters: query, body: throughId && JSON.stringify({ throughId })
+    } as unknown as APIGatewayProxyEventV2);
+  for (const viewer of actors) {
+    const legacy = await activity(viewer, {});
+    assert.equal(legacy.statusCode, 200);
+    assert.deepEqual(JSON.parse(legacy.body!), { events: [] });
+    const page = await activity(viewer, { notices: "1" });
+    assert.equal(page.statusCode, 200);
+    assert.equal(page.headers?.["cache-control"], "private, no-store");
+    assert.deepEqual(JSON.parse(page.body!), { events: events.get(viewer.user.profileId) ?? [] });
+  }
+  const newest = rows.at(-1)!;
+  const { recipient } = expectedNotices.get(newest.caseId)!;
+  // Even a copied row in the wrong partition must fail recipient validation.
+  const copied = { ...newest, ...inboxKey(reporter.user.profileId, newest.id) };
+  await put(posts, copied);
+  const wrongInbox = await activity(reporter, { notices: "1" });
+  assert.deepEqual(JSON.parse(wrongInbox.body!), { events: [] });
+  assert.equal((await activity(reporter, {}, newest.id)).statusCode, 404);
+  await remove(copied);
+  assert.equal((await activity(recipient, {}, newest.id)).statusCode, 200);
+  const read = await activity(recipient, { notices: "1" });
+  assert.equal(JSON.parse(read.body!).events[0].read, true);
+  console.log("Passed exactly-once private notices, recipient-only read updates and legacy activity.");
 }
 
 async function checkCursor() {
@@ -468,13 +631,17 @@ async function checkCursor() {
 try {
   for (const table of [users, profiles, posts]) await createTable(table);
   await seedActors();
+  const oldest = await checkUnavailable();
   await checkAccessAndResolve();
   await checkComment();
   await checkRestoration();
   await checkPrivateRestoration();
   await checkPreview();
   await checkRace();
+  await checkOwnReplies();
   assert.deepEqual((await api<Reports>("GET /moderation/reports")).reports, []);
+  await checkHistoryCursor(oldest);
+  await checkNotices();
   await checkCursor();
 } finally {
   beforeWrite = undefined;
