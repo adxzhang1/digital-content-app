@@ -9,7 +9,7 @@ import {
   UpdateCommand
 } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
-import { membershipKey } from "../lib/entitlements.js";
+import { membershipKey, membershipPlan } from "../lib/entitlements.js";
 import { batchPostAccess, canViewPost } from "../lib/post-access.js";
 
 Object.assign(process.env, {
@@ -21,6 +21,22 @@ Object.assign(process.env, {
 
 const viewer = { firebaseUid: "uid", profileId: "own", userId: "viewer" };
 const owner = { ...viewer, profileId: "creator" };
+test("the public plan gives a price or an explicit off state without any seller or viewer data", () => {
+  const previous = process.env.STRIPE_MODE;
+  try {
+    delete process.env.STRIPE_MODE;
+    assert.equal(membershipPlan("MEMBERS"), null);
+    process.env.STRIPE_MODE = "live";
+    assert.deepEqual(membershipPlan("MEMBERS"), { amountCents: 500, currency: "usd", mode: "live" });
+    for (const visibility of ["FOLLOWERS", "PUBLIC", "SIGNED_IN", undefined]) {
+      assert.equal(membershipPlan(visibility), undefined);
+    }
+  } finally {
+    if (previous) process.env.STRIPE_MODE = previous;
+    else delete process.env.STRIPE_MODE;
+  }
+});
+
 const post = {
   profileId: "creator", postId: "abc", status: "READY",
   visibility: "MEMBERS", caption: "Private caption", publicPreview: "New prints", likeCount: 99,
@@ -100,6 +116,8 @@ test("public list, refresh, direct links and signed-in hearts do not leak or sig
   assert.deepEqual(page.posts.map((entry: { locked: boolean }) => entry.locked), [true, false]);
   assert.equal(page.posts[0].caption, "");
   assert.equal(page.posts[0].publicPreview, post.publicPreview);
+  assert.deepEqual(page.posts[0].membershipPlan, { amountCents: 500, currency: "usd", mode: "test" });
+  assert.equal("membershipPlan" in page.posts[1], false);
   assert.equal(page.posts[0].thumbnail, null);
   assert.equal(page.posts[1].caption, visible.caption);
   assert.equal("publicPreview" in page.posts[1], false);
@@ -112,8 +130,10 @@ test("public list, refresh, direct links and signed-in hearts do not leak or sig
   ]) {
     assert.equal(denied.statusCode, 403);
     const body = JSON.parse(denied.body!);
-    assert.deepEqual(Object.keys(body).sort(), ["code", "message", "profileId", "publicPreview", "visibility"]);
+    assert.deepEqual(Object.keys(body).sort(),
+      ["code", "membershipPlan", "message", "profileId", "publicPreview", "visibility"]);
     assert.equal(body.code, "POST_LOCKED");
+    assert.deepEqual(body.membershipPlan, page.posts[0].membershipPlan);
     assert.equal(body.publicPreview, post.publicPreview);
     assert.doesNotMatch(denied.body!, /Private caption|secret|sensitive/);
   }

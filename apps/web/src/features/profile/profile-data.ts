@@ -1,3 +1,5 @@
+import type { MembershipPlan } from "@/features/billing/billing";
+
 export type ProfilePicture = {
   imageId: string;
   url?: string;
@@ -46,6 +48,7 @@ export type ProfilePostSummary = {
   profileId: string;
   caption: string;
   publicPreview?: string;
+  membershipPlan?: MembershipPlan | null;
   status: string;
   thumbnail: ProfilePostMedia | null;
   mediaCount: number;

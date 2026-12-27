@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight, Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { accessPrompt } from "@/features/profile/access-prompt";
 import { postHeadline, type ProfilePostDetail, type ProfilePostSummary } from "@/features/profile/profile-data";
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
@@ -44,19 +45,15 @@ function LockedPost({ username, post }: { username: string; post: Post }) {
       <LockKeyhole aria-hidden size={32} />
       <h2>{members ? "Members only" : followers ? "Followers only" : "Sign in to view"}</h2>
       {preview && <div className={styles.publicPreview} dir="auto">{preview}</div>}
-      <p>
-        {members
-          ? `This post is exclusive to @${username}’s members.`
-          : followers
-            ? `Follow @${username} for free to see this post.`
-            : "This post is only visible to signed-in viewers."}
-      </p>
+      <p>{accessPrompt(post, "@" + username, Boolean(account))}</p>
       {account && (members || followers) ? (
         <ProfileSubscriptionButton
           username={username}
           profileId={post.profileId}
           only={members ? "support" : "follow"}
         />
+      ) : members && post.membershipPlan === null ? (
+        <a href={`/profiles/${encodeURIComponent(username)}/`}>View creator</a>
       ) : (
         <Link href={signInLink(`/profiles/${username}/posts/${post.postId}/`)}>
           {members ? "Sign in to join" : followers ? "Sign in to follow" : "Sign in"}

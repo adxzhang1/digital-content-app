@@ -34,8 +34,7 @@ function Creator({ username }: { username: string }) {
       <title>{`${query.data.displayName} (@${username}) • Orbit`}</title>
       <ProfileHeader
         profile={query.data}
-        hasMemberPosts={!!posts.data?.pages.some(page =>
-          page.posts.some(post => post.visibility === "MEMBERS"))}
+        memberPost={posts.data?.pages.flatMap(page => page.posts).find(post => post.visibility === "MEMBERS")}
       />
       <ProfilePostGrid username={username} query={posts} />
     </>

@@ -4,10 +4,19 @@ import {
   canJoin,
   checkoutStatus,
   membershipLabel,
+  membershipPrompt,
   monthlyPrice,
   needsBillingReview,
   stripeDestination,
 } from "../src/features/billing/billing.ts";
+
+test("guest pricing distinguishes disabled, unknown, test and live plans", () => {
+  const plan = { amountCents: 500, currency: "usd" };
+  assert.match(membershipPrompt(null), /aren’t available/);
+  assert.doesNotMatch(membershipPrompt(undefined), /\$/);
+  assert.match(membershipPrompt({ ...plan, mode: "test" }), /Test mode · \$5 USD per month/);
+  assert.match(membershipPrompt({ ...plan, mode: "live" }), /^\$5 USD per month before tax/);
+});
 
 test("Stripe redirects are restricted by operation, host and scheme", () => {
   const links = [

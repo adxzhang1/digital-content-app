@@ -9,7 +9,9 @@ const creator = {
 };
 const permalink = "/profiles/mira/posts/selected/";
 
-async function openSecondPost(page: Page, baseURL: string, visibility: "PUBLIC" | "FOLLOWERS" | "MEMBERS") {
+async function openSecondPost(
+  page: Page, baseURL: string, visibility: "PUBLIC" | "FOLLOWERS" | "MEMBERS", billingEnabled = true,
+) {
   const origin = new URL(baseURL).origin;
   const writes: string[] = [];
   const media = {
@@ -22,8 +24,10 @@ async function openSecondPost(page: Page, baseURL: string, visibility: "PUBLIC" 
     likeCount: 0, liked: false, saved: false, locked: false, mediaCount: 1, media: [media], thumbnail: media,
   };
   const locked = visibility !== "PUBLIC";
+  const plan = billingEnabled ? { amountCents: 500, mode: "test", currency: "usd" } : null;
   const selected = {
     ...first, postId: "selected", visibility, locked, caption: locked ? "" : "Second shot",
+    membershipPlan: visibility === "MEMBERS" ? plan : undefined,
     media: locked ? [] : [media], thumbnail: locked ? null : media,
   };
   await page.route("**/*", async route => {
@@ -45,12 +49,13 @@ async function openSecondPost(page: Page, baseURL: string, visibility: "PUBLIC" 
       case "/subscriptions/profile/creator": return send({ subscribed: false });
       case "/billing/creators/creator":
         return send({ enabled: true, available: true, mode: "test", amountCents: 500, currency: "usd", membership: null });
+      case "/public/profiles/mira/posts":
       case "/profiles/mira/posts":
       case "/discover":
       case "/feed": return send({ posts: [first, selected] });
       case "/profiles/mira/posts/first": return send({ post: first });
       case "/profiles/mira/posts/selected": return locked
-        ? send({ code: "POST_LOCKED", profileId: creator.profileId, visibility }, 403)
+        ? send({ code: "POST_LOCKED", profileId: creator.profileId, visibility, membershipPlan: selected.membershipPlan }, 403)
         : send({ post: selected });
       default: return route.abort();
     }
@@ -75,6 +80,7 @@ for (const visibility of ["MEMBERS", "FOLLOWERS"] as const) {
   test(`Spotlight returns to the selected ${visibility} lock after sign-in without joining`, async ({ page, baseURL }) => {
     const { article, writes } = await openSecondPost(page, baseURL!, visibility);
     const members = visibility === "MEMBERS";
+    if (members) await expect(article).toContainText("Test mode · $5 USD per month before tax.");
     await article.getByRole("button", { name: members ? "Sign in to join" : "Follow", exact: true }).tap();
     await completeSignIn(page, permalink);
     await expect(page.getByRole("heading", { name: members ? "Members only" : "Followers only" })).toBeVisible();
@@ -82,6 +88,19 @@ for (const visibility of ["MEMBERS", "FOLLOWERS"] as const) {
     expect(writes).toEqual([]);
   });
 }
+
+test("disabled billing does not invite a guest to join from a post or profile", async ({ page, baseURL }) => {
+  const { article, writes } = await openSecondPost(page, baseURL!, "MEMBERS", false);
+  await expect(article).toContainText("Paid memberships aren’t available");
+  await expect(article.getByRole("button", { name: "Sign in to join" })).toHaveCount(0);
+  await article.getByRole("link", { name: "View creator" }).tap();
+  await expect(page.getByRole("heading", { name: "Mira Cruz" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in to join" })).toHaveCount(0);
+  await page.goto(permalink);
+  await expect(page.getByText(/Paid memberships aren’t available/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "View creator" })).toHaveAttribute("href", "/profiles/mira/");
+  expect(writes).toEqual([]);
+});
 
 test("public reactions target the selected post, while Follow returns to the creator’s follow button", async ({ page, baseURL }) => {
   const { article, writes } = await openSecondPost(page, baseURL!, "PUBLIC");

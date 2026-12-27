@@ -8,6 +8,17 @@ export function billingMode() {
   return mode === "test" || mode === "live" ? mode : null;
 }
 
+export const plan = { amountCents: 500, currency: "usd" } as const;
+
+// The platform price can appear before sign-in without disclosing customer
+// or Connect state or looking up a seller for every card. Only an authorized
+// offer and Checkout can confirm whether the creator is accepting members.
+export function membershipPlan(visibility: unknown) {
+  if (visibility !== "MEMBERS") return;
+  const mode = billingMode();
+  return mode ? { ...plan, mode } : null;
+}
+
 export const membershipKey = (userId: string, profileId: string) => ({
   PK: `USER#${userId}`,
   SK: `MEMBERSHIP#${billingMode()}#${profileId}`

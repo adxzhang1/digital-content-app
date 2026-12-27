@@ -7,6 +7,10 @@ export type BillingConfig = {
   portalAvailable: boolean;
 };
 
+export type MembershipPlan = Pick<BillingConfig, "amountCents" | "currency"> & {
+  mode: "live" | "test";
+};
+
 export type Membership = {
   profileId: string;
   username: string;
@@ -44,13 +48,20 @@ export function checkoutStatus(data: MembershipsResponse, profileId?: string) {
   return "inactive";
 }
 
-export function monthlyPrice(config: BillingConfig) {
+export function monthlyPrice(config: Pick<BillingConfig, "amountCents" | "currency">) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: config.currency,
     minimumFractionDigits: config.amountCents % 100 ? 2 : 0,
     maximumFractionDigits: 2,
   }).format(config.amountCents / 100);
+}
+
+export function membershipPrompt(plan: MembershipPlan | null | undefined) {
+  if (plan === null) return "Paid memberships aren’t available right now.";
+  if (!plan) return "Sign in to check membership availability.";
+  const mode = plan.mode === "test" ? "Test mode · " : "";
+  return `${mode}${monthlyPrice(plan)} USD per month before tax. Sign in to check availability.`;
 }
 
 export function membershipLabel(membership: Membership) {

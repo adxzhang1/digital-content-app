@@ -75,7 +75,7 @@ export function detailOptions(username: string, postId: string, userId?: string)
         if (post.locked && !signal.aborted) {
           revokePostAccess(client, username, userId, {
             kind: "locked", postId, profileId: post.profileId, visibility: post.visibility,
-            publicPreview: post.publicPreview,
+            publicPreview: post.publicPreview, membershipPlan: post.membershipPlan,
           });
           // Refresh any existing CTA state after access changed outside this tab.
           if (userId && post.visibility === "FOLLOWERS") {
@@ -113,6 +113,7 @@ async function loadPostDetail(
     message?: string;
     visibility?: PostVisibility;
     publicPreview?: string;
+    membershipPlan?: ProfilePostDetail["membershipPlan"];
     profileId?: string;
   };
   if (response.status === 403 && data.code === "POST_LOCKED" && data.profileId) {
@@ -123,6 +124,7 @@ async function loadPostDetail(
       profileId: data.profileId,
       visibility: data.visibility,
       publicPreview: data.publicPreview,
+      membershipPlan: data.membershipPlan,
       locked: true,
       status: "READY",
       caption: "",

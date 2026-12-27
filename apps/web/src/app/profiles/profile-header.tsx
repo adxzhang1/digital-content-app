@@ -6,18 +6,21 @@ import { Crown, Link2, Orbit as Planet, PencilLine } from "lucide-react";
 import { CopyLink } from "@/app/copy-link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
-import type { Profile } from "@/features/profile/profile-data";
+import type { Profile, ProfilePostSummary } from "@/features/profile/profile-data";
+import { monthlyPrice } from "@/features/billing/billing";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
 import styles from "./profile-layout.module.css";
 
-export function ProfileHeader({ profile, hasMemberPosts }: {
+export function ProfileHeader({ profile, memberPost }: {
   profile: Profile;
-  hasMemberPosts: boolean;
+  memberPost?: ProfilePostSummary;
 }) {
   const { username, displayName, image, counts, bio, profileId } = profile;
   const { account } = useAuth();
   const suffix = counts.partial ? "+" : "";
   const path = `/profiles/${username}/`;
+  const plan = memberPost?.membershipPlan;
+  const price = plan ? ` · ${monthlyPrice(plan)}/mo${plan.mode === "test" ? " (test)" : ""}` : "";
 
   return (
     <section className={styles.profile} aria-label="Profile">
@@ -62,10 +65,10 @@ export function ProfileHeader({ profile, hasMemberPosts }: {
                 <Planet size={16} aria-hidden /> Add to orbit
               </Link>
             )}
-            {!account && hasMemberPosts && (
-              <Link href={signInLink(path)} className={styles.pill} aria-label="Sign in to join">
+            {!account && memberPost && plan !== null && (
+              <Link href={signInLink(path)} className={styles.pill} aria-label={"Sign in to join" + price}>
                 <Crown size={16} aria-hidden />
-                <span className={styles.join}><span>Sign in to </span>join</span>
+                <span className={styles.join}><span>Sign in to </span>join{price}</span>
               </Link>
             )}
           </>

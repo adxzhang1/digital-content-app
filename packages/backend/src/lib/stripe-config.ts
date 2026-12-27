@@ -4,7 +4,7 @@ import { z } from "zod";
 import { billingMode } from "./entitlements.js";
 import { requireEnv } from "./env.js";
 
-export const plan = { amountCents: 500, currency: "usd" } as const;
+export { plan } from "./entitlements.js";
 
 const parameters = new SSMClient({});
 const configSchema = z.object({

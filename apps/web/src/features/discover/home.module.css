@@ -125,6 +125,7 @@
 .locked { background: radial-gradient(ellipse at 80% 10%,#6a51b5,#332355 48%,#21182f); color: white; }
 .locked h2, .empty h1 { font: 530 32px/1.05 var(--font-display); letter-spacing: -.045em; }
 .locked p, .empty p { font-size: 14px; line-height: 1.5; max-width: 300px; overflow-wrap: anywhere; }
+.creatorLink { padding: 12px 16px; font-size: .94rem; text-underline-offset: 4px; text-decoration: underline; }
 .retry, .empty a { border: none; border-radius: 30px; padding: 12px 19px; font-size: 14px; background: var(--accent); color: white; font-weight: 560; }
 .retry { position: absolute; left: 25%; transform: translateX(-50%); bottom: 18%; box-shadow: var(--shadow); }
 .skeleton { height: calc(100% - var(--bar)); width: 50%; background: #ebe7df; border-radius: 22px; }

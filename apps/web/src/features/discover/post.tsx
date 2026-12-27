@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
+import { accessPrompt } from "@/features/profile/access-prompt";
 import { activePostRefreshOptions, hasExpiredMedia, refreshDelay } from "@/features/profile/media-refresh";
 import { detailOptions } from "@/features/profile/profile-post-api";
 import { postHeadline } from "@/features/profile/profile-data";
@@ -21,18 +22,23 @@ import { Avatar, Follow } from "./creator";
 import styles from "./home.module.css";
 
 function Locked({ post }: { post: FeedPost }) {
+  const { account } = useAuth();
   const membership = post.visibility === "MEMBERS";
   return (
     <div className={styles.locked}>
       <div><LockKeyhole size={29} /></div>
       <h2>{membership ? "Members only" : "Followers only"}</h2>
-      <p>{membership ? "Join" : "Follow"} {post.profile.displayName} to see this post.</p>
-      <ProfileSubscriptionButton
-        username={post.profile.username}
-        profileId={post.profileId}
-        postId={post.postId}
-        only={membership ? "support" : "follow"}
-      />
+      <p>{accessPrompt(post, post.profile.displayName, Boolean(account))}</p>
+      {membership && !account && post.membershipPlan === null ? (
+        <a className={styles.creatorLink} href={creatorUrl(post.profile)}>View creator</a>
+      ) : (
+        <ProfileSubscriptionButton
+          username={post.profile.username}
+          profileId={post.profileId}
+          postId={post.postId}
+          only={membership ? "support" : "follow"}
+        />
+      )}
     </div>
   );
 }

@@ -4,6 +4,8 @@ Billing defaults to **disabled**. Free follows remain available. Without a mode 
 
 The plan is USD 5 per creator per month. Stripe Checkout creates a platform subscription with destination charges to that creator's Connect Express account. The platform fee percentage and tax setting are explicit operator decisions. The platform bears fees, refunds and chargeback risk under this model. See [Connect subscriptions](https://docs.stripe.com/connect/subscriptions) and [Stripe Tax for platforms](https://docs.stripe.com/tax/connect).
 
+Member post summaries and details include a public `membershipPlan` to show the platform price before sign-in. A disabled stage returns `null`. The price comes from the same server constant used for Checkout. It exposes no seller or customer identifiers and requires no extra reads. The signed-in offer and Checkout independently verify availability, including sales pauses and creator eligibility.
+
 ## Activating a sandbox
 
 1. Use a Stripe sandbox with Connect and hosted Express onboarding enabled. Enable card payments and transfers. Configure the customer portal to support payment method changes and cancellation at period end. Disable product switching, quantity changes and promotions. Use Stripe's default hosted domains.

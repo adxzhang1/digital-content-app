@@ -13,6 +13,7 @@ The development site uses the existing AWS and Firebase development environment.
 - Search creator handles in Explore, follow for free, revisit saved work as a grid or list, and see recent follows, likes and comments in Activity.
 - Get help in the [private inbox](https://d35094fq173bqe.cloudfront.net/help/), appeal a decision or request account closure for manual review. The dev inbox has no assigned staff or response guarantee. A request leaves billing and account data unchanged.
 - Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, recover interrupted uploads, check processing, update captions and remove posts. Studio Insights compares the current like and comment counts on up to 100 published posts.
+- For follower and member posts, creators can review an optional public preview of up to 100 characters before publishing. This line appears in discovery, search and galleries while the photo, video and private caption stay locked. Fans can report a visible preview independently of access to the underlying work.
 - The API checks public, followers-only and members-only access before returning captions, signing media or allowing interaction. Older posts without an audience stay restricted to signed-in viewers with completed profiles and are excluded from discovery.
 - Stripe Connect, hosted Checkout and the customer portal support a USD 5 monthly plan per creator when configured. Only the server can grant membership. A free follow never grants members-only access.
 

@@ -14,6 +14,7 @@ import { getMediaSigningConfig } from "../lib/media-config.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
 import { getProfileByUsername } from "../lib/profiles.js";
 import { publicPreviewOf } from "../lib/public-preview.js";
+import { membershipPlan } from "../lib/entitlements.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
@@ -66,6 +67,7 @@ const toPostSummaryResponse = async (post: RawPost, allowed: boolean) => ({
   profileId: String(post.profileId),
   caption: allowed ? String(post.caption ?? "") : "",
   publicPreview: publicPreviewOf(post),
+  membershipPlan: membershipPlan(post.visibility),
   status: String(post.status ?? "READY"),
   thumbnail: allowed ? await toThumbnailResponse(post.media) : null,
   mediaCount: Array.isArray(post.media) ? post.media.length : 0,

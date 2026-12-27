@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import type { ProfilePostDetail, ProfilePostSummary, PostVisibility } from "./profile-data";
+import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 export const profilePostsQueryRoot = ["profile-posts"];
 export const postDetailQueryRoot = ["post-detail"];
@@ -30,7 +30,7 @@ type Post = ProfilePostSummary | ProfilePostDetail;
 type Timeline = InfiniteData<{ posts: Post[] }>;
 type Revocation =
   | { kind: "unfollow"; profileId: string }
-  | { kind: "locked"; profileId: string; postId: string; visibility?: PostVisibility; publicPreview?: string }
+  | ({ kind: "locked" } & Pick<ProfilePostSummary, "profileId" | "postId" | "visibility" | "publicPreview" | "membershipPlan">)
   | { kind: "deleted"; postId: string };
 
 // Invalidation alone leaves the old data visible while fetching, or indefinitely
@@ -55,7 +55,9 @@ export function revokePostAccess(
   const redact = (post: Post) => ({
     ...post,
     visibility: change.kind === "locked" ? change.visibility ?? post.visibility : post.visibility,
-    ...(change.kind === "locked" && post.postId === change.postId && { publicPreview: change.publicPreview }),
+    ...(change.kind === "locked" && post.postId === change.postId && {
+      publicPreview: change.publicPreview, membershipPlan: change.membershipPlan,
+    }),
     locked: true,
     caption: "",
     likeCount: 0,
