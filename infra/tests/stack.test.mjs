@@ -183,6 +183,26 @@ test("creator status checks grant just the profile operations each handler needs
   }
 });
 
+test("social writes can check actor and target state in the same transaction", () => {
+  for (const [name, tables] of [
+    ["LikePost", ["ProfilesTable"]],
+    ["Activity", ["PostsTable"]],
+    ["Social", ["PostsTable", "ProfilesTable"]],
+    ["UpdateProfileSubscription", ["ProfilesTable"]]
+  ]) {
+    const { Statement } = resource(name + "Handler/ServiceRole/DefaultPolicy").Properties.PolicyDocument;
+    const grants = Statement.filter(item => [item.Action].flat().includes("dynamodb:ConditionCheckItem"))
+      .flatMap(item => item.Resource);
+    assert.equal(grants.length, tables.length, name);
+    for (const table of tables) {
+      assert.ok(grants.some(arn => arn["Fn::GetAtt"]?.[0]?.startsWith(table)), table);
+    }
+  }
+  const report = resources("AWS::ApiGatewayV2::Route")
+    .find(({ Properties }) => Properties.RouteKey === "POST /posts/{postId}/comments/{commentId}/reports");
+  assert.equal(report?.Properties.AuthorizationType, "CUSTOM");
+});
+
 test("private support data is isolated from social handlers and its operator index", () => {
   const support = resource("SupportTable").Properties;
   assert.equal(support.TimeToLiveSpecification.AttributeName, "expiresAt");

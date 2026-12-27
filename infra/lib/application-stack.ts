@@ -556,30 +556,39 @@ export class ApplicationStack extends cdk.Stack {
     deletePost.addToRolePolicy(new PolicyStatement({
       actions: ["mediaconvert:CancelJob"], resources: ["*"]
     }));
-    routes("LikePost", "like-post", {
+    const like = routes("LikePost", "like-post", {
       profiles: "read", posts: "readWrite", subscriptions: "read"
     }, [{ methods: [POST, DELETE], path: `${postDetail}/like` }]);
+    tables.profiles.grant(like, "dynamodb:ConditionCheckItem");
 
-    routes("Social", "social", { ...readFeed, posts: "readWrite" }, [
+    const social = routes("Social", "social", { ...readFeed, posts: "readWrite" }, [
       { methods: [GET], path: "/me/saved" },
       { methods: [GET, PUT, DELETE], path: "/posts/{postId}/saved" },
       { methods: [POST], path: "/posts/{postId}/reports" },
       { methods: [GET, POST], path: "/posts/{postId}/comments" },
+      { methods: [POST], path: "/posts/{postId}/comments/{commentId}/reports" },
       { methods: [DELETE], path: "/posts/{postId}/comments/{commentId}" }
     ]);
+    social.addToRolePolicy(new PolicyStatement({
+      actions: ["dynamodb:ConditionCheckItem"],
+      resources: [tables.posts.tableArn, tables.profiles.tableArn]
+    }));
     const activity = routes("Activity", "activity", { ...readFeed, posts: "readWrite" }, [
       { methods: [GET], path: "/me/activity" },
       { methods: [PUT], path: "/me/activity/read" }
     ]);
-    tables.posts.grant(activity, "dynamodb:ConditionCheckItem");
+    activity.addToRolePolicy(new PolicyStatement({
+      actions: ["dynamodb:ConditionCheckItem"], resources: [tables.posts.tableArn]
+    }));
 
     const subscription = "/subscriptions/profile/{profileId}";
     routes("GetProfileSubscription", "get-profile-subscription", {
       profiles: "read", subscriptions: "read"
     }, [{ methods: [GET], path: subscription }]);
-    routes("UpdateProfileSubscription", "update-profile-subscription", {
+    const follow = routes("UpdateProfileSubscription", "update-profile-subscription", {
       profiles: "read", subscriptions: "readWrite", posts: "write"
     }, [{ methods: [PUT, DELETE], path: subscription }]);
+    tables.profiles.grant(follow, "dynamodb:ConditionCheckItem");
     routes("GetSubscriptions", "get-subscriptions", {
       profiles: "read", subscriptions: "read", signMedia: true
     }, [{ methods: [GET], path: "/me/subscriptions" }]);
