@@ -22,3 +22,5 @@ Status shows the stored grant only. Web access also requires a verified sign-in 
 ## IAM scope
 
 Restrict the operator role to the exact table ARNs. Status needs `dynamodb:GetItem` on `FIREBASE_UID#*` in UsersTable. Changes additionally need transactional `dynamodb:UpdateItem` on that partition, limited to the grant attribute and identity checks. Granting also requires `dynamodb:GetItem` and transactional `dynamodb:ConditionCheckItem` on `USER#*` in UsersTable and `PROFILE#*` in ProfilesTable. No scan, list, delete, post, support or media permissions are needed. Protect direct IAM access because the CLI prompts apply only to this workflow.
+
+Apply `dynamodb:EnclosingOperation = TransactWriteItems` only to `UpdateItem`. Keep the partition restrictions on `ConditionCheckItem` and omit `EnclosingOperation` for that action. See the [DynamoDB action and condition reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html).

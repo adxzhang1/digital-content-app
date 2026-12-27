@@ -140,7 +140,7 @@ Restrict the role's resource to the exact PostsTable ARN in the intended account
 | Remove comment | `UpdateItem` | `POST#*` for the counter |
 | Remove comment | `DeleteItem` | `POST#*` for the comment and `PROFILE#*` for its activity |
 
-Use the [DynamoDB transaction IAM guidance](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) to constrain the write and condition-check permissions to `dynamodb:EnclosingOperation = TransactWriteItems`. Review the actual policy before use. The CLI's prompts only protect this workflow. The role's grants also determine which direct AWS operations an operator can perform.
+Use the [DynamoDB transaction IAM guidance](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) to require `dynamodb:EnclosingOperation = TransactWriteItems` on `PutItem`, `UpdateItem` and `DeleteItem`. Omit that condition on [`ConditionCheckItem`](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html), where it can block legitimate checks. Restrict each permission to its intended partition and disallow returning item contents from writes and checks. Review the actual policy before use. CLI prompts apply only to this workflow. The role's grants also determine which direct AWS operations an operator can perform.
 
 ### Local tests
 
