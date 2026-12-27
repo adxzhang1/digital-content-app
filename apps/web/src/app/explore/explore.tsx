@@ -1,37 +1,64 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Images, LockKeyhole, Play, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Play, Search, X } from "lucide-react";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
-import { collections, matches, originals, uniqueCreators, type Creator, type FeedPost } from "@/features/discover/catalog";
+import { collections, creatorUrl, matches, originals, uniqueCreators, type Creator, type FeedPost } from "@/features/discover/catalog";
 import { postLink } from "@/features/social/editorial";
 import styles from "./explore.module.css";
 
-function Tile({ post }: { post: FeedPost }) {
+// Order the opening spread of the house collection. Newly published creator
+// work stays ahead of it in the same order returned by the feed.
+const opening = ["orbit-7", "orbit-6", "orbit-12"];
+const gallery = [
+  ...opening.flatMap(id => originals.filter(post => post.postId === id)),
+  ...originals.filter(post => !opening.includes(post.postId)),
+];
+
+function Artwork({ post, eager = false }: { post: FeedPost; eager?: boolean }) {
   const [error, setError] = useState(false);
   const first = post.media[0];
-  const { username } = post.profile;
+  return (
+    <span className={styles.artwork} aria-hidden>
+      {first?.url && !error && !post.locked
+        ? <Image unoptimized fill alt="" src={first.url} loading={eager ? "eager" : "lazy"} onError={() => setError(true)} />
+        : <span className={styles.restricted}>{post.locked ? <LockKeyhole /> : <Images />}</span>}
+      {!post.locked && (post.mediaCount > 1 || first?.type === "VIDEO") && (
+        <span className={styles.type}>
+          {post.mediaCount > 1 ? <><Images size={15} /> {post.mediaCount}</> : <Play size={14} fill="currentColor" />}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Tile({ post, eager }: { post: FeedPost; eager?: boolean }) {
+  const { username, displayName, topic } = post.profile;
   const content = post.locked ? (post.visibility === "MEMBERS" ? "Members only" : "Followers only") : post.caption;
   return (
-    <a className={styles.tile} href={postLink(username, post.postId)} aria-label={`@${username} · ${content}`}>
-      {first?.url && !error && !post.locked ? (
-        <Image unoptimized fill alt="" src={first.url} onError={() => setError(true)} />
-      ) : (
-        <div className={styles.restricted}>
-          {post.locked && <LockKeyhole size={22} />}
-          {post.locked ? content : "Open post"}
-        </div>
-      )}
-      <span className={styles.type}>
-        {post.mediaCount > 1 ? <Images size={19} /> : first?.type === "VIDEO" && <Play size={19} fill="currentColor" />}
+    <a className={styles.tile} href={postLink(username, post.postId)} aria-label={`@${username} · ${content || "Open post"}`}>
+      <Artwork post={post} eager={eager} />
+      <span className={styles.byline}>
+        <Avatar creator={post.profile} size={23} />
+        <span>{displayName}</span>
+        {topic && <small>{topic}</small>}
+        <ArrowUpRight size={17} aria-hidden />
       </span>
-      <strong>@{username}</strong>
+      {content && <strong>{content}</strong>}
     </a>
+  );
+}
+
+function Gallery({ posts, feature = false }: { posts: FeedPost[]; feature?: boolean }) {
+  return (
+    <div className={styles.grid} data-feature={feature && posts.length >= 3 ? true : undefined}>
+      {posts.map((post, index) => <Tile post={post} key={post.postId} eager={index === 0} />)}
+    </div>
   );
 }
 
@@ -51,9 +78,7 @@ function Original({ creator }: { creator: Creator }) {
       <p className={styles.note}>
         An <Link href="/about/#originals">Orbit Original</Link> gallery. Follows, likes and notes stay on this device.
       </p>
-      <div className={styles.grid}>
-        {posts.map(post => <Tile key={post.postId} post={post} />)}
-      </div>
+      <div className={styles.portfolio}><Gallery posts={posts} /></div>
     </main>
   );
 }
@@ -65,14 +90,35 @@ function Directory({ initial, focus, topic, people }: {
 }) {
   const { feed, posts, waiting } = useFeed({ grid: true });
   const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented ||
+          document.querySelector("dialog[open]") ||
+          (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]"))) return;
+      event.preventDefault();
+      input.current?.focus();
+    }
+    document.addEventListener("keydown", focusSearch);
+    return () => document.removeEventListener("keydown", focusSearch);
+  }, []);
   const [search, setSearch] = useState(initial);
   const username = search.trim().toLowerCase().replace(/^@/, "");
   const remote = useCreatorSearch(topic ? "" : search);
-  const filtered = posts.filter(post => (!topic || post.profile.topic === topic) && matches(post, search));
+  const feature = !topic && !username && !people;
+  const filtered = feature && posts.length
+    ? [...posts.filter(post => !post.postId.startsWith("orbit-")), ...gallery]
+    : posts.filter(post => (!topic || post.profile.topic === topic) && matches(post, search));
   const found = new Set(remote.creators.map(creator => creator.profileId));
   const creators = uniqueCreators([
     ...remote.creators, ...filtered.filter(post => !found.has(post.profileId)).map(post => post.profile),
   ]);
+  const covers = new Map<string, FeedPost>();
+  if (people && !username) {
+    for (const post of posts) {
+      if (!covers.has(post.profileId) && !post.locked && post.media[0]?.url) covers.set(post.profileId, post);
+    }
+  }
 
   function url(next: string, creators = false) {
     const params = new URLSearchParams();
@@ -85,17 +131,22 @@ function Directory({ initial, focus, topic, people }: {
   return (
     <main className={styles.page}>
       <header className={styles.heading}>
-        <h1>Explore</h1>
+        <h1>Explore<svg className={styles.burst} viewBox="0 0 48 48" aria-hidden>
+          {[0, 30, 60, 90, 120, 150].map(angle => (
+            <path key={angle} stroke="currentColor" strokeWidth="5" d="M24 1v46" transform={`rotate(${angle} 24 24)`} />
+          ))}
+        </svg></h1>
         <form role="search" className={styles.search} onSubmit={event => {
           event.preventDefault();
           event.currentTarget.querySelector("input")?.blur();
           router.replace(url(topic, people), { scroll: false });
         }}>
           <Search size={20} />
-          <input autoFocus={focus} autoComplete="off" maxLength={60} spellCheck="false" autoCapitalize="none" enterKeyHint="search"
-            aria-label="Search creators and posts" placeholder="Try a username, topic or caption"
+          <input ref={input} autoFocus={focus} autoComplete="off" maxLength={60} spellCheck="false" autoCapitalize="none" enterKeyHint="search"
+            aria-label="Search creators and posts" aria-keyshortcuts="/" placeholder="Search creators and posts"
             value={search} onChange={event => setSearch(event.target.value)} />
-          {search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X size={18} /></button>}
+          {search ? <button type="button" aria-label="Clear search" onClick={() => { setSearch(""); input.current?.focus(); }}><X size={18} /></button>
+            : <kbd aria-hidden>/</kbd>}
         </form>
       </header>
       <nav aria-label="Filter content" className={styles.chips}>
@@ -109,13 +160,18 @@ function Directory({ initial, focus, topic, people }: {
         <p className={styles.status} role="status">Searching creators…</p>
       )}
       {(people || username) && creators.length > 0 && (
-        <div className={styles.creators}>
-          {creators.map(creator => (
-            <CreatorRow
-              creator={creator} key={creator.profileId}
-              showFollow={!found.has(creator.profileId)}
-            />
-          ))}
+        <div className={styles.creators} data-covers={covers.size > 0 || undefined}>
+          {creators.map(creator => {
+            const cover = covers.get(creator.profileId);
+            return (
+              <div key={creator.profileId}>
+                {cover && <a href={creatorUrl(creator)} aria-label={`View @${creator.username}’s gallery`} tabIndex={-1}>
+                  <Artwork post={cover} />
+                </a>}
+                <CreatorRow creator={creator} showFollow={!found.has(creator.profileId)} />
+              </div>
+            );
+          })}
         </div>
       )}
       {remote.error ? (
@@ -128,10 +184,9 @@ function Directory({ initial, focus, topic, people }: {
           {remote.loading ? "Loading creators…" : "Load more creators"}
         </button>
       )}
-      {!people && filtered.length > 0 && (
-        <div className={styles.grid}>
-          {filtered.map(post => <Tile post={post} key={post.postId} />)}
-        </div>
+      {!people && filtered.length > 0 && <Gallery posts={filtered} feature={feature} />}
+      {!people && !filtered.length && waiting && !search && (
+        <p role="status" className={styles.status}>Loading posts…</p>
       )}
       {creators.length === 0 && !remote.loading && !remote.error && !remote.more && !waiting && !feed.isFetching && (
         <section className={styles.empty}>
