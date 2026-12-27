@@ -150,6 +150,16 @@ export class ApplicationStack extends cdk.Stack {
       subscriptions: table("SubscriptionsTable")
     };
 
+    // A private request must never be reachable by post or profile handlers.
+    // Only open requests have index keys, and message bodies stay off the index.
+    const support = table("SupportTable", "expiresAt");
+    support.addGlobalSecondaryIndex({
+      indexName: "OpenRequests",
+      partitionKey: key("queue"),
+      sortKey: key("position"),
+      projectionType: ProjectionType.KEYS_ONLY
+    });
+
     const mediaBucket = new Bucket(this, "MediaBucket", {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
@@ -395,6 +405,7 @@ export class ApplicationStack extends cdk.Stack {
       ThrottlingRateLimit: production ? 20 : 2
     };
     const routeLimits = {
+      "POST /me/support": writeLimit,
       "POST /posts/upload": writeLimit,
       "POST /me/profile-picture": writeLimit,
       "POST /billing/connect": writeLimit,
@@ -440,6 +451,19 @@ export class ApplicationStack extends cdk.Stack {
     routes("GetCurrentUser", "get-current-user", { profiles: "read" }, [
       { methods: [GET], path: "/me" }
     ]);
+    const supportApi = routes("Support", "support", {}, [
+      { methods: [GET, POST], path: "/me/support" },
+      { methods: [DELETE], path: "/me/support/{category}" }
+    ]);
+    supportApi.addEnvironment("SUPPORT_TABLE_NAME", support.tableName);
+    supportApi.addToRolePolicy(new PolicyStatement({
+      resources: [support.tableArn],
+      actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"],
+      conditions: {
+        "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["USER#*"] },
+        Null: { "dynamodb:LeadingKeys": "false" }
+      }
+    }));
     routes("UpdateCurrentProfile", "update-current-profile", {
       profiles: "update", signMedia: true
     }, [{ methods: [PATCH], path: "/me/profile" }]);

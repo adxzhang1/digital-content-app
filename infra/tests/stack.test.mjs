@@ -24,6 +24,7 @@ test("the deployed router maps dynamic pages and Next router payloads without re
   const handler = runInNewContext(`${code}\nhandler`);
   for (const [uri, expected] of [
     ["/", "/index.html"],
+    ["/help/", "/help/index.html"],
     ["/me/subscriptions", "/me/subscriptions/index.html"],
     ["/profiles/creator-01/", "/profiles/view/index.html"],
     ["/profiles/alex/index.txt", "/profiles/view/index.txt"],
@@ -180,4 +181,27 @@ test("creator status checks grant just the profile operations each handler needs
       .flatMap(item => item.Action);
     assert.deepEqual(actions.sort(), accesses.map(op => "dynamodb:" + op), name);
   }
+});
+
+test("private support data is isolated from social handlers and its operator index", () => {
+  const support = resource("SupportTable").Properties;
+  assert.equal(support.TimeToLiveSpecification.AttributeName, "expiresAt");
+  assert.deepEqual(support.GlobalSecondaryIndexes.map(index => [index.IndexName, index.Projection.ProjectionType]),
+    [["OpenRequests", "KEYS_ONLY"]]);
+  const env = resource("SupportHandler").Properties.Environment.Variables;
+  assert.deepEqual(Object.keys(env).filter(key => key.endsWith("_TABLE_NAME")), ["SUPPORT_TABLE_NAME"]);
+  const grants = resources("AWS::IAM::Policy").flatMap(policy => policy.Properties.PolicyDocument.Statement)
+    .filter(statement => JSON.stringify(statement.Resource).includes("SupportTable"));
+  assert.equal(grants.length, 1);
+  const [grant] = grants;
+  assert.doesNotMatch(JSON.stringify(grant.Resource), /index|\*/);
+  assert.deepEqual(grant.Action.sort(), ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]);
+  assert.deepEqual(grant.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"], ["USER#*"]);
+  assert.equal(grant.Condition.Null["dynamodb:LeadingKeys"], "false");
+  const routes = new Map(resources("AWS::ApiGatewayV2::Route")
+    .map(({ Properties: route }) => [route.RouteKey, route]));
+  for (const key of ["GET /me/support", "POST /me/support", "DELETE /me/support/{category}"]) {
+    assert.equal(routes.get(key)?.AuthorizationType, "CUSTOM", key);
+  }
+  assert.equal(resource("HttpApi/DefaultStage").Properties.RouteSettings["POST /me/support"].ThrottlingRateLimit, 2);
 });
