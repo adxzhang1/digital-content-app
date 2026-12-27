@@ -1,17 +1,23 @@
 export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
 
 export function authDestination(path: string | null) {
-  if (path === "/" || path === "/me" || path === "/me/subscriptions") return path;
-  const match = path?.match(
-    /^\/profiles\/([^/]+)(?:\/posts\/[a-zA-Z0-9_-]+)?$/,
+  // The URL is user input. Keep the list small, even for same-origin paths.
+  if (!path) return "/me";
+  if (
+    path === "/me/?create=1" ||
+    /^\/(?:explore\/?|saved\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
+    /^\/\?(?:tab=following|post=[a-zA-Z0-9_-]{1,100})$/.test(path)
+  ) return path;
+  const match = path.match(
+    /^\/profiles\/([a-zA-Z0-9-]+)(?:\/posts\/[a-zA-Z0-9_-]{1,100})?\/?$/,
   );
-  return path && match && usernamePattern.test(match[1].toLowerCase())
+  return match && usernamePattern.test(match[1].toLowerCase())
     ? path
     : "/me";
 }
 
 export function signInLink(path: string) {
-  return "/auth?next=" + encodeURIComponent(authDestination(path));
+  return "/auth/?next=" + encodeURIComponent(authDestination(path));
 }
 
 export function authMessage(error: unknown) {

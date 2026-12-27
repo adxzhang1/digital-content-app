@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Eye, EyeOff, LockKeyhole, MailCheck, UserRoundPlus } from "lucide-react";
 import { authMessage } from "@/features/auth/flow";
 import {
   createFirebaseUser,
@@ -49,6 +50,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
 
   const login = mode === "login";
   const creating = mode === "signup";
+  const Icon = creating ? UserRoundPlus : mode === "sent" ? MailCheck : LockKeyhole;
   const action = login
     ? "Sign in"
     : creating
@@ -56,6 +58,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
       : "Send reset link";
   return (
     <>
+      <div className={styles.badge}><Icon aria-hidden size={22} /></div>
       <h1>
         {login
           ? "Welcome back"
@@ -67,7 +70,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
       </h1>
       <p>
         {login ? (
-          "Sign in to see posts and manage your subscriptions."
+          "Sign in to Orbit to follow creators and unlock exclusive posts."
         ) : creating ? (
           "Start with your email. Next, choose your username."
         ) : mode === "sent" ? (
@@ -87,6 +90,8 @@ export function SignInForm({ signup }: { signup: boolean }) {
               type="email"
               name="email"
               required
+              spellCheck={false}
+              autoCapitalize="none"
               autoComplete="email"
               placeholder="you@example.com"
               value={email}
@@ -111,8 +116,9 @@ export function SignInForm({ signup }: { signup: boolean }) {
                   type="button"
                   onClick={() => setVisible(!visible)}
                   aria-label={visible ? "Hide password" : "Show password"}
+                  disabled={pending}
                 >
-                  {visible ? "Hide" : "Show"}
+                  {visible ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
                 </button>
               </div>
               {creating ? (

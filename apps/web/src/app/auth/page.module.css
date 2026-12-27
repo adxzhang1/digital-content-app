@@ -1,9 +1,9 @@
 .page {
-  min-height: 100svh;
+  min-height: 96svh;
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 26px;
+  gap: 12px;
   padding: 40px 16px;
   background: radial-gradient(
     ellipse at top,
@@ -11,26 +11,25 @@
     transparent 65%
   );
 }
-.brand {
+.home,
+.badge {
   display: flex;
-  gap: 10px;
   align-items: center;
-  font-weight: 750;
-  letter-spacing: -0.04em;
-  font-size: 1.2rem;
+  justify-content: center;
+  gap: 8px;
 }
-.brand span {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  width: 34px;
-  line-height: 34px;
-  text-align: center;
-  border-radius: 11px;
-  font-weight: 900;
+.badge {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  margin-bottom: 4px;
 }
 .home {
   font-size: 0.9rem;
   color: var(--text-muted);
+  min-height: 44px;
 }
 .home:hover {
   color: var(--accent);
@@ -91,6 +90,11 @@
   min-width: 0;
   height: 48px;
 }
+.flow input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
 .flow button {
   cursor: pointer;
   color: var(--accent);
@@ -99,7 +103,7 @@
   font-weight: 650;
   font-size: 0.9rem;
 }
-.flow button:hover {
+.flow button:hover:not(:disabled) {
   text-decoration: underline;
 }
 .flow button:disabled {
@@ -109,8 +113,9 @@
 .flow button[type="submit"],
 .flow .primary {
   background: var(--accent);
-  color: var(--accent-foreground);
-  border-radius: 12px;
+  color: #16060d;
+  border-radius: 24px;
+  font-weight: 750;
   min-height: 48px;
   font-size: 1rem;
   text-decoration: none;
@@ -119,17 +124,22 @@
   position: relative;
 }
 .password input {
-  padding-right: 68px;
+  padding-right: 48px;
 }
 .password button {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
   position: absolute;
-  right: 12px;
+  width: 48px;
+  right: 0;
   bottom: 0;
   height: 48px;
 }
 .forgot {
   justify-self: end;
-  margin-top: -8px;
+  min-height: 40px;
+  margin-block: -12px;
 }
 .switch {
   text-align: center;
@@ -139,4 +149,14 @@
 }
 .flow [role="alert"] {
   color: var(--danger);
+}
+@media (max-width: 760px) {
+  .page {
+    min-height: calc(100svh - 85px);
+    padding-block: 24px;
+  }
+  .panel {
+    width: min(100%, 408px);
+    padding: 24px 20px;
+  }
 }

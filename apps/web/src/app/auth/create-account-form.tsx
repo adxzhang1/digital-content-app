@@ -48,6 +48,7 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
           Display name
           <input
             name="displayName"
+            placeholder="Your name"
             autoComplete="name"
             required
             maxLength={80}
@@ -58,6 +59,8 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
           Username
           <input
             name="username"
+            placeholder="your-username"
+            maxLength={32}
             autoCapitalize="none"
             spellCheck={false}
             autoComplete="username"

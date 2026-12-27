@@ -3,16 +3,28 @@ import test from "node:test";
 import {
   authDestination,
   authMessage,
+  signInLink,
   usernamePattern,
 } from "../src/features/auth/flow.ts";
 
 test("auth only returns to known app routes", () => {
   for (const path of [
+    "/",
+    "/?tab=following",
+    "/?post=orbit-skyline-01",
+    "/saved/",
+    "/me/",
+    "/me/?create=1",
+    "/explore/",
     "/me/subscriptions",
+    "/me/subscriptions/",
     "/profiles/artist-2",
+    "/profiles/artist-2/",
     "/profiles/artist/posts/post_123",
+    "/profiles/artist/posts/post_123/",
   ]) {
     assert.equal(authDestination(path), path);
+    assert.equal(signInLink(path), "/auth/?next=" + encodeURIComponent(path));
   }
   for (const path of [
     null,
@@ -21,6 +33,13 @@ test("auth only returns to known app routes", () => {
     "/auth",
     "/profiles/../posts/x",
     "/profiles/test%2Ffoo",
+    "/profiles/artist/posts/x?url=unsafe",
+    "/me/subscriptions/?checkout=success",
+    "/?post=1&next=https://example.org",
+    "/\\example.org",
+    "/saved//",
+    "/me/#other",
+    "/?tab=following\n",
   ]) {
     assert.equal(authDestination(path), "/me");
   }
