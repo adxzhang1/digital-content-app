@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 base=${ORBIT_BASE_URL:-http://127.0.0.1:3030/}
 udid=${ORBIT_SIM_UDID:-}
 mode=${1:-}
-if [[ $# -gt 1 || ($# -eq 1 && "$mode" != --fixture && "$mode" != --moderation) ]]; then
-  echo "Usage: $0 [--fixture | --moderation]" >&2
+if [[ $# -gt 1 || ($# -eq 1 && "$mode" != --guest-fixture && "$mode" != --fixture && "$mode" != --moderation) ]]; then
+  echo "Usage: $0 [--guest-fixture | --fixture | --moderation]" >&2
   exit 2
 fi
 if [[ ! "$udid" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
@@ -45,17 +45,19 @@ if [[ -n "$mode" ]]; then
     kill -0 "$server" 2>/dev/null || { echo "Fixture build failed." >&2; exit 1; }
     sleep 1
   done
-  if [[ "$mode" == --moderation ]]; then
-    run_case moderation testModeration "$(cat "$work/origin")/fixture"
-    if [[ -e "$work/decision-attempted" ]]; then
-      echo "The moderation test attempted to submit a decision." >&2
-      exit 1
-    fi
-  else
-    run_case creator testCreator "$(cat "$work/origin")/fixture"
-    run_case notices testActivityNotices "$(cat "$work/origin")/fixture"
+  base=$(cat "$work/origin")
+fi
+if [[ "$mode" == --moderation ]]; then
+  run_case moderation testModeration "$base/fixture"
+  if [[ -e "$work/decision-attempted" ]]; then
+    echo "The moderation test attempted to submit a decision." >&2
+    exit 1
   fi
+elif [[ "$mode" == --fixture ]]; then
+  run_case creator testCreator "$base/fixture"
+  run_case notices testActivityNotices "$base/fixture"
 else
   run_case orbit-1 testGallery "${base%/}/?post=orbit-1"
   run_case orbit-motion testVideo "${base%/}/?post=orbit-motion"
+  run_case search testExplore "${base%/}/explore/"
 fi

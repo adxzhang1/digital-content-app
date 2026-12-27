@@ -102,6 +102,7 @@ function handle(request, response) {
   }
   switch (path) {
     case "/api/discover": return json({ posts: [] });
+    case "/api/creators/search": return json({ profiles: [] });
     case "/api/me": return json({ status: "ready", user: moderator ? { ...account, canModerate: true } : account });
     case "/api/me/memberships": return json({ enabled: false, creatorStatus: "disabled", memberships: [] });
     case "/api/me/support": return json({ cases: [{

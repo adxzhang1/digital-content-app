@@ -120,6 +120,7 @@ final class SafariTests: XCTestCase {
 
     func testVideo() {
         openSafari()
+        defer { device.orientation = .portrait }
         checkVideo(playing: true, "Autoplay")
         switchApps()
         checkVideo(playing: true, "Resumed")
@@ -129,6 +130,71 @@ final class SafariTests: XCTestCase {
         checkVideo(playing: false, "Still paused")
         safari.buttons["Play clip"].tap()
         checkVideo(playing: true, "Playing again")
+
+        device.orientation = .landscapeLeft
+        checkVideo(playing: true, "Playing in landscape")
+        safari.buttons["Pause clip"].tap()
+        checkVideo(playing: false, "Paused in landscape")
+        switchApps()
+        checkVideo(playing: false, "Paused after landscape switch")
+        safari.buttons["Play clip"].tap()
+        checkVideo(playing: true, "Playing again in landscape")
+        switchApps()
+        checkVideo(playing: true, "Resumed after landscape switch")
+    }
+
+    func testExplore() {
+        openSafari(link: "Creators")
+        defer { device.orientation = .portrait }
+        let logo = safari.links["Orbit home"].firstMatch
+        let portrait = logo.frame
+        let search = safari.textFields["Search creators and posts"].firstMatch
+        let keyboard = safari.keyboards.firstMatch
+        let hint = safari.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Rotate to portrait")
+        ).firstMatch
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("Search landscape")
+        search.tap()
+        // With Safari tabs visible the keyboard can leave less than one
+        // line. The app must dismiss it with guidance or show the field.
+        let needsPortrait = hint.waitForExistence(timeout: 2)
+        if needsPortrait {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(hint.isHittable)
+            capture("Landscape typing guidance")
+            XCTAssertFalse(search.frame.intersects(hint.frame), "The hint covered the search field")
+        } else {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(search.isHittable)
+            XCTAssertLessThanOrEqual(search.frame.maxY, keyboard.frame.minY + 1)
+            if logo.exists { XCTAssertGreaterThanOrEqual(search.frame.minY, logo.frame.maxY) }
+            capture("Landscape search focused")
+            search.typeText("miareyes\n")
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        }
+
+        device.orientation = .portrait
+        // Safari's focus zoom used to persist after rotation, clipping the
+        // left edge and bottom navigation. Check scale as well as position.
+        XCTAssertTrue(logo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(logo.frame.minX, portrait.minX, accuracy: 2)
+        XCTAssertEqual(logo.frame.width, portrait.width, accuracy: 2)
+        if needsPortrait {
+            search.tap()
+            search.typeText("miareyes\n")
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        }
+        let result = safari.links.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Mia Reyes @miareyes")
+        ).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(search.value as? String, "miareyes")
+        capture("Search results")
+        result.tap()
+        XCTAssertTrue(safari.links["Orbit Original"].firstMatch.waitForExistence(timeout: 8))
+        capture("Original gallery")
     }
 
     private func fixtureLogin(moderator: Bool = false) {
