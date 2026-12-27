@@ -1,5 +1,7 @@
 "use client";
 
+import { openDialog } from "@/app/dialog-lifetime";
+
 import { useEffect, useRef, type ReactNode } from "react";
 import styles from "./modal.module.css";
 
@@ -15,8 +17,8 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
+    const closeDialog = openDialog(dialog);
+    return closeDialog;
   }, []);
   return (
     <dialog

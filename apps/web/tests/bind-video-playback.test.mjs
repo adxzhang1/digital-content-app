@@ -153,3 +153,25 @@ test("a late frame from the previous swipe cannot reveal the shared player", () 
   present();
   assert.deepEqual(calls, ["pause", "cancel 1"]);
 });
+
+test("a dialog pauses playback and respects manual pause and backgrounding on close", async () => {
+  const { bind, calls, fire, video } = player();
+  const page = video.ownerDocument;
+  function show(open) {
+    page.querySelector = selector => open && selector === "dialog[open]";
+    page.dispatchEvent(new Event("orbit:dialogchange"));
+  }
+  const { playback } = bind();
+  fire("loadedmetadata");
+  show(true);
+  page.hidden = true;
+  show(false);
+  assert.equal(calls.filter(item => item === "play").length, 1);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(calls.at(-1), "play");
+  await playback.setPlaying(false);
+  show(true);
+  show(false);
+  assert.equal(calls.filter(item => item === "play").length, 2);
+});

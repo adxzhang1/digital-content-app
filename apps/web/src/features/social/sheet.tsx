@@ -1,3 +1,4 @@
+import { openDialog } from "@/app/dialog-lifetime";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +13,7 @@ export function Sheet({ title, close, children }: {
   const [needsRoom, setNeedsRoom] = useState(false);
   useEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
+    const closeDialog = openDialog(dialog);
     // The fixed dialog is positioned in the layout viewport. iOS pans a
     // smaller visual viewport over it while the keyboard is up.
     const viewport = window.visualViewport;
@@ -42,7 +43,7 @@ export function Sheet({ title, close, children }: {
     fitKeyboard();
     return () => {
       lifetime.abort();
-      dialog.close();
+      closeDialog();
     };
   }, []);
 

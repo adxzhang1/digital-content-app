@@ -13,6 +13,7 @@ export function bindPlaybackIntent(
   autoplay: boolean,
 ) {
   const page = video.ownerDocument;
+  const blocked = () => page.hidden || Boolean(page.querySelector?.("dialog[open]"));
   let wanted = autoplay;
   let started = false;
 
@@ -21,7 +22,7 @@ export function bindPlaybackIntent(
     wanted = playing;
     started = true;
     if (!playing) video.pause();
-    else if (!page.hidden) await video.play();
+    else if (!blocked()) await video.play();
   }
 
   function start() {
@@ -29,13 +30,15 @@ export function bindPlaybackIntent(
     if (wanted) void setPlaying(true).catch(() => {});
   }
   function restore() {
-    if (started && wanted && !page.hidden && !video.ended) start();
+    if (started && wanted && !blocked() && !video.ended) start();
   }
-  page.addEventListener("visibilitychange", () => {
-    if (page.hidden) {
+  function sync() {
+    if (blocked()) {
       if (!video.paused) video.pause();
     } else restore();
-  }, { signal });
+  }
+  page.addEventListener("visibilitychange", sync, { signal });
+  page.addEventListener("orbit:dialogchange", sync, { signal });
   page.defaultView?.addEventListener("pageshow", restore, { signal });
   signal.addEventListener("abort", () => video.pause(), { once: true });
   return { start, setPlaying, get wantsPlayback() { return wanted; } };
