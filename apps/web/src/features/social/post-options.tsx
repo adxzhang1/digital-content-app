@@ -1,10 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
-import { Bookmark, Check, Copy, Flag, Orbit, Share2 } from "lucide-react";
-import { useState } from "react";
+import { Bookmark, Check, Copy, Flag, Orbit, Share2, Volume2, VolumeX } from "lucide-react";
+import { useId, useState } from "react";
+import { useAuth } from "@/features/auth/auth-provider";
+import { useMutedCreators } from "./muted-creators";
 import { socialApi } from "./social-api";
 import styles from "./sheet.module.css";
 
 type OptionsProps = {
+  profileId: string;
   username: string;
   local: boolean;
   shareUrl: string;
@@ -14,9 +17,25 @@ type OptionsProps = {
   canShare: boolean;
 };
 
-export function PostOptions({ username, local, shareUrl, report, showReport, share, canShare }: OptionsProps) {
+export function PostOptions({ profileId, username, local, shareUrl, report, showReport, share, canShare }: OptionsProps) {
   const [copy, setCopy] = useState<"ready" | "copied" | "failed">("ready");
+  const [error, setError] = useState("");
+  const hint = useId();
+  const { account } = useAuth();
+  const { muted, mute, unmute } = useMutedCreators(account?.userId);
+  const hidden = muted.has(profileId);
   const url = new URL(shareUrl, window.location.origin).href;
+
+  function toggleMute() {
+    try {
+      if (hidden) unmute(profileId);
+      else mute(profileId, username);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Couldn’t change muted creators.");
+    }
+  }
+
   return (
     <div className={styles.body}>
       <div className={styles.copy}>
@@ -46,6 +65,16 @@ export function PostOptions({ username, local, shareUrl, report, showReport, sha
       <a className={styles.row} href="/saved/"><Bookmark size={18} aria-hidden />View saved posts</a>
       {showReport && (
         <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />Report post</button>
+      )}
+      {account?.profileId !== profileId && (
+        <>
+          <button type="button" className={styles.row} aria-describedby={hint} onClick={toggleMute}>
+            {hidden ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}
+            {hidden ? "Unmute" : "Mute"} @{username}
+          </button>
+          {error && <p className={styles.error} role="alert">{error}</p>}
+          <p id={hint}>Hide posts in Spotlight and Following on this device. Manage muted creators in More.</p>
+        </>
       )}
       {local && <p>Your likes, saves and notes on Orbit Originals stay on this device.</p>}
     </div>

@@ -204,6 +204,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
           {panel === "comments" && <Comments postId={postId} userId={userId} />}
           {(panel === "share" || panel === "options") && (
             <PostOptions
+              profileId={post.profileId}
               username={profile.username}
               local={local}
               shareUrl={url}

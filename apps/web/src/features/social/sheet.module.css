@@ -102,6 +102,11 @@
 .sheet .row svg,
 .sheet .copy button { color: var(--accent); }
 
+.sheet .row {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
 .sheet .row:has(input:checked) {
   color: var(--accent);
   border-color: var(--accent);
