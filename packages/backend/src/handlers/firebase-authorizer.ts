@@ -9,6 +9,7 @@ import {
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { validate, version } from "uuid";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import type { AuthenticatedUser } from "../lib/auth.js";
@@ -80,6 +81,12 @@ const getHeader = (
   )?.[1];
 };
 
+function isAccountId(value: unknown, prefix: "u_" | "p_"): value is string {
+  if (typeof value !== "string" || !value.startsWith(prefix)) return false;
+  const id = value.slice(prefix.length);
+  return validate(id) && version(id) === 7 && id === id.toLowerCase();
+}
+
 const resolveInternalUser = async (
   firebaseUid: string
 ): Promise<Pick<AuthenticatedUser, "userId" | "profileId">> => {
@@ -98,10 +105,13 @@ const resolveInternalUser = async (
     return {};
   }
 
-  return {
-    userId: String(result.Item.userId),
-    profileId: String(result.Item.profileId)
-  };
+  // Only a missing row denotes a new account. Never coerce incomplete
+  // mappings into shared keys such as USER#undefined or PROFILE#null.
+  const { userId, profileId } = result.Item;
+  if (!isAccountId(userId, "u_") || !isAccountId(profileId, "p_")) {
+    throw new Error("Invalid account mapping.");
+  }
+  return { userId, profileId };
 };
 
 export async function handler(
