@@ -1,16 +1,19 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Crown, Globe, UsersRound } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Crown, Globe, LockKeyhole, UsersRound } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   createPost, createPostUpload, PostRejectedError, submissionFor, uploadFile,
 } from "@/features/create-post/create-post-api";
 import { draftsKey, saveDraft, setSubmission, type Draft } from "@/features/create-post/drafts";
 import { mediaError, uploadInBatches } from "@/features/create-post/media";
-import { audiences, canPublish, type PublishAudience } from "@/features/create-post/studio";
+import {
+  allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
+} from "@/features/create-post/studio";
 import { Modal } from "../modal";
 import { MediaPicker } from "./media-picker";
+import { PublicPreviewField } from "./public-preview";
 import { PendingView, storePending, type PendingPost } from "./pending-post";
 import styles from "./create-post.module.css";
 
@@ -46,8 +49,10 @@ function Editor({
   const [snapshot, setSnapshot] = useState(draft);
   const [recovery, setRecovery] = useState(true);
   const [leaving, setLeaving] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [files, setFiles] = useState<File[]>(draft?.files ?? []);
   const [caption, setCaption] = useState(draft?.caption ?? "");
+  const [preview, setPreview] = useState(draft?.publicPreview ?? "");
   const [visibility, setVisibility] = useState<PublishAudience>(draft?.visibility ?? "FOLLOWERS");
   const [phase, setPhase] = useState<Phase>("editing");
   const [error, setError] = useState("");
@@ -56,11 +61,13 @@ function Editor({
   const upload = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const busy = phase !== "editing";
+  const publicPreview = previewFor(visibility, preview);
   const dirty = snapshot
-    ? snapshot.caption !== caption || snapshot.files !== files || snapshot.visibility !== visibility
-    : Boolean(files.length || caption);
+    ? snapshot.caption !== caption || snapshot.files !== files || snapshot.visibility !== visibility ||
+      snapshot.publicPreview !== publicPreview
+    : Boolean(files.length || caption || publicPreview);
   const allowed = emailVerified && canPublish(visibility, paymentsReady);
-  const canSave = dirty && Boolean(caption.trim() || files.length);
+  const canSave = dirty && Boolean(caption.trim() || files.length || publicPreview);
 
   useEffect(() => () => upload.current?.abort(), []);
 
@@ -86,7 +93,7 @@ function Editor({
       cancelAnimationFrame(frame);
       landscape.removeEventListener("change", reframe);
     };
-  }, [leaving]);
+  }, [leaving, reviewing]);
 
   useEffect(() => {
     if (!dirty && !busy) return;
@@ -114,7 +121,7 @@ function Editor({
 
   async function persist() {
     if (snapshot && !dirty) return snapshot;
-    const saved = await saveDraft({ profileId, id: snapshot?.id, visibility, caption, files });
+    const saved = await saveDraft({ profileId, id: snapshot?.id, visibility, caption, publicPreview, files });
     setSnapshot(saved);
     void client.invalidateQueries({ queryKey: draftsKey(profileId) });
     return saved;
@@ -134,11 +141,15 @@ function Editor({
     }
   }
 
-  async function publish(event: FormEvent) {
-    event.preventDefault();
+  async function publish() {
     if (busy || upload.current || !allowed || videoTooLong) return;
     const invalid = mediaError(files);
     if (invalid) return setError(invalid);
+    if (publicPreview && !reviewing) {
+      setReviewing(true);
+      return;
+    }
+    setReviewing(false);
     const controller = new AbortController();
     upload.current = controller;
     const { signal } = controller;
@@ -176,7 +187,7 @@ function Editor({
       const pending = { postId: submission.postId, draftId: saved?.id ?? snapshot?.id, recovery: Boolean(saved) };
       storePending(profileId, pending);
       try {
-        await createPost({ ...submission, profileId, caption: caption.trim(), visibility });
+        await createPost({ ...submission, profileId, caption: caption.trim(), visibility, publicPreview });
       } catch (error) {
         // An interrupted request may already have committed. Poll the exact
         // post ID before allowing a second upload unless rejection is certain.
@@ -203,6 +214,35 @@ function Editor({
     }
   }
 
+  if (reviewing && publicPreview) {
+    return (
+      <Modal key="review" title="Review post" onClose={() => setReviewing(false)}>
+        <div className={styles.composer}>
+          <div className={styles.review}>
+            <section aria-label="Public preview">
+              <h3><Globe size={16} aria-hidden /> Everyone</h3>
+              <blockquote>{publicPreview}</blockquote>
+              <p>This preview is public, even for people who aren’t signed in.</p>
+            </section>
+            <section aria-label="Restricted content">
+              <h3><LockKeyhole size={16} aria-hidden />
+                {visibility === "MEMBERS" ? "Members only" : "Followers and members"}
+              </h3>
+              {caption.trim() && <blockquote>{caption.trim()}</blockquote>}
+              <p>{files[0]?.type.startsWith("video/") ? "1 video" :
+                files.length + (files.length === 1 ? " photo" : " photos")}</p>
+            </section>
+          </div>
+          <footer>
+            <button type="button" onClick={() => setReviewing(false)}>Edit post</button>
+            <button type="button" className={styles.primary} disabled={!allowed}
+              onClick={() => void publish()}>Publish</button>
+          </footer>
+        </div>
+      </Modal>
+    );
+  }
+
   if (leaving) {
     return (
       <Modal title="Leave editor?" onClose={() => { if (!busy) setLeaving(false); }}>
@@ -223,7 +263,7 @@ function Editor({
   return (
     <Modal title={draft ? "Edit draft" : "New post"} onClose={close}>
       <div className={styles.composer}>
-        <form ref={form} onSubmit={publish}>
+        <form ref={form} onSubmit={event => { event.preventDefault(); void publish(); }}>
           <fieldset disabled={busy}>
             <MediaPicker
               files={files}
@@ -271,6 +311,9 @@ function Editor({
                 {" "}You can’t change the audience after publishing.
               </p>
               {!paymentsReady && <p>Members-only posts require an active payout account.</p>}
+              {allowsPublicPreview(visibility) && (
+                <PublicPreviewField value={preview} onChange={setPreview} disabled={busy} />
+              )}
             </div>
           </fieldset>
           {videoTooLong && <p role="alert">Choose a video up to 3 minutes long.</p>}
@@ -304,7 +347,7 @@ function Editor({
             )}
             <button className={styles.primary} type="submit"
               disabled={busy || !files.length || videoTooLong || !allowed}>
-              {busy && phase !== "saving" ? "Publishing…" : "Publish"}
+              {busy && phase !== "saving" ? "Publishing…" : publicPreview ? "Review post" : "Publish"}
             </button>
           </footer>
         </form>

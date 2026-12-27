@@ -1,0 +1,45 @@
+button.add, .field .remove {
+  background: transparent;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 4px 0;
+  font-size: .875rem;
+  font-weight: 600;
+  min-height: 40px;
+  justify-self: start;
+}
+.field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 14px 4px;
+  background: var(--surface-muted);
+  border-radius: 12px;
+}
+p + .field { margin-top: 12px; }
+.field .heading, .field .heading label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.heading { justify-content: space-between; }
+.heading label { color: var(--accent); }
+.heading span { white-space: nowrap; font-size: .8rem; color: var(--text-muted); }
+.field input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 12px;
+  border-radius: 9px;
+  scroll-margin-block: 100px;
+}
+.field p { color: var(--text-muted); font-size: .85rem; line-height: 1.5; }
+@media (max-width: 355px) {
+  .field .heading label { font-size: .83rem; }
+  .heading span { font-size: .73rem; }
+}

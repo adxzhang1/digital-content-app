@@ -84,6 +84,7 @@ export function PendingView({
       // post, request another upload grant or broaden the original audience.
       await createPost({
         ...draft.submission, profileId, caption: draft.caption.trim(), visibility: draft.visibility,
+        publicPreview: draft.publicPreview,
       });
     },
     onSettled: () => status.refetch(),

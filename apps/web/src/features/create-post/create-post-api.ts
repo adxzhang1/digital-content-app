@@ -1,6 +1,6 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
-import type { PublishAudience } from "./studio";
+import { previewFor, type PublishAudience } from "./studio";
 import type { Insights } from "./insights";
 
 export type PostProcessingStatus =
@@ -139,12 +139,14 @@ export function uploadFile(
 
 export async function createPost({
   caption,
+  publicPreview,
   visibility,
   media,
   postId,
   profileId,
 }: Submission & {
   caption: string;
+  publicPreview?: string;
   visibility: PublishAudience;
   profileId: string;
 }) {
@@ -160,6 +162,7 @@ export async function createPost({
       postId,
       profileId,
       caption,
+      publicPreview: previewFor(visibility, publicPreview),
       visibility,
       media,
     }),
@@ -200,23 +203,30 @@ export async function getPostStatus(
 export class MissingPostError extends Error {}
 export class PostRejectedError extends Error {}
 
-export async function updateCaption(username: string, postId: string, caption: string) {
+export async function updatePostText(
+  username: string, postId: string, changes: { caption?: string; publicPreview?: string },
+) {
   const token = await getCurrentIdToken();
   const response = await fetch(
     `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}`,
     {
       method: "PATCH",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ caption }),
+      body: JSON.stringify(changes),
     },
   );
-  if (!response.ok) {
-    const data = await response.json() as { message?: string };
-    throw new Error(data.message ?? "Could not update caption.");
+  const data = await response.json() as {
+    message?: string;
+    post?: { postId: string; caption: string; publicPreview?: string };
+  };
+  if (!response.ok || data.post?.postId !== postId || typeof data.post.caption !== "string") {
+    throw new Error(data.message ?? "Could not update this post.");
   }
+  return data.post;
 }
 
 export const insightsKey = (profileId: string) => ["studio-insights", profileId];

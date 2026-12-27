@@ -49,7 +49,7 @@ export function DraftList({ drafts, onOpen, blocked }: Props) {
               onClick={() => action.mutate({ draft })}>
               <span className={styles.thumb}>{draft.video ? <Film size={22} /> : <ImageIcon size={22} />}</span>
               <span className={styles.summary}>
-                <strong>{draft.caption || "Untitled draft"}</strong>
+                <strong>{draft.caption || draft.publicPreview || "Untitled draft"}</strong>
                 <small>{draft.submission ? "Check post status" : new Date(draft.savedAt).toLocaleDateString()} · {audiences[draft.visibility]} · {draft.video
                   ? "Video" : draft.count + (draft.count === 1 ? " photo" : " photos")}</small>
               </span>

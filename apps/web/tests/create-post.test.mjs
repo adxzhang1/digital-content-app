@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mediaError, moveMedia, uploadInBatches } from "../src/features/create-post/media.ts";
 
-import { canPublish, visiblePosts } from "../src/features/create-post/studio.ts";
+import { canPublish, previewFor, visiblePosts } from "../src/features/create-post/studio.ts";
 
 test("publish validates the combined selection, including additional files", () => {
   const image = { type: "image/png", size: 1 };
@@ -78,4 +78,17 @@ test("library narrows the loaded results without resorting the cached feed", () 
   assert.deepEqual(visiblePosts(posts, "MEMBERS", "newest", "  pHoTo "), [exclusive]);
   assert.deepEqual(visiblePosts(posts, "ALL", "comments", ""), [exclusive, old, open]);
   assert.deepEqual(visiblePosts(posts, "SIGNED_IN", "newest", ""), [old]);
+});
+
+test("only an explicitly written preview for a restricted audience can become public", () => {
+  for (const audience of ["PUBLIC", "SIGNED_IN", undefined, "UNKNOWN"]) {
+    assert.equal(previewFor(audience, "Public detail"), undefined);
+  }
+  for (const audience of ["FOLLOWERS", "MEMBERS"]) {
+    assert.equal(previewFor(audience, "  Public detail  "), "Public detail");
+    assert.equal(previewFor(audience, "  "), undefined);
+    assert.equal(previewFor(audience), undefined);
+  }
+  const post = { caption: "Private caption", publicPreview: "Public detail" };
+  assert.deepEqual(visiblePosts([post], "ALL", "newest", "DETAIL"), [post]);
 });

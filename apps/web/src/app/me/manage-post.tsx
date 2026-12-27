@@ -1,29 +1,57 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
-import { audiences } from "@/features/create-post/studio";
-import { insightsKey, updateCaption } from "@/features/create-post/create-post-api";
+import { useAuth } from "@/features/auth/auth-provider";
+import { allowsPublicPreview, audiences } from "@/features/create-post/studio";
+import { insightsKey, updatePostText } from "@/features/create-post/create-post-api";
 import { profileQueryKey } from "@/features/profile/profile-api";
-import { deletePost, postDetailQueryKey, profilePostsQueryKey } from "@/features/profile/profile-post-api";
+import {
+  deletePost, postDetailQueryKey, postsPageKey, profilePostsQueryKey, type PostsPage,
+} from "@/features/profile/profile-post-api";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
 import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
+import { PublicPreviewField } from "./public-preview";
 import styles from "./page.module.css";
 
 type Props = { username: string; post: ProfilePostSummary; onClose: () => void };
 
 export function ManagePost({ username, post, onClose }: Props) {
   const client = useQueryClient();
+  const { account } = useAuth();
   const [caption, setCaption] = useState(post.caption);
+  const [preview, setPreview] = useState(post.publicPreview ?? "");
   const [confirming, setConfirming] = useState(false);
   const [eraseMedia, setEraseMedia] = useState(false);
-  const dirty = caption.trim() !== post.caption;
+  const eligible = allowsPublicPreview(post.visibility);
+  const captionChanged = caption.trim() !== post.caption;
+  const previewChanged = eligible && preview.trim() !== (post.publicPreview ?? "");
+  const dirty = captionChanged || previewChanged;
   const mutation = useMutation({
     mutationFn: async (remove: boolean) => {
       if (remove) return deletePost({ username, post, deleteMode: eraseMedia ? "force" : "soft" });
-      return updateCaption(username, post.postId, caption.trim());
+      return updatePostText(username, post.postId, {
+        caption: captionChanged ? caption.trim() : undefined,
+        publicPreview: previewChanged ? preview.trim() : undefined,
+      });
     },
-    onSuccess: () => {
+    onSuccess: updated => {
+      // A removed preview is absent in the response. Replace it explicitly in
+      // the owner's library so a failed refresh can't resurrect the old text.
+      if (updated && account?.profileId === post.profileId) {
+        client.setQueriesData<InfiniteData<PostsPage>>(
+          { queryKey: postsPageKey(username, account.userId), exact: true },
+          current => current && {
+            ...current,
+            pages: current.pages.map(page => ({
+              ...page,
+              posts: page.posts.map(entry => entry.postId === updated.postId && !entry.locked
+                ? { ...entry, caption: updated.caption, publicPreview: updated.publicPreview }
+                : entry),
+            })),
+          },
+        );
+      }
       for (const queryKey of [
         ["feed"], ["social"], insightsKey(post.profileId), profileQueryKey(username),
         profilePostsQueryKey(username), postDetailQueryKey(username, post.postId),
@@ -34,7 +62,7 @@ export function ManagePost({ username, post, onClose }: Props) {
   const busy = mutation.isPending;
   function close() {
     if (busy) return;
-    if (!dirty || window.confirm("Discard your caption changes?")) onClose();
+    if (!dirty || window.confirm("Discard your changes to this post?")) onClose();
   }
 
   return (
@@ -75,6 +103,7 @@ export function ManagePost({ username, post, onClose }: Props) {
               onChange={event => setCaption(event.target.value)} />
             <small>{caption.length} / 2,200</small>
           </label>
+          {eligible && <PublicPreviewField value={preview} onChange={setPreview} disabled={busy} />}
           <div className={styles.actions}>
             <button className={styles.primary} type="submit" disabled={!dirty || busy}>
               {busy ? "Saving…" : "Save changes"}

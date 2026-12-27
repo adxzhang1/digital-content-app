@@ -45,7 +45,7 @@ export function StudioLibrary({ username, onCreate }: Props) {
       <div className={styles.filters}>
         <label>
           <Search size={17} />
-          <input type="search" placeholder="Search captions" aria-label="Search captions"
+          <input type="search" placeholder="Search captions and previews" aria-label="Search captions and previews"
             value={search} onChange={event => setSearch(event.target.value)} />
         </label>
         <select aria-label="Audience" value={filter}
@@ -75,7 +75,7 @@ export function StudioLibrary({ username, onCreate }: Props) {
               <a className={styles.open} href={`/profiles/${username}/posts/${post.postId}/`}>
                 <Thumbnail key={post.thumbnail?.url} post={post} renew={renew} />
                 <span className={styles.summary}>
-                  <strong>{post.caption || (post.thumbnail?.type === "VIDEO" ? "Video" : "Photo post")}</strong>
+                  <strong>{post.caption || post.publicPreview || (post.thumbnail?.type === "VIDEO" ? "Video" : "Photo post")}</strong>
                   <small>{new Date(post.createdAt).toLocaleDateString()} · {audiences[post.visibility ?? "SIGNED_IN"]}</small>
                 </span>
               </a>

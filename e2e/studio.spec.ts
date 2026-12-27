@@ -14,11 +14,15 @@ async function services(page: Page, baseURL?: string) {
     uploaded: 0,
     failUpload: false,
     failSubmit: false,
+    failLibrary: false,
     submissions: [] as string[],
+    edits: [] as { caption?: string; publicPreview?: string }[],
     deleted: false,
     permanent: false,
     visibility: "",
     caption: "",
+    publicPreview: "",
+    paymentsReady: false,
     insights: { asOf: "2026-11-30T18:00:00Z", partial: false, posts: [] } as Insights,
   };
   const postId = "post_test";
@@ -48,6 +52,7 @@ async function services(page: Page, baseURL?: string) {
       postId,
       profileId: viewer.profileId,
       caption: state.caption,
+      publicPreview: state.publicPreview || undefined,
       visibility: state.visibility,
       createdAt: "2026-07-12T18:00:00Z",
       status: "READY",
@@ -60,13 +65,13 @@ async function services(page: Page, baseURL?: string) {
       case "/me":
         return send({ status: "ready", user: viewer });
       case "/me/memberships":
-        return send({ enabled: false, creatorStatus: "disabled", memberships: [] });
+        return send({ enabled: state.paymentsReady, creatorStatus: state.paymentsReady ? "ready" : "disabled", memberships: [] });
       case "/me/insights":
         return send(state.insights);
       case "/profiles/tester":
         return send({ profile: { ...viewer, bio: "", counts: { posts: posts.length, likes: posts.length ? "42" : "0" } } });
       case "/profiles/tester/posts":
-        return send({ posts });
+        return state.failLibrary ? send({}, 503) : send({ posts });
       case "/posts/upload":
         return send({
           postId,
@@ -80,6 +85,7 @@ async function services(page: Page, baseURL?: string) {
         if (state.failSubmit) return send({}, 503);
         state.visibility = request.postDataJSON().visibility;
         state.caption = request.postDataJSON().caption;
+        state.publicPreview = request.postDataJSON().publicPreview ?? "";
         return send({ post: { postId, status: "PROCESSING" } }, 201);
       case "/posts/post_test":
         return send({ post: { postId, status: state.visibility ? "READY" : "UPLOADING" } });
@@ -88,8 +94,13 @@ async function services(page: Page, baseURL?: string) {
           state.deleted = true;
           state.permanent = url.searchParams.get("deleteMode") === "force";
         }
-        if (request.method() === "PATCH") state.caption = request.postDataJSON().caption;
-        return send({ post: { postId, caption: state.caption } });
+        if (request.method() === "PATCH") {
+          const edit = request.postDataJSON();
+          state.edits.push(edit);
+          if ("caption" in edit) state.caption = edit.caption;
+          if ("publicPreview" in edit) state.publicPreview = edit.publicPreview;
+        }
+        return send({ post: { postId, caption: state.caption, publicPreview: state.publicPreview || undefined } });
       default:
         return route.abort();
     }
@@ -109,7 +120,10 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   ]);
   await dialog.getByRole("button", { name: "Move item 2 earlier" }).click();
   await dialog.getByRole("textbox").fill("A second take");
-  await dialog.getByRole("button", { name: "Public" }).click();
+  await dialog.getByRole("button", { name: "Add public preview" }).click();
+  await dialog.getByLabel("Public preview").fill("A line that should not be sent");
+  await dialog.getByRole("button", { name: "Public", exact: true }).click();
+  await expect(dialog.getByLabel("Public preview")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("A second take")).toBeVisible();
   expect(state.uploaded).toBe(0);
@@ -127,10 +141,64 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   await expect(dialog.getByText("Your post is live.")).toBeVisible();
   expect(state.uploaded).toBe(2);
   expect(state.visibility).toBe("PUBLIC");
+  expect(JSON.parse(state.submissions[0])).not.toHaveProperty("publicPreview");
   await dialog.getByRole("button", { name: "Back to posts" }).click();
   await expect(page.getByText("A third take")).toBeVisible();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await expect(page.getByText("No drafts yet")).toBeVisible();
+});
+
+test("public previews are separate, reviewed, restored and editable without changing the caption", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  const preview = dialog.getByRole("textbox", { name: "Public preview" });
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/06.webp");
+  await dialog.getByRole("textbox").fill("Private studio notes");
+  await dialog.getByRole("button", { name: "Add public preview" }).click();
+  await expect(preview).toHaveValue("");
+  await expect(preview).toHaveAttribute("maxlength", "100");
+  await preview.fill("  My working process  ");
+  await preview.press("Enter");
+  await dialog.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Private studio notes")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await page.getByText("Private studio notes").click();
+  await expect(preview).toHaveValue("My working process");
+  await dialog.getByRole("button", { name: "Review post" }).click();
+  const publicSection = dialog.getByRole("region", { name: "Public preview" });
+  await expect(publicSection).toContainText("My working process");
+  await expect(publicSection).not.toContainText("Private studio notes");
+  await expect(dialog.getByRole("region", { name: "Restricted content" })).toContainText("Private studio notes");
+  await dialog.getByRole("button", { name: "Edit post" }).click();
+  await preview.fill("  A look inside  ");
+  await dialog.getByRole("button", { name: "Review post" }).click();
+  await expect(publicSection).toContainText("A look inside");
+  expect(state.uploaded).toBe(0);
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  expect(state.visibility).toBe("FOLLOWERS");
+  expect(state.publicPreview).toBe("A look inside");
+  expect(state.caption).toBe("Private studio notes");
+  await dialog.getByRole("button", { name: "Back to posts" }).click();
+  const manage = page.getByRole("button", { name: "Manage post" });
+  await manage.click();
+  await expect(preview).toHaveValue("A look inside");
+  await preview.fill("A new preview");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).not.toBeVisible();
+  await page.getByRole("searchbox").fill("A new preview");
+  await manage.click();
+  await expect(preview).toHaveValue("A new preview");
+  await dialog.getByRole("button", { name: "Remove preview" }).click();
+  state.failLibrary = true;
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText(/Couldn’t refresh/)).toBeVisible();
+  await expect(page.getByText("No matching posts.")).toBeVisible();
+  expect(state.edits).toEqual([{ publicPreview: "A new preview" }, { publicPreview: "" }]);
+  expect(state.caption).toBe("Private studio notes");
 });
 
 test("the mobile create button works from Studio and preserves the sign-in destination", async ({ page, baseURL }) => {
@@ -273,12 +341,18 @@ test("interrupted uploads keep a recovery draft with caption, files and audience
 
 test("a lost submit response can resume the same reservation without uploading the media twice", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
+  state.paymentsReady = true;
   state.failSubmit = true;
   await login(page);
   const dialog = page.getByRole("dialog");
   await page.getByRole("button", { name: "New post" }).click();
   await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/02.webp");
   await dialog.getByRole("textbox").fill("Once only");
+  await dialog.getByRole("button", { name: "Members", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add public preview" }).click();
+  await dialog.getByLabel("Public preview").fill("Members get a closer look");
+  await dialog.getByRole("button", { name: "Review post" }).click();
+  await expect(dialog.getByText("Members only")).toBeVisible();
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(dialog.getByRole("button", { name: "Finish publishing" })).toBeVisible();
   // A fresh tab cannot rely on sessionStorage to find the reservation.
@@ -290,7 +364,8 @@ test("a lost submit response can resume the same reservation without uploading t
   await dialog.getByRole("button", { name: "Finish publishing" }).click();
   await expect(dialog.getByText("Your post is live.")).toBeVisible();
   expect(state.uploaded).toBe(1);
-  expect(state.visibility).toBe("FOLLOWERS");
+  expect(state.visibility).toBe("MEMBERS");
+  expect(state.publicPreview).toBe("Members get a closer look");
   expect(state.submissions).toHaveLength(2);
   expect(state.submissions[0]).toBe(state.submissions[1]);
   expect(state.submissions[0]).not.toContain("test-upload-grant");

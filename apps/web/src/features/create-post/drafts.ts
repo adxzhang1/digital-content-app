@@ -1,4 +1,4 @@
-import type { PublishAudience } from "./studio";
+import { previewFor, type PublishAudience } from "./studio";
 import type { Submission } from "./create-post-api";
 
 export type DraftSummary = {
@@ -6,6 +6,7 @@ export type DraftSummary = {
   profileId: string;
   savedAt: number;
   caption: string;
+  publicPreview?: string;
   visibility: PublishAudience;
   count: number;
   video: boolean;
@@ -76,7 +77,7 @@ export async function loadDraft(profileId: string, id: string): Promise<Draft> {
 }
 
 export async function saveDraft(
-  draft: Pick<Draft, "profileId" | "caption" | "visibility" | "files"> & { id?: string },
+  draft: Pick<Draft, "profileId" | "caption" | "publicPreview" | "visibility" | "files"> & { id?: string },
 ) {
   const { profileId, caption, visibility, files } = draft;
   const summary: DraftSummary = {
@@ -86,6 +87,7 @@ export async function saveDraft(
     id: crypto.randomUUID(),
     savedAt: Date.now(),
     caption,
+    publicPreview: previewFor(visibility, draft.publicPreview),
     visibility,
     count: files.length,
     video: files[0]?.type.startsWith("video/") ?? false,
