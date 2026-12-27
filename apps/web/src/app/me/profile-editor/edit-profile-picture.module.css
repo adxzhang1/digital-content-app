@@ -1,0 +1,40 @@
+.compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  justify-self: center;
+  width: min(100%, 320px);
+}
+
+.compare figure {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: .85rem;
+  text-align: center;
+}
+
+.compare img {
+  border-radius: 50%;
+  object-fit: cover;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.actions button[type="button"] {
+  color: var(--accent);
+  background: var(--button-muted);
+}
+
+@media (hover: hover) {
+  .actions button[type="button"]:hover {
+    border-color: var(--accent);
+    background: var(--button-muted);
+  }
+}
