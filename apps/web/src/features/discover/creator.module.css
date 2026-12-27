@@ -16,6 +16,7 @@
 .names > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .names strong { font-size: 14px; font-weight: 650; letter-spacing: -.015em; }
 .names span { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
+.names small { margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--accent); }
 .follow {
   gap: 3px;
   flex-shrink: 0;

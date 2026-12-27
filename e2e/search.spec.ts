@@ -27,6 +27,18 @@ async function mockSearch(page: Page, respond: (q: string, cursor: string) => Re
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+test("matching handles keep a live creator distinct from an Orbit Original", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [
+    { profileId: "p_mia", username: "miareyes", displayName: "Mia Reyes", bio: "" },
+  ] } }));
+  await page.goto("/explore/?view=creators&q=miareyes");
+  const live = page.getByRole("link", { name: "Mia Reyes @miareyes", exact: true });
+  const original = page.getByRole("link", { name: "Mia Reyes @miareyes Orbit Original", exact: true });
+  await expect(live).toHaveAttribute("href", "/profiles/miareyes/");
+  await expect(original).toHaveAttribute("href", "/explore/?creator=miareyes");
+  await expect(original.getByText("Orbit Original")).toBeInViewport({ ratio: 1 });
+});
+
 test("normalizes a mobile handle, debounces typing and clears old results immediately", async ({ page }) => {
   const requests = await mockSearch(page, () => ({ json: { profiles: [aria] } }));
   await page.goto("/explore/?view=creators");

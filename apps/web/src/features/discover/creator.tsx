@@ -61,6 +61,7 @@ export function CreatorRow({ creator, showFollow = true }: { creator: Creator; s
         <div className={styles.names}>
           <strong>{creator.displayName}</strong>
           <span>@{creator.username}</span>
+          {creator.profileId.startsWith("orbit-") && <small>Orbit Original</small>}
         </div>
       </a>
       {showFollow && <Follow creator={creator} />}
