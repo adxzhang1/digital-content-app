@@ -1,6 +1,8 @@
 # Optional Safari simulator tests
 
-These XCUITests run the web app in Mobile Safari on a Mac with full Xcode 16 or newer and an iOS 18+ simulator runtime. Use a dedicated, already booted iPhone simulator with its default name, English language, portrait lock off, Reduce Motion off and Safari setup complete. Use a fresh signed-out Safari profile. The two tests open tabs, rotate the device, briefly switch to Settings and return to Safari. They leave the device running and make no account, content, payment or Settings changes.
+These XCUITests run the web app in Mobile Safari on a Mac with full Xcode 16 or newer and an iOS 18+ simulator runtime. Use a dedicated, already booted iPhone simulator with its default name, English language, portrait lock off, Reduce Motion off and Safari setup complete. Use a fresh signed-out Safari profile. The tests open tabs, rotate the device, briefly switch to Settings and return to Safari. They leave the device running.
+
+## Guest flows
 
 Start the [local app](../../README.md#run-locally) from the repository root with `npm run dev -w web -- --hostname 127.0.0.1 --port 3030`. In another terminal, use the UDID of your test iPhone.
 
@@ -12,4 +14,20 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh
 
 Set `ORBIT_BASE_URL` to override the default `http://127.0.0.1:3030/` with a trusted Orbit origin. Both tests use built-in Orbit Originals. The site can make normal guest reads from its configured API.
 
-The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It also rotates while editing an unsaved private note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume. To inspect screenshots, open either `.xcresult` bundle in the temporary directory printed by the script. Xcode may also capture recordings, so keep the results private.
+The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It also rotates while editing an unsaved private note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume.
+
+## Signed-in creator fixture
+
+With the repository dependencies installed, run the following from the repository root. No running web server or cloud credentials are needed.
+
+```sh
+ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --fixture
+```
+
+The fixture builds a separate static export in a temporary directory and starts a one-use server on a random loopback port. It ignores `ORBIT_BASE_URL`, uses Firebase's emulator transport with a local stub for sign-in and account lookup, and restricts browser requests to the same origin. The fixture API returns sample creator data and rejects writes.
+
+The test saves and edits a text draft in Safari's local IndexedDB, switches apps, rotates the phone with the keyboard open and checks Insights, Activity and Saved. It signs out and checks that the account's saved post disappears. The test does not exercise real account verification, uploads, billing or cloud persistence.
+
+## Evidence
+
+To inspect screenshots, open each `.xcresult` bundle in the temporary directory printed by the script. Xcode may also capture recordings, so keep the results private.

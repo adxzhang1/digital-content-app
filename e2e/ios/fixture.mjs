@@ -1,0 +1,97 @@
+// Local-only Mobile Safari fixtures. Only the temporary export uses Firebase's
+// emulator transport. No .env files, backend code or credentials are copied.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import sirv from "sirv";
+
+const work = process.argv[2];
+if (!work) throw new Error("Supply the runner's temporary directory.");
+const project = fileURLToPath(new URL("../../", import.meta.url));
+const app = join(work, "web");
+const account = {
+  userId: "fixture-user", profileId: "fixture-profile", username: "reviewer",
+  displayName: "Orbit Reviewer", email: "reviewer@example.test",
+};
+const identity = {
+  localId: account.userId, email: account.email, displayName: account.displayName, emailVerified: true,
+  providerUserInfo: [{ providerId: "password", email: account.email, rawId: account.email }],
+};
+const profile = {
+  ...account, bio: "A local creator", counts: { posts: 1, likes: "12" },
+  image: { imageId: "fixture", url: "/editorial/avatar-1.webp", width: 172, height: 172 },
+};
+const now = Date.now();
+const post = {
+  postId: "post_fixture", profileId: account.profileId, caption: "After sunset", status: "READY",
+  visibility: "FOLLOWERS", likeCount: 12, commentCount: 2, createdAt: new Date(now - 86_400_000).toISOString(),
+  thumbnail: { type: "IMAGE", url: "/editorial/08.webp" }, mediaCount: 1,
+};
+
+function handle(request, response) {
+  response.setHeader("cache-control", "no-store");
+  response.setHeader("content-security-policy",
+    "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-src 'none'");
+  const path = request.url.split("?")[0];
+  const json = (data, status = 200) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+  if (request.method === "POST") {
+    request.resume();
+    if (path === "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword") {
+      return json({ ...identity, idToken: "fixture-id", refreshToken: "fixture-refresh", expiresIn: "3600" });
+    }
+    if (path === "/identitytoolkit.googleapis.com/v1/accounts:lookup") return json({ users: [identity] });
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") return json({ message: "Fixture is read-only" }, 405);
+  if (path === "/fixture") {
+    response.writeHead(200, { "content-type": "text/html" });
+    return response.end('<meta name="viewport" content="width=device-width"><a href="/auth/?next=%2Fme%2F">Sign in to local Orbit fixture</a>');
+  }
+  if (path.startsWith("/api/me") && request.headers.authorization !== "Bearer fixture-id") {
+    return json({ message: "Sign in to the fixture" }, 401);
+  }
+  switch (path) {
+    case "/api/discover": return json({ posts: [] });
+    case "/api/me": return json({ status: "ready", user: account });
+    case "/api/me/memberships": return json({ enabled: false, creatorStatus: "disabled", memberships: [] });
+    case "/api/me/insights": return json({
+      asOf: new Date(now).toISOString(), partial: false,
+      posts: [{ ...post, mediaType: "IMAGE", thumbnailUrl: post.thumbnail.url }],
+    });
+    case "/api/me/activity": return json({ events: [{
+      id: "event", kind: "LIKE", postId: post.postId, read: false, createdAt: post.createdAt,
+      actor: { username: "sunset", profileId: "fixture-visitor", displayName: "Orbit Visitor" },
+    }] });
+    case "/api/me/saved": return json({ saved: [{
+      postId: "post_saved", username: "sunset", caption: "Saved landscape", thumbnail: "/editorial/05.webp",
+    }] });
+    case "/api/profiles/reviewer": return json({ profile });
+    case "/api/profiles/reviewer/posts": return json({ posts: [post] });
+    default: return serve(request, response, () => json({ message: "No fixture" }, 404));
+  }
+}
+
+const server = createServer(handle);
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const origin = "http://127.0.0.1:" + server.address().port;
+mkdirSync(app);
+for (const file of ["src", "public", "package.json", "tsconfig.json", "next.config.ts"]) {
+  cpSync(join(project, "apps/web", file), join(app, file), { recursive: true });
+}
+symlinkSync(join(project, "node_modules"), join(app, "node_modules"), "dir");
+appendFileSync(join(app, "src/lib/firebase.ts"), `
+import { connectAuthEmulator } from "firebase/auth";
+if (typeof window !== "undefined") connectAuthEmulator(firebaseAuth, "${origin}", { disableWarnings: true });
+`);
+execFileSync(process.execPath, [join(app, "node_modules/next/dist/bin/next"), "build", "--webpack"], {
+  cwd: app, stdio: "inherit",
+  env: {
+    PATH: process.env.PATH, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_API_URL: origin + "/api",
+    NEXT_PUBLIC_FIREBASE_API_KEY: "orbit-fixture", NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-orbit-fixture",
+    NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: "localhost", NEXT_PUBLIC_FIREBASE_APP_ID: "orbit-fixture",
+  },
+});
+const serve = sirv(join(app, "out"), { maxAge: 0 });
+writeFileSync(join(work, "origin"), origin);
+console.log("Local Orbit fixture", origin);

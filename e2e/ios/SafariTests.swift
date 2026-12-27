@@ -5,12 +5,12 @@ final class SafariTests: XCTestCase {
     private let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     private let device = XCUIDevice.shared
 
-    private func openSafari() {
+    private func openSafari(link: String = "Orbit Original") {
         continueAfterFailure = false
         device.orientation = .portrait
         safari.activate()
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
-        XCTAssertTrue(safari.links["Orbit Original"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(safari.links[link].firstMatch.waitForExistence(timeout: 15))
     }
 
     private func capture(_ name: String) {
@@ -97,5 +97,80 @@ final class SafariTests: XCTestCase {
         checkVideo(playing: false, "Still paused")
         safari.buttons["Play clip"].tap()
         checkVideo(playing: true, "Playing again")
+    }
+
+    private func fixtureLogin() {
+        // This entry link is only served by the isolated loopback fixture.
+        let start = "Sign in to local Orbit fixture"
+        openSafari(link: start)
+        safari.links[start].tap()
+        let email = safari.textFields["Email address"]
+        let password = safari.secureTextFields["Password"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        email.tap()
+        email.typeText("reviewer@example.test")
+        password.tap()
+        password.typeText("fixture-12345\n")
+        let dismiss = safari.alerts["Save Password?"].buttons["Not Now"]
+        if dismiss.waitForExistence(timeout: 3) { dismiss.tap() }
+        XCTAssertTrue(safari.staticTexts["Orbit Reviewer"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(safari.staticTexts["After sunset"].firstMatch.waitForExistence(timeout: 5))
+        capture("Creator Studio")
+    }
+
+    func testCreator() {
+        fixtureLogin()
+        defer { device.orientation = .portrait }
+        safari.buttons["New post"].firstMatch.tap()
+        let caption = safari.webViews.firstMatch.textViews.firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        caption.tap()
+        caption.typeText("Unexpected rain")
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
+        switchApps()
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        XCTAssertEqual(caption.value as? String, "Unexpected rain")
+        capture("Draft after switching apps")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertGreaterThan(safari.frame.width, safari.frame.height)
+        capture("Landscape composer")
+        device.orientation = .portrait
+        XCTAssertEqual(caption.value as? String, "Unexpected rain")
+        safari.buttons["Save draft"].tap()
+
+        let draft = safari.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Unexpected rain")).firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.tap()
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        XCTAssertEqual(caption.value as? String, "Unexpected rain")
+        safari.switches["Public"].tap()
+        caption.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
+        caption.typeText(" again")
+        safari.buttons["Done"].firstMatch.tap()
+        safari.buttons["Save draft"].tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertTrue(draft.label.contains("again"))
+        XCTAssertTrue(draft.label.contains("Public"))
+        capture("Updated draft")
+
+        safari.switches["Insights"].tap()
+        XCTAssertTrue(safari.staticTexts["Interactions"].firstMatch.waitForExistence(timeout: 5))
+        capture("Insights")
+        safari.links["Activity"].firstMatch.tap()
+        XCTAssertTrue(safari.links["View post liked by @sunset"].waitForExistence(timeout: 5))
+        capture("Activity")
+        safari.links["Saved"].firstMatch.tap()
+        let saved = safari.links["Open post by @sunset – Saved landscape"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        capture("Account saves")
+
+        safari.buttons["More"].firstMatch.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["For you"].firstMatch.waitForExistence(timeout: 5))
+        safari.links["Saved"].firstMatch.tap()
+        XCTAssertTrue(safari.links["Browse posts"].waitForExistence(timeout: 5))
+        XCTAssertFalse(saved.exists)
+        capture("Signed out")
     }
 }
