@@ -37,6 +37,25 @@ directory indexing. A strongly consistent batch checks at most 24 alias
 and profile keys. Stale or mismatched entries are skipped before signing
 avatars. A profile edit requires no additional directory writes.
 
+### Optional indexing of older accounts
+
+The deployment never migrates older accounts automatically. To add specific
+existing handles to prefix results, select the intended AWS credentials and
+set `AWS_REGION` and `PROFILES_TABLE_NAME` to the target stack's values.
+Supply 1–50 explicit lowercase handles. This command reads DynamoDB and
+shows the planned changes without writing.
+
+```sh
+node --import tsx packages/backend/scripts/index-creators.ts aria arlo
+```
+
+After checking the table, region and handles, insert `--apply` before the
+first handle to write missing pointers. The operator needs `BatchGetItem`
+for preview, plus `ConditionCheckItem` and `PutItem` for writing. Each insert
+checks the current alias and profile in its own transaction. Existing pointers,
+including conflicts, are never overwritten. A concurrent change can stop the
+command after earlier handles succeeded. Rerun the preview to see what remains.
+
 ## DynamoDB queries and bounds
 
 Publication sets sparse `PostsTable` index keys for explicitly selected
