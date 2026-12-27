@@ -12,6 +12,7 @@ import { PostMediaVideoManager } from "@/features/post-feed/post-media-video-man
 import mediaStyles from "@/features/post-feed/post-feed.module.css";
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
+import { UpNext } from "./up-next";
 import { OriginalClip } from "./original-clip";
 import { creatorUrl, type FeedPost } from "./catalog";
 import { Avatar, Follow } from "./creator";
@@ -38,7 +39,7 @@ function Caption({ post }: { post: FeedPost }) {
   const [expanded, setExpanded] = useState(false);
   const long = caption.length > 92 || caption.split("\n").length > 2;
   return (
-    <footer className={styles.caption}>
+    <div className={styles.caption}>
       <div className={styles.author}>
         <a href={creatorUrl(profile)}>
           <Avatar creator={profile} size={43} />
@@ -50,7 +51,7 @@ function Caption({ post }: { post: FeedPost }) {
         {!post.locked && <Follow creator={profile} />}
       </div>
       {caption && (
-        <p>
+        <p data-expanded={expanded || undefined}>
           {long && !expanded ? caption.replace(/\s+/g, " ").slice(0, 88) + "…" : caption}
           {long && <button onClick={() => setExpanded(!expanded)}>{expanded ? "Less" : "More"}</button>}
         </p>
@@ -68,11 +69,16 @@ function Caption({ post }: { post: FeedPost }) {
           <time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" })}</time>
         </div>
       )}
-    </footer>
+    </div>
   );
 }
 
-export function Post({ item, active }: { item: FeedPost; active: boolean }) {
+export function Post({ item, active, next, step }: {
+  item: FeedPost;
+  active: boolean;
+  next: FeedPost[];
+  step: (count: number) => void;
+}) {
   const { account } = useAuth();
   const [cover, setCover] = useState(true);
   const editorial = item.postId.startsWith("orbit-");
@@ -126,10 +132,11 @@ export function Post({ item, active }: { item: FeedPost; active: boolean }) {
             </button>
           </div>
         )}
-        <Caption post={post} />
       </div>
-      <div className={styles.actions}>
+      <div className={styles.story}>
+        <Caption post={post} />
         <ActionRail profile={post.profile} post={post} active={active} />
+        {active && <UpNext posts={next} step={step} />}
       </div>
     </article>
   );

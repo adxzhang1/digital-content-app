@@ -144,7 +144,7 @@ test("member can react, manage comments, report a post and review saved items", 
   expect(state.saved).toBe(false);
 });
 
-test("a phone skips follow-state reads for the hidden recommendation list", async ({ page, baseURL }) => {
+test("the queue never requests follow state beyond the active and adjacent posts", async ({ page, baseURL }) => {
   await socialMocks(page, baseURL);
   const profiles = Array.from({ length: 5 }, (_, i) => ({
     ...post, postId: "post_" + i, profileId: "p_" + i,
@@ -158,13 +158,16 @@ test("a phone skips follow-state reads for the hidden recommendation list", asyn
   });
   await login(page, "/");
   await expect(page.getByRole("article").first()).toContainText("@artist0");
-  // The timeline mounts the active and next post. Recommendations should
-  // fetch no additional creators until the viewport actually shows them.
+  // The timeline mounts the active and next post. Queue previews
+  // must not issue any additional subscription queries.
   await expect.poll(() => [...reads].sort()).toEqual(["p_0", "p_1"]);
   await expect(page.locator('aside[aria-label="Discover"]')).toHaveCount(0);
   await page.setViewportSize({ width: 1300, height: 900 });
-  await expect(page.getByRole("heading", { name: "Suggested creators" })).toBeVisible();
-  await expect.poll(() => reads.size).toBe(5);
+  await expect(page.getByRole("heading", { name: "Up next" })).toBeVisible();
+  expect([...reads].sort()).toEqual(["p_0", "p_1"]);
+  await page.getByRole("button", { name: "View post by @artist3" }).click();
+  await expect(page.getByRole("article")).toContainText("@artist3");
+  await expect.poll(() => [...reads].sort()).toEqual(["p_0", "p_1", "p_2", "p_3", "p_4"]);
 });
 
 test("the composer tracks the visible area above a mobile keyboard", async ({ page, baseURL }) => {

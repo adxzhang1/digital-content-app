@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowUp, Orbit as Planet, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useFeed } from "./use-feed";
 import { Post } from "./post";
-import { Suggestions } from "./suggestions";
 import { starters, type Orbit } from "@/features/orbits/orbit-api";
 import { useOrbits } from "@/features/orbits/use-orbits";
 import styles from "./home.module.css";
@@ -22,13 +21,23 @@ function Tabs({ following, orbit }: { following: boolean; orbit?: Orbit }) {
     <nav className={styles.tabs} aria-label="Feed">
       <Link href="/" aria-current={!following ? "page" : undefined}>For you</Link>
       <Link href="/?tab=following" aria-current={following ? "page" : undefined}>Following</Link>
-      <Link className={styles.orbitTab} href="/orbits/">Orbits</Link>
       <Link aria-label="Search" className={styles.search} href="/explore/?search=1"><Search size={22} /></Link>
     </nav>
   );
 }
 
 export function Home() {
+  const router = useRouter();
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        router.push("/explore/?search=1");
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [router]);
   const params = useSearchParams();
   const following = params.get("tab") === "following";
   const post = params.get("post");
@@ -102,7 +111,7 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
     if (!element) return;
     element.scrollTo({
       top: (index + direction) * element.clientHeight,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      behavior: Math.abs(direction) > 1 || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     });
   }, [index]);
 
@@ -137,7 +146,20 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
   return (
     <>
       <section className={styles.stage} aria-label="Posts">
-        <Tabs following={following} orbit={orbit} />
+        <div className={styles.bar}>
+          <Tabs following={following} orbit={orbit} />
+          {posts.length > 1 && (
+            <div className={styles.arrows}>
+              <span className={styles.counter}>
+                <b>{String(index + 1).padStart(2, "0")}</b>
+                <progress value={index + 1} max={posts.length} aria-label="Posts viewed" />
+                {String(posts.length).padStart(2, "0")}{hasNextPage && "+"}
+              </span>
+              <button aria-label="Previous post" disabled={!index} onClick={() => step(-1)}><ArrowUp size={18} /></button>
+              <button aria-label="Next post" disabled={remaining === 1} onClick={() => step(1)}><ArrowDown size={18} /></button>
+            </div>
+          )}
+        </div>
         {waiting && !posts.length && <div className={styles.skeleton} role="status" aria-label="Loading posts" />}
         {posts.length > 0 && (
           <div className={styles.viewer} ref={viewer} onScroll={event => {
@@ -148,7 +170,7 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
           }}>
             {posts.map((post, i) => (
               <div key={post.postId} className={styles.frame} inert={index !== i} aria-hidden={index !== i}>
-                {Math.abs(i - index) <= 1 && <Post item={post} active={index === i} />}
+                {Math.abs(i - index) <= 1 && <Post item={post} active={index === i} next={posts.slice(i+1, i+4)} step={step} />}
               </div>
             ))}
           </div>
@@ -162,12 +184,6 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
             {!account && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
           </div>
         )}
-        {posts.length > 1 && (
-          <div className={styles.arrows}>
-            <button aria-label="Previous post" disabled={!index} onClick={() => step(-1)}><ArrowUp /></button>
-            <button aria-label="Next post" disabled={remaining === 1} onClick={() => step(1)}><ArrowDown /></button>
-          </div>
-        )}
         {(isError || (hasNextPage && (remaining <= 1 || !feed.data?.pages.at(-1)?.posts.length))) && (
           <button type="button" className={styles.retry} disabled={isFetching}
             onClick={() => void (hasNextPage ? fetchNextPage() : feed.refetch())}>
@@ -175,7 +191,6 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
           </button>
         )}
       </section>
-      <Suggestions posts={posts} />
     </>
   );
 }

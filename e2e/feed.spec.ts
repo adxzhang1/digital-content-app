@@ -32,7 +32,9 @@ test("opens at fresh content, fits a long name and stops at a repeated cursor", 
   await expect.poll(() => reads.length).toBe(2);
   const follow = await post.getByRole("button", { name: "Follow" }).boundingBox();
   const actions = await post.getByRole("group", { name: "Post actions" }).boundingBox();
-  expect(follow!.x + follow!.width).toBeLessThan(actions!.x);
+  expect(follow!.y + follow!.height).toBeLessThan(actions!.y);
+  expect(actions!.width).toBeGreaterThan(300);
+  expect(actions!.y + actions!.height).toBeLessThanOrEqual(844 - 60);
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeInViewport({ ratio: 0.95 });
   expect(reads).toEqual(["", "next"]);
