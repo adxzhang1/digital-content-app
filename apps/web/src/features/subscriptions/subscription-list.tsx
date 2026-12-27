@@ -31,15 +31,16 @@ function Avatar({ profile }: { profile: Profile }) {
 
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
-  const { account } = useAuth();
+  const { account, firebaseUser } = useAuth();
   const client = useQueryClient();
   const queryKey = [...subscriptionsQueryKey, "pages", account?.userId];
   const query = useInfiniteQuery({
     enabled: Boolean(account),
     queryKey,
-    queryFn: ({ pageParam }) => getSubscriptionsPage(pageParam),
+    queryFn: ({ pageParam, signal }) => getSubscriptionsPage(firebaseUser, pageParam, signal),
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: page => page.nextCursor,
+    getNextPageParam: (page, _pages, _cursor, previous) =>
+      page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
   });
   const following = useMemo(
     () => query.data?.pages.flatMap(page => page.profiles) ?? [],

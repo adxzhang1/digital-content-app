@@ -35,7 +35,7 @@ export function ProfileSubscriptionButton({
   compact,
   onUnfollow,
 }: ProfileSubscriptionButtonProps) {
-  const { account, session } = useAuth();
+  const { account, session, firebaseUser } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
   const isOwnProfile = account?.profileId === profileId;
@@ -44,11 +44,14 @@ export function ProfileSubscriptionButton({
   const subscription = useQuery({
     enabled: Boolean(account && showFollow && !isOwnProfile && !onUnfollow),
     queryKey,
-    queryFn: () => getProfileSubscription(profileId),
+    queryFn: ({ signal }) => getProfileSubscription(firebaseUser, profileId, signal),
     initialData: onUnfollow ? true : undefined,
   });
   const update = useMutation({
-    mutationFn: updateProfileSubscription,
+    // This button stays mounted on public profiles during sign-out. A new
+    // account needs its own mutation state even if the old request is pending.
+    mutationKey: [...queryKey, "change"],
+    mutationFn: (subscribe: boolean) => updateProfileSubscription(firebaseUser, profileId, subscribe),
     onSuccess: (subscribed) => {
       if (!account) return;
       queryClient.setQueryData(queryKey, subscribed);
@@ -91,7 +94,7 @@ export function ProfileSubscriptionButton({
     } else if (retry) {
       void subscription.refetch();
     } else {
-      update.mutate({ profileId, subscribe: !subscribed });
+      update.mutate(!subscribed);
     }
   }
 

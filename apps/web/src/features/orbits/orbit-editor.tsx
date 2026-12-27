@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Check, Plus, Search, Trash2, X } from "lucide-react";
 import { Modal } from "@/app/modal";
+import { useAuth } from "@/features/auth/auth-provider";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "@/features/subscriptions/subscription-api";
 import { collections, uniqueCreators, type Creator } from "@/features/discover/catalog";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
@@ -22,6 +23,7 @@ type Props = {
 };
 
 export function OrbitEditor({ initial, creators, userId, busy, close, error, save }: Props) {
+  const { firebaseUser } = useAuth();
   const [title, setTitle] = useState(initial.title);
   const [theme, setTheme] = useState(initial.theme);
   const [selection, select] = useState(initial.profileIds);
@@ -33,7 +35,7 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
     queryKey: [...subscriptionsQueryKey, "orbit-picker", userId],
     initialPageParam: "",
     enabled: !!userId,
-    queryFn: ({ pageParam }) => getSubscriptionsPage(pageParam),
+    queryFn: ({ pageParam, signal }) => getSubscriptionsPage(firebaseUser, pageParam, signal),
     getNextPageParam: (page, _pages, _cursor, previous) =>
       page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
   });

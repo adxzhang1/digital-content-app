@@ -37,6 +37,10 @@ async function services(context: BrowserContext, baseURL: string) {
       case "/me": return send({ status: "ready", user: token === "Bearer other-token" ? other : viewer });
       case "/discover": return send({ posts: [] });
       case "/feed": return send({ posts: [post] });
+      case "/profiles/river": return send({ profile: { ...creator, bio: "", counts: { posts: 0, likes: "0" } } });
+      case "/profiles/river/posts":
+      case "/public/profiles/river/posts": return send({ posts: [] });
+      case "/billing/creators/p-river": return send({ enabled: false });
       case "/profiles/river/posts/post_one": return send({ post });
       case "/subscriptions/profile/p-river": return send({ subscribed: false });
       case "/posts/post_one/comments":
@@ -87,6 +91,39 @@ test("guest orbits update immediately on this device while offline", async ({ pa
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await dialog.getByRole("button", { name: "Create orbit" }).click();
   await expect(page.getByRole("link", { name: "Open My guest feed" })).toBeVisible();
+});
+
+test("a late follow result belongs only to the account that clicked", async ({ page, context, baseURL }) => {
+  const state = await services(context, baseURL!);
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const calls: string[] = [];
+  await page.route("**/subscriptions/profile/p-river", async route => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    calls.push(request.headers().authorization);
+    if (calls.length === 1) await delayed;
+    await route.fulfill({ headers: cors, json: { subscribed: true } });
+  });
+  await login(page, "/profiles/river/");
+  const header = page.getByRole("region", { name: "Profile", exact: true });
+  const follow = header.getByRole("button", { name: "Follow", exact: true });
+  await follow.click();
+  await expect.poll(() => calls).toEqual(["Bearer mock-id-token"]);
+  const tab = await signOutFromOtherTab(context);
+  await expect(page.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
+  state.switched = true;
+  await switchAccount(tab);
+  await page.bringToFront();
+  await expect(page.getByRole("link", { name: "@other" })).toBeVisible();
+  const response = page.waitForResponse(r => r.request().method() === "PUT" &&
+    r.url().endsWith("/subscriptions/profile/p-river"));
+  release();
+  await (await response).finished();
+  await expect(follow).toBeEnabled();
+  await follow.click();
+  await expect(header.getByRole("button", { name: "Following", exact: true })).toBeEnabled();
+  expect(calls).toEqual(["Bearer mock-id-token", "Bearer other-token"]);
 });
 
 test("an offline comment cannot replay under another account on reconnect", async ({ page, context, baseURL }) => {
