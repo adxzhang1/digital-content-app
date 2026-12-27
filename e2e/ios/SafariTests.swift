@@ -136,6 +136,9 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertGreaterThan(safari.frame.width, safari.frame.height)
         capture("Landscape composer")
+        let close = safari.buttons["Close new post"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThanOrEqual(close.frame.minY, 0)
         device.orientation = .portrait
         XCTAssertEqual(caption.value as? String, "Unexpected rain")
         safari.buttons["Save draft"].tap()
@@ -166,16 +169,54 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         capture("Account saves")
 
-        // Safari exposes the expandable menu trigger as "Other" on some iOS versions.
-        let menu = safari.webViews.firstMatch.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "More")).firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
-        safari.buttons["Sign out"].tap()
-        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
+        checkSupportAndSignOut()
         safari.links["Saved"].firstMatch.tap()
         XCTAssertTrue(safari.links["Browse posts"].waitForExistence(timeout: 5))
         XCTAssertFalse(saved.exists)
         capture("Signed out")
+    }
+
+    private func checkSupportAndSignOut() {
+        // Safari exposes the expandable menu trigger as "Other" on some iOS versions.
+        let menu = safari.webViews.firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "More")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let help = safari.links["Help & support"].firstMatch
+        menu.tap()
+        help.tap()
+        let request = safari.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Safety and privacy")).firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 5))
+        request.tap()
+        let reply = safari.staticTexts["Private fixture reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        capture("Private support")
+        let message = safari.webViews.firstMatch.textViews.firstMatch
+        // Safari can report the text area as hittable behind the fixed bottom bar.
+        if message.frame.midY >= menu.frame.minY {
+            let start = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.68))
+            let end = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        message.tap()
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
+        message.typeText("Unsent follow-up")
+        switchApps()
+        device.orientation = .landscapeRight
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(message.value as? String, "Unsent follow-up")
+        capture("Landscape support")
+        device.orientation = .portrait
+        XCTAssertEqual(message.value as? String, "Unsent follow-up")
+
+        menu.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
+        // Revisit the same private URL via Safari history after ending the session.
+        safari.buttons["Back"].firstMatch.tap()
+        XCTAssertTrue(safari.links["Sign in for support"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.staticTexts["Safety and privacy"].firstMatch.exists)
+        XCTAssertFalse(reply.exists)
+        XCTAssertFalse(message.exists)
+        capture("Guest support")
     }
 }

@@ -55,6 +55,14 @@ function handle(request, response) {
     case "/api/discover": return json({ posts: [] });
     case "/api/me": return json({ status: "ready", user: account });
     case "/api/me/memberships": return json({ enabled: false, creatorStatus: "disabled", memberships: [] });
+    case "/api/me/support": return json({ cases: [{
+      id: "fixture-request", category: "SAFETY", status: "REPLIED", revision: "fixture-revision",
+      createdAt: post.createdAt, updatedAt: new Date(now).toISOString(), expiresAt: Math.floor(now / 1000) + 86400,
+      messages: [
+        { author: "YOU", body: "How do I mute someone?", createdAt: post.createdAt },
+        { author: "SUPPORT", body: "Private fixture reply", createdAt: new Date(now).toISOString() },
+      ],
+    }] });
     case "/api/me/insights": return json({
       asOf: new Date(now).toISOString(), partial: false,
       posts: [{ ...post, mediaType: "IMAGE", thumbnailUrl: post.thumbnail.url }],
