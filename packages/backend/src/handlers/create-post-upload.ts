@@ -10,7 +10,7 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import {
   authErrorResponse,
-  requireOnboardedUser,
+  requireVerifiedCreator,
   userOwnsProfile
 } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
@@ -105,7 +105,7 @@ export async function handler(
   let authenticatedUser;
 
   try {
-    authenticatedUser = requireOnboardedUser(event);
+    authenticatedUser = requireVerifiedCreator(event);
   } catch (error) {
     const response = authErrorResponse(error);
 

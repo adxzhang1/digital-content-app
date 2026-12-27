@@ -11,8 +11,8 @@ import { loadBilling } from "../lib/stripe-config.js";
 import { handler as billing } from "./billing.js";
 import { handler as webhook } from "./stripe-webhook.js";
 
-const viewer = { firebaseUid: "firebase", userId: "viewer", profileId: "reader" };
-const creator = { firebaseUid: "other", userId: "artist", profileId: "creator" };
+const viewer = { firebaseUid: "firebase", userId: "viewer", profileId: "reader", emailVerified: true };
+const creator = { firebaseUid: "other", userId: "artist", profileId: "creator", emailVerified: true };
 const origin = "https://app.example.org";
 const periodEnd = Math.floor(Date.now() / 1000) + 86400;
 
@@ -123,6 +123,12 @@ test("Connect binds account links and readiness to the signed-in creator", async
   const create = t.mock.method(stripe.accounts, "create", async () => ({ id: "acct_1" }));
   const links = t.mock.method(stripe.accountLinks, "create", async () => ({ url: "https://connect.stripe.com/" }));
   const logins = t.mock.method(stripe.accounts, "createLoginLink", async () => ({ url: "https://dashboard.stripe.com/" }));
+  const unverified = { ...creator, emailVerified: false };
+  const denied = await billing(request("POST /billing/connect", { emailVerified: true }, unverified));
+  assert.equal(denied.statusCode, 403);
+  assert.equal(JSON.parse(denied.body!).code, "EMAIL_VERIFICATION_REQUIRED");
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal((await billing(request("GET /me/memberships", {}, unverified))).statusCode, 200);
   const connect = request("POST /billing/connect", { profileId: "someone", return_url: "https://evil.test" }, creator);
   assert.equal((await billing(connect)).statusCode, 200);
   assert.deepEqual(create.mock.calls[0].arguments[0]?.metadata, { profileId: "creator" });

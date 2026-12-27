@@ -119,6 +119,7 @@ export async function handler(
       context: {
         firebaseUid: decodedToken.uid,
         email: decodedToken.email ?? "",
+        emailVerified: Boolean(decodedToken.email) && decodedToken.email_verified === true,
         ...internalUser
       }
     };

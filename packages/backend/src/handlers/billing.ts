@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { z } from "zod";
-import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { authErrorResponse, requireOnboardedUser, requireVerifiedCreator } from "../lib/auth.js";
 import { connectCreator, getCustomer, getSeller } from "../lib/billing-accounts.js";
 import { startCheckout } from "../lib/checkout.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -14,7 +14,9 @@ const invalidTarget = () => json(400, {
 });
 
 async function route(event: APIGatewayProxyEventV2) {
-  const viewer = requireOnboardedUser(event);
+  const viewer = event.routeKey === "POST /billing/connect"
+    ? requireVerifiedCreator(event)
+    : requireOnboardedUser(event);
   const billing = await loadBilling();
   const config = { ...plan, enabled: !!billing, mode: billing?.mode ?? null };
 

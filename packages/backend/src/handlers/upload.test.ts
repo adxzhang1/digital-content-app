@@ -17,11 +17,11 @@ Object.assign(process.env, {
   MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "test"
 });
 
-function request(body: unknown) {
+function request(body: unknown, emailVerified = true) {
   return {
     requestContext: {
       authorizer: {
-        lambda: { firebaseUid: "uid", userId: "viewer", profileId: "creator" }
+        lambda: { firebaseUid: "uid", userId: "viewer", profileId: "creator", emailVerified }
       }
     },
     body: JSON.stringify(body)
@@ -31,6 +31,19 @@ function request(body: unknown) {
 const video = { contentType: "video/mp4", sizeBytes: maxVideoBytes };
 const image = { contentType: "image/png", sizeBytes: maxImageBytes };
 const upload = { profileId: "creator", media: [video] };
+
+test("unverified creators cannot spend upload quotas or obtain signed media grants", async t => {
+  const { handler: reserve } = await import("./create-post-upload.js");
+  const { handler: avatar } = await import("./create-profile-picture-upload.js");
+  t.mock.method(documentClient, "send", () => assert.fail("unexpected database call"));
+  for (const denied of [
+    await reserve(request({ ...upload, emailVerified: true }, false)),
+    await avatar(request({ ...image, emailVerified: true }, false))
+  ]) {
+    assert.equal(denied.statusCode, 403);
+    assert.equal(JSON.parse(denied.body!).code, "EMAIL_VERIFICATION_REQUIRED");
+  }
+});
 
 test("reject oversize posts and avatars, mixed media and other creators before issuing grants", async t => {
   const { handler: reserve } = await import("./create-post-upload.js");

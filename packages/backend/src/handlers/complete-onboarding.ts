@@ -71,7 +71,7 @@ export async function handler(
   if (!email) {
     return json(400, {
       code: "EMAIL_REQUIRED",
-      message: "A verified email is required."
+      message: "An email address is required."
     });
   }
 

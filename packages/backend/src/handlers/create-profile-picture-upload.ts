@@ -8,7 +8,7 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import {
   authErrorResponse,
-  requireOnboardedUser
+  requireVerifiedCreator
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { maxImageBytes, quotaError, uploadQuotas } from "../lib/upload-quota.js";
@@ -36,7 +36,7 @@ export async function handler(
   let authenticatedUser;
 
   try {
-    authenticatedUser = requireOnboardedUser(event);
+    authenticatedUser = requireVerifiedCreator(event);
   } catch (error) {
     const response = authErrorResponse(error);
 

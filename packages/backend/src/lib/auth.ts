@@ -7,6 +7,7 @@ import { json } from "./http.js";
 export type AuthenticatedUser = {
   firebaseUid: string;
   email?: string;
+  emailVerified?: boolean;
   userId?: string;
   profileId?: string;
 };
@@ -82,6 +83,20 @@ export const requireOnboarded = (
 export const requireOnboardedUser = (
   event: APIGatewayProxyEventV2
 ): OnboardedUser => requireOnboarded(getAuthenticatedUser(event));
+
+// Verification comes from the current Firebase token. Neither account setup
+// nor a user-supplied profile field can elevate an unverified account.
+export function requireVerifiedCreator(event: APIGatewayProxyEventV2): OnboardedUser {
+  const user = requireOnboardedUser(event);
+  if (user.emailVerified !== true) {
+    throw new AuthError(
+      403,
+      "EMAIL_VERIFICATION_REQUIRED",
+      "Verify your email before uploading media or connecting payouts."
+    );
+  }
+  return user;
+}
 
 export const userOwnsProfile = (
   user: AuthenticatedUser,
