@@ -49,6 +49,30 @@ async function photo({ api, run, stack }, creator, viewer) {
   return "/profiles/" + creator.username + "/posts/" + postId;
 }
 
+async function privateHelp({ api, run }, creator, viewer) {
+  const route = "/me/support";
+  await api(null, route, "GET", undefined, 401);
+  check(!(await api(viewer, route)).cases.length, "New account had a support history.");
+  const submission = {
+    category: "ACCOUNT", requestId: run.helpRequestId, message: "Disposable acceptance check " + run.title
+  };
+  const { case: opened } = await api(viewer, route, "POST", submission);
+  check(/^[a-f0-9-]{36}$/.test(opened.id) && opened.status === "OPEN", "Could not open test request.");
+  run.helpCaseId = opened.id;
+  const { case: retry } = await api(viewer, route, "POST", submission);
+  check(retry.id === opened.id && retry.revision === opened.revision &&
+    retry.messages.length === 1 && retry.messages[0].body === submission.message &&
+    !Object.hasOwn(retry.messages[0], "requestId"), "Support retry failed.");
+  check(!(await api(creator, route)).cases.length, "Support messages crossed accounts.");
+  const withdraw = route + "/ACCOUNT?revision=" + encodeURIComponent(opened.revision);
+  await api(creator, withdraw, "DELETE", undefined, 409);
+  await api(viewer, withdraw, "DELETE");
+  const { cases } = await api(viewer, route);
+  check(cases.length === 1 && cases[0].status === "WITHDRAWN" && !cases[0].messages.length,
+    "Withdrawal left a support message.");
+  console.log("Passed private support, safe retry, account isolation and withdrawal.");
+}
+
 async function exercise(context) {
   const { account, api, run, stack } = context;
   const creator = await account(true);
@@ -57,6 +81,7 @@ async function exercise(context) {
   check(profiles.some(p => p.profileId === creator.profileId && p.username === creator.username && !p.userId),
     "Creator prefix search failed.");
   console.log("Passed Firebase authentication, onboarding and prefix search.");
+  await privateHelp(context, creator, viewer);
 
   const path = await photo(context, creator, viewer);
   const { postId } = run;
@@ -115,6 +140,12 @@ async function exercise(context) {
   const discussion = await api(creator, comments);
   check(retry.commentId === run.commentId && discussion.comments.length === 1 &&
     discussion.comments[0].canDelete, "Comment retry created a duplicate.");
+  const report = comments + "/" + encodeURIComponent(run.commentId) + "/reports";
+  await api(viewer, report, "POST", { reason: "other" }, 404);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    check((await api(creator, report, "POST", { reason: "other" }, 202)).received === true,
+      "Comment report failed.");
+  }
   const insights = await api(creator, "/me/insights");
   check(insights.posts.length === 1 && insights.posts[0].postId === postId &&
     insights.posts[0].likeCount === 1 && insights.posts[0].commentCount === 1 &&
@@ -132,7 +163,7 @@ async function exercise(context) {
   await api(viewer, path, "PATCH", { caption: "Rejected" }, 403);
   await api(creator, path, "PATCH", { caption: "Updated test photo" });
   check((await api(viewer, path)).post.caption === "Updated test photo", "Owner edit failed.");
-  console.log("Passed likes, comment retry, private saves, insights, activity and creator permissions.");
+  console.log("Passed likes, comment and report retries, private saves, insights, activity and creator permissions.");
 
   await api(creator, comments + "/" + encodeURIComponent(run.commentId), "DELETE");
   await api(viewer, path + "/like", "DELETE");
@@ -145,6 +176,9 @@ async function exercise(context) {
   check(!(await api(viewer, "/me/orbits")).orbits.length && !(await api(viewer, orbitFeed)).posts.length,
     "Deleted orbit persisted.");
   console.log("Passed activity withdrawal, access revocation and orbit deletion.");
+  await viewer.disableViewer();
+  await api(viewer, "/me/support", "GET", undefined, 403);
+  console.log("Passed disabled Firebase user rejection on an uncached token.");
 }
 
 async function main() {

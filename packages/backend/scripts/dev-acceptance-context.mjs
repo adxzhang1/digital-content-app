@@ -54,7 +54,7 @@ function deployment(region) {
   return {
     api, media, region, bucket: resource("AWS::S3::Bucket", "MediaBucket"),
     users: table("Users"), profiles: table("Profiles"), posts: table("Posts"),
-    subscriptions: table("Subscriptions")
+    subscriptions: table("Subscriptions"), support: table("Support")
   };
 }
 
@@ -72,7 +72,10 @@ export function createContext() {
   const db = DynamoDBDocumentClient.from(new DynamoDBClient({ region, ignoreConfiguredEndpointUrls: true }));
   const app = initializeApp({ credential: cert(service), projectId: project });
   const auth = getAuth(app);
-  const run = { requestId: randomUUID(), title: "QA " + randomBytes(8).toString("hex"), people: [], days: new Set() };
+  const run = {
+    requestId: randomUUID(), helpRequestId: randomUUID(),
+    title: "QA " + randomBytes(8).toString("hex"), people: [], days: new Set()
+  };
 
   async function api(user, path, method = "GET", body, expected = 200) {
     const response = await fetch(stack.api + path, {
@@ -121,6 +124,17 @@ export function createContext() {
     const ready = await api(person, "/me");
     check(ready.status === "ready" && ready.user.profileId === person.profileId &&
       ready.user.firebaseUid === uid, "Session failed to resolve the new profile.");
+    // A fresh token tests a real authorizer cache miss. Only the disposable
+    // viewer is disabled. The creator must remain able to remove the photo.
+    person.disableViewer = async () => {
+      check(run.people[1] === person && !verified && (await auth.getUser(uid)).email === email,
+        "Refusing to change an unknown identity.");
+      const previous = person.token;
+      await pause(1100);
+      await signIn();
+      check(person.token !== previous, "Expected an uncached identity token.");
+      check((await auth.updateUser(uid, { disabled: true })).disabled, "Test viewer still enabled.");
+    };
     return person;
   }
 
@@ -177,6 +191,17 @@ export function createContext() {
         }
         if (creator?.verifiedOwner && viewer?.verifiedOwner) {
           const user = "USER#" + viewer.userId;
+          const help = { PK: user, SK: "CASE#ACCOUNT" };
+          const { Item: ticket } = await db.send(new GetCommand({
+            TableName: stack.support, Key: help, ConsistentRead: true
+          }));
+          if (ticket) {
+            // Withdrawing clears receipts. If the original POST response was
+            // lost, its per-run receipt must still identify the test thread.
+            check(ticket.id && (run.helpCaseId ? ticket.id === run.helpCaseId :
+              ticket.messages?.[0]?.requestId === run.helpRequestId), "Support ownership mismatch.");
+            remove(stack.support, help, "id", ticket.id);
+          }
           const PK = "PROFILE#" + creator.profileId;
           const sub = { PK: user, SK: "SUBSCRIPTION#" + creator.profileId };
           remove(stack.subscriptions, sub, "subscriberUserId", viewer.userId);
@@ -196,7 +221,12 @@ export function createContext() {
               TableName: stack.posts, Key: receipt, ConsistentRead: true
             }));
             const comment = Item?.commentId ?? run.commentId;
-            if (comment) remove(stack.posts, { PK: post, SK: "COMMENT#" + comment }, "profileId", viewer.profileId);
+            if (comment) {
+              remove(stack.posts, { PK: post, SK: "COMMENT#" + comment }, "profileId", viewer.profileId);
+              remove(stack.posts, {
+                PK: "MODERATION#OPEN", SK: post + "#COMMENT#" + comment + "#USER#" + creator.userId
+              }, "reporterId", creator.userId);
+            }
             remove(stack.posts, receipt, "postId", run.postId);
             remove(stack.posts, { PK: user, SK: "LAST_COMMENT" });
             remove(stack.posts, { PK: user, SK: "SAVED#" + run.postId }, "postId", run.postId);
