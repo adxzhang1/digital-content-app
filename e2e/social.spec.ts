@@ -123,6 +123,7 @@ test("member can react, manage comments, report a post and review saved items", 
   await dialog.getByRole("textbox").fill("Where was this?");
   await dialog.getByRole("button", { name: "Post comment" }).tap();
   await expect(dialog.getByText("Where was this?")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Report comment/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Delete comment" }).tap();
   await dialog.getByText("Delete comment", { exact: true }).tap();
   await expect(dialog.getByText("No comments yet")).toBeVisible();
@@ -258,6 +259,39 @@ test("retrying a comment reuses its request ID until delivery is confirmed", asy
   await send.tap();
   await expect(dialog.getByText("A second thought")).toBeVisible();
   expect(ids[2]).not.toBe(ids[0]);
+});
+
+test("a comment report targets only the selected reply and preserves an unsent draft", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  const submissions: unknown[] = [];
+  await page.route("**/posts/post_record/comments", route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill({ headers: cors, json: {
+      comments: [{
+        commentId: "c_other", body: "Comment to review", displayName: "River",
+        username: "river", canDelete: false, createdAt: "2026-10-21T12:10:00Z",
+      }], commentCount: 1,
+    } });
+  });
+  await page.route("**/posts/post_record/comments/c_other/reports", route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, headers: cors, json: { received: true } });
+  });
+  await login(page, "/");
+  await page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" }).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("My own thought");
+  await expect(dialog.getByRole("button", { name: "Delete comment" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Report comment by @river" }).tap();
+  await expect(dialog).toHaveAccessibleName("Report comment");
+  await dialog.getByLabel("Harassment or hate").check();
+  await dialog.getByRole("button", { name: "Submit report" }).tap();
+  await expect(dialog.getByText("Report received")).toBeVisible();
+  expect(submissions).toEqual([{ reason: "harassment" }]);
+  expect(state.reported).toBe("");
+  await dialog.getByRole("button", { name: "Back to comments" }).tap();
+  await expect(dialog.getByRole("textbox")).toHaveValue("My own thought");
 });
 
 test("comments revalidate before composing or revealing previously accessible replies", async ({ page, baseURL }) => {

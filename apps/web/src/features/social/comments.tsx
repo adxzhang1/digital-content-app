@@ -1,14 +1,22 @@
 import { skipToken, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, MessageCircle, Trash2 } from "lucide-react";
+import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useAuth } from "@/features/auth/auth-provider";
 import { useEditorial } from "./editorial";
+import { ReportContent, type CommentTarget } from "./post-options";
 import { commentsKey, socialApi, SocialRequestError, type Comment } from "./social-api";
 import styles from "./sheet.module.css";
 
 type Submission = { body: string; requestId: string };
 type Change = Submission | { deleteId: string };
 
-export function Comments({ postId, userId }: { postId: string; userId?: string }) {
+export function Comments({ postId, userId, report, onReport }: {
+  postId: string;
+  userId?: string;
+  report?: CommentTarget;
+  onReport: (target?: CommentTarget) => void;
+}) {
+  const { account } = useAuth();
   const [edited, setEdited] = useState<string>();
   const [confirm, setConfirm] = useState<string>();
   const local = postId.startsWith("orbit-");
@@ -83,6 +91,10 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
   const noun = local ? "note" : "comment";
   const error = mutation.error || query.error;
 
+  if (report) {
+    return <ReportContent postId={postId} comment={report} back={() => onReport()} />;
+  }
+
   return (
     <>
       {local && <p className={styles.info}>Notes on Orbit Originals stay in this browser.</p>}
@@ -115,16 +127,29 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
                 </div>
               )}
             </div>
-            {item.canDelete && (
-              <button
-                className={styles.delete}
-                aria-label={"Delete " + noun}
-                onClick={() => setConfirm(item.commentId)}
-                disabled={busy}
-              >
-                <Trash2 size={16} aria-hidden />
-              </button>
-            )}
+            <div className={styles.commentActions}>
+              {!local && item.username && item.username !== account?.username && (
+                <button
+                  type="button"
+                  aria-label={"Report comment by @" + item.username}
+                  title="Report comment"
+                  onClick={() => onReport({ commentId: item.commentId, username: item.username! })}
+                  disabled={busy}
+                >
+                  <Flag size={16} aria-hidden />
+                </button>
+              )}
+              {item.canDelete && (
+                <button
+                  type="button"
+                  aria-label={"Delete " + noun}
+                  onClick={() => setConfirm(item.commentId)}
+                  disabled={busy}
+                >
+                  <Trash2 size={16} aria-hidden />
+                </button>
+              )}
+            </div>
           </article>
         ))}
         {ready && query.hasNextPage && (

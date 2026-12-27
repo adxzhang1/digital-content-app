@@ -89,15 +89,25 @@ const reasons = {
   other: "Something else",
 };
 
-export function ReportPost({ postId }: { postId: string }) {
+export type CommentTarget = { commentId: string; username: string };
+
+export function ReportContent({ postId, comment, back }: {
+  postId: string;
+  comment?: CommentTarget;
+  back?: () => void;
+}) {
   const [reason, setReason] = useState("");
-  const report = useMutation({ mutationFn: () => socialApi.report(postId, reason) });
+  const report = useMutation({ mutationFn: () => socialApi.report(postId, reason, comment?.commentId) });
+  const returnToThread = back && (
+    <button type="button" className={styles.row} disabled={report.isPending} onClick={back}>Back to comments</button>
+  );
   if (report.isSuccess) {
     return (
       <div className={styles.empty} role="status">
         <Check size={28} aria-hidden />
         <strong>Report received</strong>
         <p>Thanks for helping keep the community safe.</p>
+        {returnToThread}
       </div>
     );
   }
@@ -106,7 +116,7 @@ export function ReportPost({ postId }: { postId: string }) {
       event.preventDefault();
       if (reason && !report.isPending) report.mutate();
     }}>
-      <p>What’s wrong with this post?</p>
+      <p>{comment ? "What’s wrong with this comment by @" + comment.username + "?" : "What’s wrong with this post?"}</p>
       {Object.entries(reasons).map(([key, label]) => (
         <label key={key} className={styles.row}>
           <input
@@ -123,6 +133,7 @@ export function ReportPost({ postId }: { postId: string }) {
       <button className={styles.primary} type="submit" disabled={!reason || report.isPending}>
         {report.isPending ? "Sending…" : "Submit report"}
       </button>
+      {returnToThread}
     </form>
   );
 }

@@ -69,6 +69,7 @@ export const socialApi = {
     request(postPath(id) + "/comments", "POST", { body, requestId }),
   deleteComment: (id: string, commentId: string) =>
     request(postPath(id) + "/comments/" + encodeURIComponent(commentId), "DELETE"),
-  report: (id: string, reason: string) =>
-    request(postPath(id) + "/reports", "POST", { reason }),
+  report: (id: string, reason: string, commentId?: string) =>
+    request(postPath(id) + (commentId ? "/comments/" + encodeURIComponent(commentId) : "") +
+      "/reports", "POST", { reason }),
 };

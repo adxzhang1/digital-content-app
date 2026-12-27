@@ -51,7 +51,7 @@
 .sheet button:disabled { opacity: .5; }
 
 .sheet header button,
-.sheet .delete,
+.commentActions button,
 .copy button,
 .composer button {
   display: grid;
@@ -69,6 +69,7 @@
 
 .body {
   display: grid;
+  overflow-wrap: anywhere;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 20px 22px 24px;
@@ -130,7 +131,7 @@
 }
 
 @media (hover: hover) {
-  .sheet .row:hover, .sheet .delete:hover,
+  .sheet .row:hover, .commentActions button:hover,
   .copy button:hover { background: var(--surface-muted); }
   .sheet header button:hover { color: var(--accent); }
   .sheet .primary:enabled:hover, .composer button:enabled:hover {
@@ -212,7 +213,11 @@
 .comment a { font-size: 14px; font-weight: 700; }
 .comment time { font-size: 12px; margin-left: 8px; color: var(--text-muted); }
 .comment p { margin-top: 3px; white-space: pre-wrap; }
-.sheet .delete { color: var(--text-muted); }
+.commentActions { display: flex; color: var(--text-muted); }
+.empty .row { margin-top: 16px; }
+@media (max-width: 360px) {
+  .commentActions { flex-direction: column; }
+}
 .confirm { display: flex; flex-wrap: wrap; column-gap: 14px; }
 .confirm button { font-weight: 600; min-height: 38px; }
 .confirm button:first-child { color: var(--danger); }

@@ -15,7 +15,7 @@ import { postDetailQueryKey, setPostLike } from "@/features/profile/profile-post
 import type { ProfilePostDetail } from "@/features/profile/profile-data";
 import { Comments } from "./comments";
 import { postLink, useEditorial } from "./editorial";
-import { PostOptions, ReportPost } from "./post-options";
+import { PostOptions, ReportContent, type CommentTarget } from "./post-options";
 import { Sheet } from "./sheet";
 import { commentsKey, isSavedKey, savedKey, socialApi, type CommentPage } from "./social-api";
 import styles from "./action-rail.module.css";
@@ -34,7 +34,7 @@ type ActionProps = {
   shareUrl?: string;
 };
 
-type Panel = "options" | "report" | "comments" | "signin" | "share";
+type Panel = "options" | "report" | "comments" | "signin" | "share" | CommentTarget;
 const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
 function Action({ icon, label, caption, pressed, onClick, disabled }: {
@@ -186,7 +186,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
       {notice && <span className={styles.notice} role="status">{notice}</span>}
       {panel && active && (
         <Sheet
-          title={{
+          title={typeof panel === "object" ? "Report comment" : {
             options: "Post options",
             report: "Report post",
             share: "Share post",
@@ -201,7 +201,14 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
               <a className={sheet.primary} href={signInLink(url)}>Sign in</a>
             </div>
           )}
-          {panel === "comments" && <Comments postId={postId} userId={userId} />}
+          {(panel === "comments" || typeof panel === "object") && (
+            <Comments
+              postId={postId}
+              userId={userId}
+              report={panel === "comments" ? undefined : panel}
+              onReport={target => setPanel(target ?? "comments")}
+            />
+          )}
           {(panel === "share" || panel === "options") && (
             <PostOptions
               profileId={post.profileId}
@@ -214,7 +221,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
               report={() => interact(() => setPanel("report"))}
             />
           )}
-          {panel === "report" && <ReportPost postId={postId} />}
+          {panel === "report" && <ReportContent postId={postId} />}
         </Sheet>
       )}
     </div>
