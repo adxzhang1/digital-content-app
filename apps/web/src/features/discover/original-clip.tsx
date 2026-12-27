@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { bindPlaybackIntent } from "@/features/post-feed/bind-video-playback";
 import styles from "./home.module.css";
 
 // Original clips ship as small, public, silent files. Creator media always
@@ -8,23 +9,21 @@ export function OriginalClip({ src, poster, cover }: {
   src: string; poster?: string; cover: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const playback = useRef<ReturnType<typeof bindPlaybackIntent> | null>(null);
   const [paused, setPaused] = useState(true);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
-    let resume = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    function autoPlay() {
-      if (!node) return;
-      if (document.hidden) {
-        resume = !node.paused;
-        node.pause();
-      } else if (resume) void node.play().catch(() => {});
-    }
-    autoPlay();
-    document.addEventListener("visibilitychange", autoPlay);
-    return () => document.removeEventListener("visibilitychange", autoPlay);
+    const events = new AbortController();
+    const autoplay = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    playback.current = bindPlaybackIntent(node, events.signal, autoplay);
+    playback.current.start();
+    return () => {
+      playback.current = null;
+      events.abort();
+    };
   }, []);
 
   return (
@@ -36,8 +35,7 @@ export function OriginalClip({ src, poster, cover }: {
           video.load();
           setError(false);
         }
-        if (video.paused) void video.play().catch(() => setError(true));
-        else video.pause();
+        void playback.current?.setPlaying(video.paused).catch(() => setError(true));
       }}>
       <video ref={ref} src={src} poster={poster} playsInline muted loop preload="none"
         style={{ objectFit: cover ? "cover" : "contain" }}

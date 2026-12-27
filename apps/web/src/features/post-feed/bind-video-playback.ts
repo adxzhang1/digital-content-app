@@ -5,32 +5,48 @@ type PlaybackOptions = {
   onReady: () => void;
 };
 
+// iOS may suspend the element before visibilitychange. Only an explicit
+// playback control can tell us if a pause should survive an app switch.
+export function bindPlaybackIntent(
+  video: HTMLVideoElement,
+  signal: AbortSignal,
+  autoplay: boolean,
+) {
+  const page = video.ownerDocument;
+  let wanted = autoplay;
+  let started = false;
+
+  async function setPlaying(playing: boolean) {
+    if (signal.aborted) return;
+    wanted = playing;
+    started = true;
+    if (!playing) video.pause();
+    else if (!page.hidden) await video.play();
+  }
+
+  function start() {
+    // If autoplay is blocked the viewer can still start with a tap.
+    if (wanted) void setPlaying(true).catch(() => {});
+  }
+  function restore() {
+    if (started && wanted && !page.hidden && !video.ended) start();
+  }
+  page.addEventListener("visibilitychange", () => {
+    if (page.hidden) {
+      if (!video.paused) video.pause();
+    } else restore();
+  }, { signal });
+  page.defaultView?.addEventListener("pageshow", restore, { signal });
+  signal.addEventListener("abort", () => video.pause(), { once: true });
+  return { start, setPlaying, get wantsPlayback() { return wanted; } };
+}
+
 // Each source owns the shared video's listeners until the source is aborted.
 export function bindVideoPlayback(
   video: HTMLVideoElement,
   { signal, resume, onDimensions, onReady }: PlaybackOptions,
 ) {
-  const page = video.ownerDocument;
-  let playWhenVisible = false;
-
-  function play() {
-    if (page?.hidden) {
-      playWhenVisible = true;
-      return;
-    }
-    // If autoplay is blocked, the user can still start playback with a tap.
-    void video.play().catch(() => {});
-  }
-
-  function onVisibilityChange() {
-    if (page.hidden && !video.paused) {
-      playWhenVisible = true;
-      video.pause();
-    } else if (!page.hidden && playWhenVisible) {
-      playWhenVisible = false;
-      play();
-    }
-  }
+  const intent = bindPlaybackIntent(video, signal, !resume?.paused);
 
   function updateDimensions() {
     if (video.videoHeight) {
@@ -43,7 +59,7 @@ export function bindVideoPlayback(
     if (resume && resume.time > 0 && resume.time < video.duration) {
       video.currentTime = resume.time;
     }
-    if (!resume?.paused) play();
+    intent.start();
   }
 
   let frame: number | undefined;
@@ -73,14 +89,11 @@ export function bindVideoPlayback(
     fallback = setTimeout(reveal, 250);
   }
 
-  signal.addEventListener("abort", () => {
-    cancelReveal();
-    video.pause();
-  }, { once: true });
-  page?.addEventListener("visibilitychange", onVisibilityChange, { signal });
+  signal.addEventListener("abort", cancelReveal, { once: true });
   video.addEventListener("resize", updateDimensions, { signal });
   video.addEventListener("loadedmetadata", startPlayback, { once: true, signal });
   // Paused videos may only emit loadeddata. Mobile data saving can skip it.
   video.addEventListener("loadeddata", waitForFrame, { signal });
   video.addEventListener("playing", waitForFrame, { signal });
+  return intent;
 }

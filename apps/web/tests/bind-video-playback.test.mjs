@@ -15,31 +15,44 @@ function player() {
   const fire = type => video.dispatchEvent(new Event(type));
   const bind = (resume = null) => {
     const source = new AbortController();
-    bindVideoPlayback(video, {
+    const playback = bindVideoPlayback(video, {
       signal: source.signal,
       resume,
       onDimensions: () => calls.push("dimensions"),
       onReady: () => calls.push("ready"),
     });
-    return source;
+    return { abort: () => source.abort(), playback };
   };
   return { bind, calls, fire, video };
 }
 
-test("hidden tabs pause active media without restarting a manually paused video", () => {
+test("hidden tabs pause active media without restarting a manually paused video", async () => {
   const { bind, calls, fire, video } = player();
   const show = visible => {
     video.ownerDocument.hidden = !visible;
     video.ownerDocument.dispatchEvent(new Event("visibilitychange"));
   };
-  bind();
+  const { playback } = bind();
   fire("loadedmetadata");
   show(false);
   show(true);
+  await playback.setPlaying(false);
   video.paused = true;
   show(false);
   show(true);
-  assert.deepEqual(calls, ["dimensions", "play", "pause", "play"]);
+  assert.deepEqual(calls, ["dimensions", "play", "pause", "play", "pause"]);
+});
+
+test("iOS can pause the player before announcing the app switch", () => {
+  const { bind, calls, fire, video } = player();
+  bind();
+  fire("loadedmetadata");
+  video.paused = true;
+  video.ownerDocument.hidden = true;
+  video.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+  video.ownerDocument.hidden = false;
+  video.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(calls, ["dimensions", "play", "play"]);
 });
 
 test("hidden startup defers autoplay and cannot restart a replaced source", () => {
@@ -116,5 +129,5 @@ test("a late frame from the previous swipe cannot reveal the shared player", () 
   first.abort();
   bind();
   present();
-  assert.deepEqual(calls, ["cancel 1", "pause"]);
+  assert.deepEqual(calls, ["pause", "cancel 1"]);
 });

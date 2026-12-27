@@ -99,6 +99,7 @@ const VideoManager = memo(function VideoManager({
   isImageCover: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const intentRef = useRef<ReturnType<typeof bindVideoPlayback> | null>(null);
   const parkingHostRef = useRef<HTMLDivElement | null>(null);
   const hostedActiveVideo = activeVideo && activeHost ? activeVideo : null;
   const activeVideoUrl = activeVideo?.hlsUrl;
@@ -182,12 +183,13 @@ const VideoManager = memo(function VideoManager({
     const resume = lastPlayback.current?.id === videoKey ? lastPlayback.current : null;
     const events = new AbortController();
     const { signal } = events;
-    bindVideoPlayback(video, {
+    const intent = bindVideoPlayback(video, {
       signal,
       resume,
       onDimensions: setVideoDimensions,
       onReady: () => setReadySource(playerKey),
     });
+    intentRef.current = intent;
 
     let hls: HlsPlayer | undefined;
     const fail = () => {
@@ -221,8 +223,9 @@ const VideoManager = memo(function VideoManager({
       lastPlayback.current = {
         id: videoKey,
         time: video.currentTime,
-        paused: video.paused && video.readyState > 0,
+        paused: !intent.wantsPlayback,
       };
+      intentRef.current = null;
       events.abort();
       hls?.destroy();
       video.removeAttribute("src");
@@ -264,7 +267,8 @@ const VideoManager = memo(function VideoManager({
             playbackError ? (
               <p className={styles.videoError} role="alert">{playbackError}</p>
             ) : (
-              <VideoControlButton videoDimensions={videoDimensions} videoRef={videoRef} />
+              <VideoControlButton videoDimensions={videoDimensions} videoRef={videoRef}
+                onPlaybackChange={playing => void intentRef.current?.setPlaying(playing).catch(() => {})} />
             ),
             activeHost,
           )

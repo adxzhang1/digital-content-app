@@ -93,9 +93,11 @@ function VideoPlaybackInfo({
 }
 
 export function VideoControlButton({
+  onPlaybackChange,
   videoDimensions,
   videoRef,
 }: {
+  onPlaybackChange: (playing: boolean) => void;
   videoDimensions: VideoDimensions | null;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
@@ -140,7 +142,7 @@ export function VideoControlButton({
     }
 
     if (video.paused) {
-      void video.play().catch(() => {});
+      onPlaybackChange(true);
       setControlState({
         control: "play",
         isVisible: true,
@@ -148,7 +150,7 @@ export function VideoControlButton({
       return;
     }
 
-    video.pause();
+    onPlaybackChange(false);
     setControlState({
       control: "pause",
       isVisible: true,
