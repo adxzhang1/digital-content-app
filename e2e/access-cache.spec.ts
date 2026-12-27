@@ -64,7 +64,10 @@ async function createFixture(page: Page, baseURL: string) {
       case "/public/profiles/mira/posts":
         viewerState.listReads++;
         if (viewerState.denied) return send({}, viewerState.denied);
-        return viewerState.failReload ? send({}, 503) : send({ posts: [summary] });
+        return viewerState.failReload ? send({}, 503) : send({ posts: [
+          summary,
+          ...(viewerState.mixed ? [{ ...summary, postId: "crew", visibility: "FOLLOWERS" }] : []),
+        ] });
       case "/discover":
       case "/feed":
         if (url.pathname === "/discover") viewerState.publicReads++;
@@ -190,6 +193,30 @@ for (const follows of [true, false]) {
     expect(fixture.detailReads).toBe(1);
   });
 }
+
+test("a profile viewer restores authorized follower media without replaying the list", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  await page.clock.install();
+  fixture.expires = Math.floor(Date.now() / 1000) + 95;
+  fixture.mixed = true;
+  await login(page, "/profiles/mira/posts/invitation/");
+  await expect.poll(() => fixture.detailReads).toBe(1);
+  await expect(privateImage(page).first()).toBeVisible();
+  fixture.member = false;
+  fixture.expires += 3600;
+  await page.clock.fastForward(40_000);
+  await expect(page.getByRole("heading", { name: "Members only" })).toBeVisible();
+  await expect(privateImage(page)).toHaveCount(0);
+  expect(fixture.followerChecks).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect(page).toHaveURL("/profiles/mira/posts/crew/");
+  await expect(page.getByText("Independent follow")).toBeVisible();
+  await expect(privateImage(page).first()).toBeVisible();
+  await page.clock.fastForward(120_000);
+  expect(fixture.listReads).toBe(1);
+  expect(fixture.followerChecks).toBe(1);
+  expect(fixture.detailReads).toBe(2);
+});
 
 for (const denied of [401, 403]) {
   test(`a ${denied} renewal drops the private feed and neighbors until a successful retry`, async ({ page, baseURL }) => {
