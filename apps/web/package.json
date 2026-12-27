@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/preview.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit"
   },
@@ -25,6 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.0",
+    "sirv": "^3.0.2",
     "typescript": "^6.0.3"
   }
 }

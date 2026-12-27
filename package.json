@@ -17,6 +17,7 @@
     "test:web": "node --test apps/web/tests/*.test.mjs",
     "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts",
     "test:e2e": "playwright test",
+    "test:export": "ORBIT_PREVIEW=1 playwright test",
     "cdk": "npm run cdk --workspace=@digital-content/infra --",
     "deploy": "npm run deploy --workspace=@digital-content/infra --",
     "destroy": "npm run destroy --workspace=@digital-content/infra --"

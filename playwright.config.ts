@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = "http://127.0.0.1:3030";
+const preview = process.env.ORBIT_PREVIEW === "1";
+const baseURL = preview ? "http://127.0.0.1:3031" : "http://127.0.0.1:3030";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -9,8 +10,10 @@ export default defineConfig({
   timeout: 40_000,
   expect: { timeout: 8_000 },
   webServer: {
-    command: "npm run dev -w web -- --hostname 127.0.0.1 --port 3030",
+    command: preview
+      ? "PORT=3031 npm run start -w web"
+      : "npm run dev -w web -- --hostname 127.0.0.1 --port 3030",
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !preview && !process.env.CI,
   },
 });
