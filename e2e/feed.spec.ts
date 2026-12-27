@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./local-test";
+import { expect, test, type Locator, type Page } from "./local-test";
 
 const hero = {
   postId: "post_1", profileId: "p_test", caption: "A new post", mediaCount: 1,
@@ -30,6 +30,17 @@ test.beforeEach(async ({ page }) => {
   }));
 });
 
+async function expectPhoto(photos: Locator, number: number) {
+  await expect(photos).toHaveAccessibleDescription(`Photo ${number} of 3`);
+  // A stale counter can look right even when WebKit restores a different
+  // scroll offset. Verify the actual snap target reaches the visible frame.
+  await expect.poll(() => photos.evaluate((node, index) => {
+    const slide = node.children[index];
+    if (!slide || !node.clientWidth) return Infinity;
+    return Math.abs(slide.getBoundingClientRect().left - node.getBoundingClientRect().left);
+  }, number - 1)).toBeLessThanOrEqual(1);
+}
+
 test("photo sets have keyboard navigation, position feedback and a stable selection on rotation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/discover*", route => route.fulfill({
@@ -39,17 +50,51 @@ test("photo sets have keyboard navigation, position feedback and a stable select
   const photos = page.getByRole("group", { name: "Photo set" });
   await photos.focus();
   await expect(photos).toBeFocused();
-  await expect(photos).toHaveAccessibleDescription("Photo 1 of 3");
+  await expectPhoto(photos, 1);
   await page.keyboard.press("ArrowRight");
-  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await expectPhoto(photos, 2);
   await page.setViewportSize({ width: 844, height: 390 });
-  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await expectPhoto(photos, 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectPhoto(photos, 2);
   await page.keyboard.press("End");
-  await expect(photos).toHaveAccessibleDescription("Photo 3 of 3");
+  await expectPhoto(photos, 3);
   await page.keyboard.press("ArrowLeft");
-  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await expectPhoto(photos, 2);
   await page.keyboard.press("Home");
+  await expectPhoto(photos, 1);
+});
+
+test("a key on the first frame of a photo set moves to the requested image", async ({ page }) => {
+  await mockDiscovery(page);
+  // A fast return from another route can deliver input before ResizeObserver
+  // reports the first width. Don't wait for Playwright's layout stability check.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const group = document.querySelector<HTMLElement>('article [aria-label="Photo set"]');
+      if (!group || group.closest("[inert]")) return;
+      group.focus();
+      const key = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowRight" });
+      if (!group.dispatchEvent(key)) observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/?post=orbit-1");
+  const photos = page.getByRole("group", { name: "Photo set" });
+  await expectPhoto(photos, 2);
+});
+
+test("two quick next taps advance twice even during smooth photo scrolling", async ({ page }) => {
+  // Small touch screens use swipes. Tablets display the Next button.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await mockDiscovery(page);
+  await page.goto("/?post=orbit-1");
+  const photos = page.getByRole("group", { name: "Photo set" });
   await expect(photos).toHaveAccessibleDescription("Photo 1 of 3");
+  const next = page.getByRole("button", { name: "Next item", exact: true });
+  await next.tap({ timeout: 4000 });
+  await next.tap({ timeout: 4000 });
+  await expectPhoto(photos, 3);
 });
 
 test("Spotlight, Contents and Explore display the public preview of a locked post", async ({ page }) => {
