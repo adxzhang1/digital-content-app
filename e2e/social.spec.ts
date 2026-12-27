@@ -367,6 +367,8 @@ test("a comment report targets only the selected reply and preserves an unsent d
   await dialog.getByLabel("Harassment or hate").check();
   await dialog.getByRole("button", { name: "Submit report" }).tap();
   await expect(dialog.getByText("Report received")).toBeVisible();
+  await expect(dialog.getByText(/already reported this comment/)).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Safety and privacy" })).toHaveAttribute("href", "/help/?category=SAFETY");
   expect(submissions).toEqual([{ reason: "harassment" }]);
   expect(state.reported).toBe("");
   await dialog.getByRole("button", { name: "Back to comments" }).tap();
@@ -427,6 +429,57 @@ test("a locked post redacts stale counters, hearts and saves but keeps mute avai
   await actions.getByRole("button", { name: "More options" }).tap();
   await expect(page.getByRole("button", { name: "Mute @trails" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Report / })).toHaveCount(0);
+});
+
+test("a preview retry and a subsequent full post report share a private confirmation", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  const submissions: unknown[] = [];
+  let follows = false;
+  const unlocked = { ...post, visibility: "FOLLOWERS", locked: false, publicPreview: "Public diary" };
+  await page.route("**/feed", route => route.fulfill({ headers: cors, json: {
+    posts: [follows ? unlocked : { ...unlocked, locked: true, caption: "", media: [] }],
+  } }));
+  await page.route("**/subscriptions/profile/p_creator", route => {
+    if (route.request().method() === "OPTIONS") return route.fallback();
+    if (route.request().method() === "PUT") follows = true;
+    return route.fulfill({ headers: cors, json: { subscribed: follows } });
+  });
+  await page.route("**/posts/post_record/reports", route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) return route.fulfill({ headers: cors, status: 503, json: { message: "Retry submission" } });
+    return route.fulfill({ headers: cors, status: 202, json: { received: true } });
+  });
+  await login(page, "/");
+  const article = page.getByRole("article", { name: "Post by The Trails" });
+  const dialog = page.getByRole("dialog");
+  const more = article.getByRole("button", { name: "More options" });
+  const submit = dialog.getByRole("button", { name: "Submit report" });
+  await more.tap();
+  await dialog.getByRole("button", { name: "Report preview" }).tap();
+  await dialog.getByLabel("Spam or scams").check();
+  await submit.tap();
+  await expect(dialog.getByRole("alert")).toHaveText("Retry submission");
+  await expect(dialog.getByText("Report received")).toHaveCount(0);
+  await submit.tap();
+  const receipt = dialog.getByRole("status");
+  await expect(receipt).toContainText("already reported this post or its preview");
+  const confirmation = await receipt.innerText();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await article.getByRole("button", { name: "Follow", exact: true }).tap();
+  await expect(article).toContainText(post.caption);
+  await more.tap();
+  await dialog.getByRole("button", { name: "Report post" }).tap();
+  await dialog.getByLabel("Copyright or privacy concerns").check();
+  await submit.tap();
+  await expect(receipt).toHaveText(confirmation, { useInnerText: true });
+  const safety = receipt.getByRole("link", { name: "Safety and privacy" });
+  await expect(safety).toBeInViewport({ ratio: 1 });
+  await expect(safety).toHaveAttribute("href", "/help/?category=SAFETY");
+  expect(submissions).toEqual([
+    { target: "preview", reason: "spam" }, { target: "preview", reason: "spam" },
+    { target: "post", reason: "rights" },
+  ]);
 });
 
 for (const visibility of ["FOLLOWERS", "MEMBERS"]) {

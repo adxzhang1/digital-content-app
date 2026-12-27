@@ -111,7 +111,12 @@ export function ReportContent({ postId, comment, preview, back }: {
       <div className={styles.empty} role="status">
         <Check size={28} aria-hidden />
         <strong>Report received</strong>
-        <p>Thanks for helping keep the community safe.</p>
+        <p>{comment
+          ? "If you’ve already reported this comment, we keep your first report."
+          : "If you’ve already reported this post or its preview, we keep your first report."}</p>
+        <p>For a different concern, include the post link in a{" "}
+          <a href="/help/?category=SAFETY">Safety and privacy</a> request.
+        </p>
         {returnToThread}
       </div>
     );

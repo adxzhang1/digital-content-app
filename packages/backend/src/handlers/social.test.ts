@@ -19,10 +19,10 @@ Object.assign(process.env, {
 });
 
 const { handler } = await import("./social.js");
-const event = (routeKey: string, body?: unknown, profileId = "reader") => ({
+const event = (routeKey: string, body?: unknown, profileId = "reader", userId = "viewer") => ({
   requestContext: {
     http: { method: routeKey.split(" ")[0] },
-    authorizer: { lambda: { firebaseUid: "uid", userId: "viewer", profileId } }
+    authorizer: { lambda: { firebaseUid: "uid", userId, profileId } }
   },
   routeKey,
   pathParameters: { postId: "abc", commentId: "xyz" },
@@ -223,6 +223,46 @@ test("post targets require real access even with a preview, and legacy clients d
   assert.equal((await send()).statusCode, 202);
   assert.equal(checks, 2);
   assert.deepEqual(targets, ["preview", "post", "preview"]);
+});
+
+test("retries and preview-to-post reports never reveal earlier reports or decisions", async t => {
+  const open = new Map<string, unknown>();
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.deepEqual(command.input.Key, { PK: "POST#abc", SK: "METADATA" });
+      return { Item: { ...post, visibility: "FOLLOWERS", publicPreview: "A public line" } };
+    }
+    if (command instanceof BatchGetCommand) {
+      return { Responses: { subscriptions: [{ PK: "USER#viewer", SK: "SUBSCRIPTION#creator", status: "ACTIVE" }] } };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const put = command.input.TransactItems![2].Put!;
+    assert.equal(put.ConditionExpression, "attribute_not_exists(PK)");
+    const { SK, target, reason } = put.Item!;
+    if (open.has(SK)) {
+      throw new TransactionCanceledException({
+        $metadata: {}, message: "duplicate", CancellationReasons: [{}, {}, { Code: "ConditionalCheckFailed" }]
+      });
+    }
+    open.set(SK, { target, reason });
+    return {};
+  });
+  const send = (target: string, reason: string, userId = "viewer") =>
+    handler(event("POST /posts/{postId}/reports", { target, reason }, "reader", userId));
+
+  const receipt = await send("preview", "spam");
+  assert.equal(receipt.statusCode, 202);
+  assert.deepEqual(JSON.parse(receipt.body!), { received: true });
+  assert.deepEqual(await send("preview", "spam"), receipt);
+  assert.deepEqual(await send("post", "rights"), receipt);
+  assert.deepEqual(await send("preview", "unsafe", "another"), receipt);
+  assert.deepEqual(open.get("POST#abc#USER#viewer"), { target: "preview", reason: "spam" });
+  assert.deepEqual(open.get("POST#abc#USER#another"), { target: "preview", reason: "unsafe" });
+  // A dismissal removes the first open item. Neither the reply nor its
+  // headers may tell the reporter whether a review has already happened.
+  open.delete("POST#abc#USER#viewer");
+  assert.deepEqual(await send("post", "rights"), receipt);
+  assert.deepEqual(open.get("POST#abc#USER#viewer"), { target: "post", reason: "rights" });
 });
 
 test("a locked preview authorizes only a preview report and never an activity event", async t => {

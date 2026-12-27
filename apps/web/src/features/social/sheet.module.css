@@ -167,6 +167,12 @@
 }
 
 .comments:has(.empty) { align-content: safe center; }
+.empty p a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
 .empty svg {
   box-sizing: content-box;
   padding: 15px;
