@@ -1,4 +1,32 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+test.use({ hasTouch: true });
+
+async function bounds(locator: Locator) {
+  await expect(locator).toBeVisible();
+  return (await locator.boundingBox())!;
+}
+
+async function checkLayout(page: Page, home: boolean) {
+  for (const [width, height] of [[1280, 800], [390, 844], [320, 568], [568, 320], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    const track = await bounds(page.getByRole("slider", { name: "Seek video" }));
+    const actions = await bounds(page.getByRole("group", { name: "Post actions" }));
+    const text = page.getByText("Playback test", { exact: true });
+    const caption = await bounds(text);
+    const status = await bounds(page.getByRole("button", { name: "Unmute video" }).locator(".."));
+    const fit = await bounds(page.getByRole("button", { name: home ? "Fit to frame" : "Fill screen" }));
+    expect(status.x + status.width).toBeLessThan(fit.x);
+    expect(track.x).toBeGreaterThanOrEqual(0);
+    expect(track.x + track.width).toBeLessThanOrEqual(width);
+    expect(track.y + track.height).toBeLessThanOrEqual(height);
+    for (const other of [actions, caption]) {
+      const separate = track.y >= other.y + other.height || track.y + track.height <= other.y ||
+        track.x + track.width <= other.x || track.x >= other.x + other.width;
+      expect(separate, `Track clear of text and actions at ${width}×${height}`).toBe(true);
+    }
+  }
+}
 
 // Record a short, silent fragmented MP4 locally. No fixture downloads, signing
 // keys, storage requests or transcoding jobs are needed to exercise hls.js.
@@ -68,6 +96,10 @@ test("video playback requests signed HLS resources and supports sound and transp
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     const headers = { "Access-Control-Allow-Origin": "*" };
+    if (url.pathname === "/discover") {
+      const profile = { profileId: "creator", username: "mira", displayName: "Mira Chen" };
+      return route.fulfill({ json: { posts: [{ ...detail, profile }] }, headers });
+    }
     if (url.pathname === "/public/profiles/mira/posts") {
       return route.fulfill({ json: { posts: [post] }, headers });
     }
@@ -106,9 +138,50 @@ test("video playback requests signed HLS resources and supports sound and transp
 
   await page.getByRole("button", { name: "Unmute video" }).click();
   await expect(player).toHaveJSProperty("muted", false);
-  const toggle = page.getByRole("button", { name: "Play or pause video" });
-  await toggle.click();
+  await page.getByRole("button", { name: "Mute video", exact: true }).click();
+  await expect(player).toHaveJSProperty("muted", true);
+  const play = page.getByRole("button", { name: "Play video", exact: true });
+  const pause = page.getByRole("button", { name: "Pause video", exact: true });
+  await pause.click();
   await expect(player).toHaveJSProperty("paused", true);
-  await toggle.click();
+  const seek = page.getByRole("slider", { name: "Seek video" });
+  const position = () => player.evaluate((element: HTMLVideoElement) => element.currentTime / element.duration);
+  await seek.press("Home");
+  await expect.poll(position).toBeCloseTo(0);
+  await seek.press("ArrowRight");
+  await expect.poll(position).toBeCloseTo(.1);
+  const bar = await bounds(seek);
+  await page.mouse.move(bar.x + bar.width * .1, bar.y + bar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width * .6, bar.y + bar.height / 2, { steps: 8 });
+  await expect(seek).toHaveAttribute("aria-valuetext", /^0:01 of 0:0[2-3]/);
+  expect(await position()).toBeCloseTo(.1);
+  await page.mouse.up();
+  await expect.poll(position).toBeCloseTo(.6, 1);
+  await expect(player).toHaveJSProperty("paused", true);
+  await play.click();
+  await expect(player).toHaveJSProperty("paused", false);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(player).toHaveJSProperty("paused", true);
+  await checkLayout(page, false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobile = await bounds(seek);
+  await page.touchscreen.tap(mobile.x + mobile.width / 4, mobile.y + mobile.height / 2);
+  await expect.poll(position).toBeCloseTo(.25, 1);
+  const touch = await page.context().newCDPSession(page);
+  const touchPoints = (ratio: number) => [{ x: mobile.x + mobile.width * ratio, y: mobile.y + mobile.height / 2 }];
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: touchPoints(.2) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: touchPoints(.8) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
+  await expect.poll(position).toBeCloseTo(.8, 1);
+  await expect(player).toHaveJSProperty("paused", true);
+
+  await page.goto("/?post=video");
+  await expect(seek).toBeVisible();
+  await expect(play).toBeVisible();
+  await expect(player).toHaveJSProperty("paused", true);
+  await checkLayout(page, true);
+  await play.click();
   await expect(player).toHaveJSProperty("paused", false);
 });

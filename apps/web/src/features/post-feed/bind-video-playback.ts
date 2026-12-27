@@ -46,7 +46,13 @@ export function bindVideoPlayback(
   video: HTMLVideoElement,
   { signal, resume, onDimensions, onReady }: PlaybackOptions,
 ) {
-  const intent = bindPlaybackIntent(video, signal, !resume?.paused);
+  const motion = video.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)");
+  // Renewing a URL must preserve a user's explicit play or pause, including
+  // when they opted into playing a clip with reduced motion enabled.
+  const intent = bindPlaybackIntent(video, signal, resume ? !resume.paused : !motion?.matches);
+  motion?.addEventListener("change", event => {
+    if (event.matches) void intent.setPlaying(false);
+  }, { signal });
 
   function updateDimensions() {
     if (video.videoHeight) {

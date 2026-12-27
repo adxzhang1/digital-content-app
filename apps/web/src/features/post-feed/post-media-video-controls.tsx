@@ -1,199 +1,198 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Volume2, VolumeX } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { LoaderCircle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import styles from "./post-feed.module.css";
-import type { RefObject } from "react";
 
 export type VideoDimensions = {
   height: number;
   width: number | null;
 };
 
-function formatVideoTime(time: number) {
-  if (!Number.isFinite(time) || time < 0) {
-    return "0:00";
-  }
+type VideoRef = RefObject<HTMLVideoElement | null>;
 
-  const totalSeconds = Math.floor(time);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+function paintSeek(input: HTMLInputElement) {
+  input.style.setProperty("--progress", `${input.valueAsNumber / Number(input.max) * 100}%`);
 }
 
-function formatVideoDimensions(dimensions: VideoDimensions) {
-  if (dimensions.width) {
-    return `${dimensions.width}x${dimensions.height}`;
-  }
+// On a short loop, timeupdate alone can move the thumb a quarter of the
+// screen at once. Follow decoded frames without re-rendering React per frame.
+function useSeekBar(videoRef: VideoRef, duration: number, playing: boolean, dragging: boolean) {
+  const ref = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const video = videoRef.current;
+    const input = ref.current;
+    if (!video || !input || !duration || dragging) return;
 
-  return `${dimensions.height}p`;
+    const paint = () => {
+      input.valueAsNumber = video.currentTime;
+      paintSeek(input);
+    };
+    paint();
+    if (playing && video.requestVideoFrameCallback && duration < 120) {
+      const render = () => {
+        paint();
+        frame = video.requestVideoFrameCallback(render);
+      };
+      let frame = video.requestVideoFrameCallback(render);
+      return () => video.cancelVideoFrameCallback(frame);
+    }
+    video.addEventListener("timeupdate", paint);
+    return () => video.removeEventListener("timeupdate", paint);
+  }, [videoRef, duration, playing, dragging]);
+  return ref;
 }
 
-function VideoPlaybackInfo({
-  videoDimensions,
-  videoRef,
-}: {
-  videoDimensions: VideoDimensions | null;
-  videoRef: RefObject<HTMLVideoElement | null>;
-}) {
-  const [videoTime, setVideoTime] = useState({
-    currentTime: 0,
-    duration: 0,
+function formatTime(time: number) {
+  const seconds = Math.floor(time);
+  const minutes = Math.floor(seconds / 60);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const prefix = minutes < 60 ? String(minutes) : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
+  return `${prefix}:${pad(seconds % 60)}`;
+}
+
+// Reflect actual media state, including blocked autoplay, Safari suspending
+// playback and controls changed by the operating system.
+function useVideoState(videoRef: VideoRef) {
+  const [state, setState] = useState({
+    muted: true, paused: true, buffering: false, time: 0, duration: 0,
   });
-
   useEffect(() => {
     const video = videoRef.current;
+    if (!video) return;
 
-    if (!video) {
-      return;
-    }
-
-    const updateVideoTime = () => {
-      setVideoTime((currentTime) => {
-        if (
-          currentTime.currentTime === video.currentTime &&
-          currentTime.duration === video.duration
-        ) {
-          return currentTime;
-        }
-
-        return {
-          currentTime: video.currentTime,
-          duration: video.duration,
-        };
+    const events = new AbortController();
+    const update = () => {
+      setState({
+        muted: video.muted,
+        paused: video.paused,
+        buffering: !video.paused && video.readyState < video.HAVE_FUTURE_DATA,
+        time: video.currentTime,
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
       });
     };
-
-    updateVideoTime();
-    video.addEventListener("durationchange", updateVideoTime);
-    video.addEventListener("loadedmetadata", updateVideoTime);
-    video.addEventListener("timeupdate", updateVideoTime);
-
-    return () => {
-      video.removeEventListener("durationchange", updateVideoTime);
-      video.removeEventListener("loadedmetadata", updateVideoTime);
-      video.removeEventListener("timeupdate", updateVideoTime);
-    };
+    update();
+    for (const name of [
+      "play", "pause", "playing", "canplay", "waiting", "volumechange",
+      "loadedmetadata", "durationchange", "timeupdate", "seeking", "seeked", "emptied",
+    ]) video.addEventListener(name, update, { signal: events.signal });
+    return () => events.abort();
   }, [videoRef]);
 
-  return (
-    <span className={styles.videoTimestamp}>
-      <span>
-        {formatVideoTime(videoTime.currentTime)}
-        {Number.isFinite(videoTime.duration) && videoTime.duration > 0
-          ? ` / ${formatVideoTime(videoTime.duration)}`
-          : ""}
-      </span>
-      {videoDimensions ? (
-        <span className={styles.videoQuality}>
-          {formatVideoDimensions(videoDimensions)}
-        </span>
-      ) : null}
-    </span>
-  );
+  return state;
 }
 
-export function VideoControlButton({
+export function VideoControls({
   onPlaybackChange,
   videoDimensions,
   videoRef,
 }: {
   onPlaybackChange: (playing: boolean) => void;
   videoDimensions: VideoDimensions | null;
-  videoRef: RefObject<HTMLVideoElement | null>;
+  videoRef: VideoRef;
 }) {
-  const subscribe = useCallback((notify: () => void) => {
+  const { muted, paused, buffering, time, duration } = useVideoState(videoRef);
+  const [preview, setPreview] = useState<number | null>(null);
+  const seekBar = useSeekBar(videoRef, duration, !paused, preview !== null);
+  const position = Math.min(preview ?? time, duration);
+  const current = formatTime(position);
+  const total = formatTime(Math.max(1, Math.round(duration)));
+
+  function seek(value: number) {
     const video = videoRef.current;
-    video?.addEventListener("volumechange", notify);
-    return () => video?.removeEventListener("volumechange", notify);
-  }, [videoRef]);
-  const muted = useSyncExternalStore(subscribe, () => videoRef.current?.muted ?? true, () => true);
-
-  const [controlState, setControlState] = useState<{
-    control: "pause" | "play";
-    isVisible: boolean;
-  }>({
-    control: "pause",
-    isVisible: false,
-  });
-
-  // Hide the transient play/pause icon after user interaction.
-  useEffect(() => {
-    if (!controlState.isVisible) {
-      return;
+    if (video && Number.isFinite(video.duration)) {
+      video.currentTime = Math.max(0, Math.min(video.duration, value));
     }
+  }
 
-    const timeoutId = window.setTimeout(() => {
-      setControlState((currentState) => ({
-        ...currentState,
-        isVisible: false,
-      }));
-    }, 650);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [controlState.isVisible, controlState.control]);
-
-  function toggleVideoPlayback() {
-    const video = videoRef.current;
-
-    if (!video) {
-      return;
-    }
-
-    if (video.paused) {
-      onPlaybackChange(true);
-      setControlState({
-        control: "play",
-        isVisible: true,
-      });
-      return;
-    }
-
-    onPlaybackChange(false);
-    setControlState({
-      control: "pause",
-      isVisible: true,
-    });
+  // Start a drag anywhere along the track, even on browsers that only
+  // let a native touch drag begin directly on the thumb.
+  function scrub(event: PointerEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const { left, width } = input.getBoundingClientRect();
+    input.valueAsNumber = Math.min(1, Math.max(0, (event.clientX - left) / width)) * duration;
+    paintSeek(input);
+    setPreview(input.valueAsNumber);
   }
 
   return (
     <>
       <button
-        type="button"
-        className={styles.soundButton}
-        aria-label={muted ? "Unmute video" : "Mute video"}
-        onClick={() => {
-          const video = videoRef.current;
-          if (video) video.muted = !video.muted;
-        }}
-      >
-        {muted ? <VolumeX size={20} aria-hidden /> : <Volume2 size={20} aria-hidden />}
-      </button>
-      <button
-        aria-label="Play or pause video"
+        aria-label={paused ? "Play video" : "Pause video"}
+        aria-busy={buffering}
         className={styles.videoOverlay}
-        onClick={toggleVideoPlayback}
+        onClick={() => onPlaybackChange(paused)}
         type="button"
       >
-        <span
-          className={`${styles.videoControlIcon} ${
-            controlState.isVisible ? styles.videoControlIconVisible : ""
-          }`}
-        >
-          <span
-            className={
-              controlState.control === "play"
-                ? styles.videoPlayIcon
-                : styles.videoPauseIcon
-            }
-          />
+        <span className={styles.videoControlIcon} data-visible={paused && !!videoDimensions}>
+          {buffering ? <LoaderCircle aria-hidden className={styles.buffering} /> :
+            paused ? <Play fill="currentColor" aria-hidden /> : <Pause fill="currentColor" aria-hidden />}
         </span>
-        <VideoPlaybackInfo
-          videoDimensions={videoDimensions}
-          videoRef={videoRef}
-        />
       </button>
+
+      <div className={styles.videoStatus}>
+        <button
+          type="button"
+          className={styles.soundButton}
+          aria-label={muted ? "Unmute video" : "Mute video"}
+          onClick={() => {
+            const video = videoRef.current;
+            if (video) video.muted = !video.muted;
+          }}
+        >
+          {muted ? <VolumeX size={18} aria-hidden /> : <Volume2 size={18} aria-hidden />}
+        </button>
+        {duration > 0 && (
+          <span
+            aria-hidden
+            className={styles.videoTimestamp}
+            title={videoDimensions?.width ? `${videoDimensions.width} × ${videoDimensions.height}` : undefined}
+          >
+            {current}
+            <span> / {total}</span>
+          </span>
+        )}
+      </div>
+
+      {duration > 0 && (
+        <input
+          className={styles.videoSeek}
+          type="range"
+          aria-label="Seek video"
+          aria-valuetext={`${current} of ${total}`}
+          min={0}
+          max={duration}
+          step="any"
+          defaultValue={0}
+          ref={seekBar}
+          // Keep dragging local so moving across a long video only requests
+          // the destination segment. Keyboard and screen reader changes apply immediately.
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            scrub(event);
+          }}
+          onInput={event => {
+            paintSeek(event.currentTarget);
+            if (preview === null) seek(event.currentTarget.valueAsNumber);
+          }}
+          onPointerMove={event => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) scrub(event);
+          }}
+          onPointerUp={event => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            seek(event.currentTarget.valueAsNumber);
+            setPreview(null);
+          }}
+          onLostPointerCapture={() => setPreview(null)}
+          onKeyDown={event => {
+            const forward = event.key === "ArrowRight" || event.key === "ArrowUp";
+            if (!forward && event.key !== "ArrowLeft" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            const start = videoRef.current?.currentTime ?? position;
+            seek(start + (forward ? 1 : -1) * Math.min(5, duration / 10));
+          }}
+        />
+      )}
     </>
   );
 }

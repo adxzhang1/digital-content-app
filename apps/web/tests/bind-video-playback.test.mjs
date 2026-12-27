@@ -97,6 +97,28 @@ test("renewing a paused source restores the frame without autoplay", () => {
   assert.deepEqual(calls, ["dimensions", "ready"]);
 });
 
+test("reduced motion opts out of autoplay, but an explicit play survives URL renewal", async () => {
+  const { bind, calls, fire, video } = player();
+  const preference = Object.assign(new EventTarget(), { matches: true });
+  video.ownerDocument.defaultView = Object.assign(new EventTarget(), {
+    matchMedia: () => preference,
+  });
+  const first = bind();
+  fire("loadedmetadata");
+  fire("loadeddata");
+  assert.deepEqual(calls, ["dimensions", "ready"]);
+  await first.playback.setPlaying(true);
+  first.abort();
+  const renewed = bind({ paused: false, time: 8 });
+  fire("loadedmetadata");
+  assert.equal(video.currentTime, 8);
+  assert.equal(renewed.playback.wantsPlayback, true);
+  assert.deepEqual(calls.slice(-4), ["play", "pause", "dimensions", "play"]);
+  preference.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+  assert.equal(renewed.playback.wantsPlayback, false);
+  assert.deepEqual(calls.slice(-2), ["play", "pause"]);
+});
+
 test("the first frame is reported once even when playback restarts", () => {
   const { bind, calls, fire } = player();
   bind();

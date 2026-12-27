@@ -80,84 +80,154 @@
 }
 
 .videoControlIcon {
-  align-items: center;
-  background: rgba(0, 0, 0, 0.36);
-  border-radius: 999px;
-  color: #ffffff;
-  display: flex;
-  height: 74px;
-  justify-content: center;
-  opacity: 0;
+  display: grid;
+  place-items: center;
+  color: white;
+  width: clamp(50px, 8dvh, 68px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #ffffff25;
+  background: #0b0b107a;
+  backdrop-filter: blur(14px);
   pointer-events: none;
-  transform: scale(0.92);
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease;
-  width: 74px;
+  opacity: 0;
+  transition: opacity 160ms ease;
 }
 
-.videoControlIconVisible {
+.videoControlIcon svg {
+  width: 43%;
+  height: 43%;
+}
+
+.videoControlIcon[data-visible="true"],
+.videoOverlay:focus-visible .videoControlIcon {
   opacity: 1;
-  transform: scale(1);
+}
+
+.videoOverlay:focus-visible {
+  outline: 0;
+}
+
+.videoOverlay:focus-visible .videoControlIcon {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+
+.videoOverlay[aria-busy="true"] .videoControlIcon {
+  opacity: 1;
+  transition-delay: 350ms;
+}
+
+.buffering {
+  animation: mediaWait 900ms linear infinite;
+}
+
+.videoStatus {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  top: var(--player-top, 18px);
+  left: var(--player-left, 18px);
+  z-index: 3;
+  border: 1px solid #ffffff25;
+  border-radius: 24px;
+  background: #0b0b1094;
+  backdrop-filter: blur(15px);
+  color: white;
+  height: 36px;
+}
+
+.soundButton {
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  pointer-events: auto;
 }
 
 .videoTimestamp {
-  align-items: center;
-  background: rgba(0, 0, 0, 0.48);
-  border-radius: 999px;
-  top: calc(9px + var(--player-top, 14px));
-  color: #ffffff;
-  display: flex;
-  font-size: 0.78rem;
-  font-weight: 700;
-  gap: 8px;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  padding: 7px 10px;
-  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  font-size: .75rem;
+  font-weight: 650;
+  white-space: nowrap;
+  line-height: 1.1;
+  border-left: 1px solid #ffffff42;
+  padding: 0 12px 0 9px;
+}
+
+.videoTimestamp span {
+  color: #ffffffc7;
+  font-weight: 500;
+}
+
+/* Leave the native range semantics intact, with a larger hit area around
+   the progress line. Both the post viewer and home feed reserve this strip. */
+.videoSeek {
+  --track: linear-gradient(to right, var(--accent) var(--progress), #ffffff75 var(--progress));
+  --track-height: 3px;
+  --thumb: 11px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
   position: absolute;
-  left: calc(50px + var(--player-left, 14px));
+  z-index: 3;
+  bottom: 0;
+  left: 18px;
+  width: calc(100% - 36px);
+  height: 32px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 12px;
+  outline-offset: -2px;
 }
 
-.videoQuality {
-  border-left: 1px solid rgba(255, 255, 255, 0.32);
-  padding-left: 8px;
+.videoSeek:is(:active, :focus-visible) {
+  --track-height: 5px;
+  --thumb: 16px;
 }
 
-.videoPlayIcon {
-  border-bottom: 17px solid transparent;
-  border-left: 26px solid currentColor;
-  border-top: 17px solid transparent;
-  display: block;
-  height: 0;
-  margin-left: 6px;
-  width: 0;
+.videoSeek::-webkit-slider-runnable-track {
+  background: var(--track);
+  height: var(--track-height);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px #0005;
 }
 
-.videoPauseIcon {
-  display: block;
-  height: 34px;
-  position: relative;
-  width: 28px;
+.videoSeek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  margin-top: calc((var(--track-height) - var(--thumb)) / 2);
+  border-radius: 50%;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: white;
+  box-shadow: 0 1px 5px #0008;
 }
 
-.videoPauseIcon::before,
-.videoPauseIcon::after {
-  background: currentColor;
-  border-radius: 2px;
-  content: "";
-  height: 100%;
-  position: absolute;
-  top: 0;
-  width: 9px;
+.videoSeek::-moz-range-track {
+  background: var(--track);
+  height: var(--track-height);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px #0005;
 }
 
-.videoPauseIcon::before {
-  left: 0;
+.videoSeek::-moz-range-thumb {
+  border: 0;
+  border-radius: 50%;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: white;
+  box-shadow: 0 1px 5px #0008;
 }
 
-.videoPauseIcon::after {
-  right: 0;
+@media (forced-colors: active) {
+  .videoSeek {
+    appearance: auto;
+  }
 }
 
 .mediaStage:has(video.mediaElement:not(.videoHiddenUntilReady)) > .mediaLoading,
@@ -213,7 +283,6 @@ video.mediaElement {
   z-index: 2;
 }
 
-.soundButton,
 .fitButton,
 .closeButton,
 .postMenuButton {
@@ -228,18 +297,25 @@ video.mediaElement {
   cursor: pointer;
 }
 
-.soundButton {
-  position: absolute;
-  pointer-events: auto;
-  z-index: 3;
-  top: var(--player-top, 14px);
-  left: var(--player-left, 14px);
-}
-
 .viewer {
   --player-top: max(16px, env(safe-area-inset-top));
   --player-left: max(16px, env(safe-area-inset-left));
   --player-right: max(16px, env(safe-area-inset-right));
+}
+
+.viewer .videoStatus {
+  height: 44px;
+}
+
+.viewer .videoSeek {
+  left: var(--player-left);
+  width: calc(100% - var(--player-left) - var(--player-right));
+  bottom: env(safe-area-inset-bottom);
+  height: 44px;
+}
+
+.feedItem:has(.videoHost) :is(.postContent, .postActions) {
+  bottom: calc(48px + env(safe-area-inset-bottom));
 }
 
 .closeButton {
@@ -400,16 +476,44 @@ video.mediaElement {
     right: max(8px, env(safe-area-inset-right));
   }
 
-  .videoQuality {
+  .videoStatus {
+    left: var(--player-left, 12px);
+  }
+
+  .videoSeek {
+    height: 29px;
+    left: 14px;
+    width: calc(100% - 80px - env(safe-area-inset-right));
+  }
+}
+
+@media (max-width: 359px) {
+  .feedItem:has(.postMenu) .videoTimestamp span {
     display: none;
   }
 }
 
-@media (max-width: 375px) {
-  .viewer .videoTimestamp {
-    left: var(--player-left);
-    top: calc(var(--player-top) + 50px);
+/* In a short feed card, keep the centered play affordance above the author. */
+@media (max-height: 565px) {
+  .videoOverlay { padding-bottom: 16dvh; }
+}
+
+@media (max-height: 470px) {
+  .videoSeek { height: 22px; }
+}
+
+@media (min-width: 540px) and (max-width: 1020px) and (max-height: 500px) {
+  .videoStatus {
+    left: var(--player-left, 7px);
   }
+
+  .videoSeek {
+    left: 12px;
+    width: calc(100% - 24px);
+    height: 32px;
+  }
+
+  .videoOverlay { padding-bottom: 0; }
 }
 
 @media (orientation: landscape) and (max-height: 480px) {
@@ -417,6 +521,17 @@ video.mediaElement {
     bottom: max(12px, env(safe-area-inset-bottom));
     max-height: calc(100dvh - 92px);
     overflow-y: auto;
+  }
+
+  .viewer .videoOverlay { padding-bottom: 12dvh; }
+
+  .viewer .videoSeek {
+    width: calc(100% - var(--player-left) - var(--player-right) - 72px);
+  }
+
+  .feedItem:has(.videoHost) .postActions {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 64px - var(--player-top) - env(safe-area-inset-bottom));
   }
 
   .postContent {

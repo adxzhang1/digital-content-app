@@ -17,10 +17,7 @@ import type HlsPlayer from "hls.js";
 import { bindVideoPlayback } from "./bind-video-playback";
 import { createPlaybackLoader, playbackResource } from "./hls-authorization";
 import styles from "./post-feed.module.css";
-import {
-  VideoControlButton,
-  type VideoDimensions,
-} from "./post-media-video-controls";
+import { VideoControls, type VideoDimensions } from "./post-media-video-controls";
 import type { ReactNode } from "react";
 
 export type ActiveVideo = {
@@ -266,10 +263,14 @@ const VideoManager = memo(function VideoManager({
         ? createPortal(
             playbackError ? (
               <p className={styles.videoError} role="alert">{playbackError}</p>
-            ) : (
-              <VideoControlButton videoDimensions={videoDimensions} videoRef={videoRef}
-                onPlaybackChange={playing => void intentRef.current?.setPlaying(playing).catch(() => {})} />
-            ),
+            ) : engine ? (
+              <VideoControls
+                key={playerKey}
+                videoDimensions={videoDimensions}
+                videoRef={videoRef}
+                onPlaybackChange={playing => void intentRef.current?.setPlaying(playing).catch(() => {})}
+              />
+            ) : null,
             activeHost,
           )
         : null}
