@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Play, Search, X } from "lucide-react";
+import { KeyboardGuide } from "@/app/keyboard-guide";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
@@ -13,8 +14,7 @@ import { collections, creatorUrl, matches, originals, uniqueCreators, type Creat
 import { postLink } from "@/features/social/editorial";
 import styles from "./explore.module.css";
 
-// Order the opening spread of the house collection. Newly published creator
-// work stays ahead of it in the same order returned by the feed.
+// Order the opening spread of the house collection after the first live page.
 const opening = ["orbit-7", "orbit-6", "orbit-12"];
 const gallery = [
   ...opening.flatMap(id => originals.filter(post => post.postId === id)),
@@ -91,7 +91,6 @@ const topics = [...new Set(collections.map(c => c.topic))];
 function Directory({ initial, focus, topic, people }: {
   initial: string; focus: boolean; topic: string; people: boolean;
 }) {
-  const { feed, posts, waiting } = useFeed({ grid: true });
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -109,8 +108,9 @@ function Directory({ initial, focus, topic, people }: {
   const username = search.trim().toLowerCase().replace(/^@/, "");
   const remote = useCreatorSearch(topic ? "" : search);
   const feature = !topic && !username && !people;
-  const filtered = feature && posts.length
-    ? [...posts.filter(post => !post.postId.startsWith("orbit-")), ...gallery]
+  const { feed, posts, waiting } = useFeed({ gallery: feature ? gallery : originals });
+  const filtered = feature
+    ? posts
     : posts.filter(post => (!topic || post.profile.topic === topic) && matches(post, search));
   const found = new Set(remote.creators.map(creator => creator.profileId));
   const creators = uniqueCreators([
@@ -133,6 +133,7 @@ function Directory({ initial, focus, topic, people }: {
 
   return (
     <main className={styles.page}>
+      <KeyboardGuide />
       <header className={styles.heading}>
         <h1>Explore<svg className={styles.burst} viewBox="0 0 48 48" aria-hidden>
           {[0, 30, 60, 90, 120, 150].map(angle => (

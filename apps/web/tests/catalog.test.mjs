@@ -29,6 +29,18 @@ test("feed consistently merges live and local pages with a pinned share target",
   assert.deepEqual(orderedFeed(live, [], "missing"), [live[2], live[1]]);
 });
 
+test("later pages append after the gallery, keeping positions even with repeated posts", () => {
+  const page = [{ postId: "a" }, { postId: "b" }];
+  const latest = { ...page[0], locked: true };
+  const next = { postId: "c" };
+  const gallery = originals.slice(0, 2);
+  assert.deepEqual(orderedFeed([...page, latest, next], gallery, null, page.length),
+    [latest, page[1], ...gallery, next]);
+  assert.deepEqual(orderedFeed([next], gallery, null, 0), [...gallery, next]);
+  assert.deepEqual(orderedFeed([...page, next], gallery, gallery[1].postId, page.length),
+    [gallery[1], ...page, gallery[0], next]);
+});
+
 test("explore matches a handle, location, category or caption", () => {
   for (const query of ["@MiaReyes", "Los Angeles", "Photo", "daylight"]) {
     assert.ok(matches(originals[0], query));

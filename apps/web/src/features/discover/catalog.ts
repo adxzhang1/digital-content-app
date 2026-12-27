@@ -81,11 +81,14 @@ export function matches(post: FeedPost, search: string) {
     .some(value => value?.toLowerCase().includes(search.trim().replace(/^@/, "").toLowerCase()));
 }
 
-export function orderedFeed(posts: FeedPost[], extras: FeedPost[], firstId?: string | null) {
-  const byId = new Map([...extras, ...posts].map(post => [post.postId, post]));
+// Anchor a gallery to a page boundary. When another page arrives, the first
+// occurrence keeps its position and the most recent result supplies its data.
+export function orderedFeed(posts: FeedPost[], extras: FeedPost[], firstId?: string | null, galleryStart = posts.length) {
+  const byId = new Map<string, FeedPost>();
+  for (const post of posts.slice(0, galleryStart)) byId.set(post.postId, post);
+  for (const post of extras) if (!byId.has(post.postId)) byId.set(post.postId, post);
+  for (const post of posts.slice(galleryStart)) byId.set(post.postId, post);
   const pinned = firstId && byId.get(firstId);
   if (pinned) byId.delete(pinned.postId);
-  const ordered = [...new Set([...posts, ...extras].map(post => post.postId))]
-    .flatMap(id => byId.get(id) ?? []);
-  return pinned ? [pinned, ...ordered] : ordered;
+  return pinned ? [pinned, ...byId.values()] : [...byId.values()];
 }

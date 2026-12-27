@@ -29,8 +29,8 @@ async function fetchPage(following: boolean, signedIn: boolean, cursor: string, 
   return page;
 }
 
-export function useFeed(options: { following?: boolean; firstId?: string | null; grid?: boolean; orbit?: Orbit } = {}) {
-  const { following = false, firstId, grid, orbit } = options;
+export function useFeed(options: { following?: boolean; firstId?: string | null; gallery?: FeedPost[]; orbit?: Orbit } = {}) {
+  const { following = false, firstId, gallery, orbit } = options;
   const { session, account } = useAuth();
   const local = useEditorial(account?.userId);
   const { muted } = useMutedCreators(account?.userId);
@@ -45,22 +45,27 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
     staleTime: 30_000,
   });
   const ordered = useMemo(() => {
-    const extras = orbit
-      ? originals.filter(post => orbit.profileIds.includes(post.profileId))
-      : following ? originals.filter(item => local.collection[item.profileId]?.saved) : originals;
-    const live = feed.data?.pages.flatMap(page => page.posts) ?? [];
     // A snap scroller preserves its current DOM target on insertion. Mount
     // the timeline in final order, so an arriving live page opens at the top.
     if ((waiting || feed.isLoading) && !firstId) return [];
-    // Avoid inserting later pages above a gallery that the viewer has
-    // started reading. Pinned share links still open immediately.
-    return orderedFeed(live, !grid && feed.hasNextPage ? extras.filter(p => p.postId === firstId) : extras, firstId);
-  }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, grid, local.collection, orbit]);
+    const pages = feed.data?.pages ?? [];
+    const live = pages.flatMap(page => page.posts);
+    // Spotlight prioritizes the live archive. In a curated or followed feed,
+    // selected Originals belong on page one, even if no live posts survived
+    // access checks. Explore also keeps its gallery ahead of later pages.
+    if (!gallery && !orbit && !following) {
+      return orderedFeed(live, feed.hasNextPage ? originals.filter(p => p.postId === firstId) : originals, firstId);
+    }
+    const extras = gallery ?? originals.filter(post => orbit
+      ? orbit.profileIds.includes(post.profileId)
+      : local.collection[post.profileId]?.saved);
+    return orderedFeed(live, extras, firstId, pages[0]?.posts.length ?? 0);
+  }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, gallery, local.collection, orbit]);
   // Spotlight and Following are recommendations. An explicit link or
   // hand-picked collection can still open a muted creator's work.
   const posts = useMemo(() => {
-    if (grid || orbit || !muted.size) return ordered;
+    if (gallery || orbit || !muted.size) return ordered;
     return ordered.filter(post => post.postId === firstId || !muted.has(post.profileId));
-  }, [ordered, muted, firstId, grid, orbit]);
+  }, [ordered, muted, firstId, gallery, orbit]);
   return { feed, posts, hidden: posts.length < ordered.length, waiting: waiting || feed.isLoading };
 }
