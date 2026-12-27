@@ -1,0 +1,176 @@
+import { expect, test, type Page } from "@playwright/test";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+async function services(page: Page, baseURL?: string) {
+  if (!baseURL) throw new Error("Set the Playwright baseURL to a local web server.");
+  const origin = new URL(baseURL).origin;
+  const state = {
+    verified: true,
+    sent: 0,
+    refreshed: 0,
+    uploaded: 0,
+    deleted: false,
+    visibility: "",
+    caption: "",
+  };
+  const postId = "post_test";
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const send = (json: unknown, status = 200) => route.fulfill({ json, status, headers: cors });
+    if (url.origin === origin && url.pathname === "/__mock_upload") {
+      state.uploaded++;
+      return send({});
+    }
+    if (url.origin === origin) return route.continue();
+    if (request.method() === "OPTIONS") return send({});
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      if (url.pathname.endsWith("accounts:sendOobCode")) state.sent++;
+      if (!state.verified && url.pathname.endsWith("accounts:lookup")) {
+        return send({ users: [{ localId: "test-viewer", email: viewer.email, emailVerified: false }] });
+      }
+      return mockIdentity(route);
+    }
+    if (url.hostname === "securetoken.googleapis.com") {
+      state.refreshed++;
+      return send({ access_token: "verified-token", refresh_token: "refresh-token", expires_in: "3600" });
+    }
+    const posts = state.visibility && !state.deleted ? [{
+      postId,
+      profileId: viewer.profileId,
+      caption: state.caption,
+      visibility: state.visibility,
+      createdAt: "2026-07-12T18:00:00Z",
+      status: "READY",
+      likeCount: 42,
+      commentCount: 6,
+      thumbnail: { type: "IMAGE", url: "/editorial/02.webp" },
+      mediaCount: 2,
+    }] : [];
+    switch (url.pathname) {
+      case "/me":
+        return send({ status: "ready", user: viewer });
+      case "/me/memberships":
+        return send({ enabled: false, creatorStatus: "disabled", memberships: [] });
+      case "/profiles/tester":
+        return send({ profile: { ...viewer, bio: "", counts: { posts: posts.length, likes: posts.length ? "42" : "0" } } });
+      case "/profiles/tester/posts":
+        return send({ posts });
+      case "/posts/upload":
+        return send({
+          postId,
+          media: request.postDataJSON().media.map(({ contentType }: { contentType: string }, position: number) => ({
+            position, contentType, type: "IMAGE", mediaId: String(position), originalKey: String(position),
+            upload: { url: origin + "/__mock_upload", fields: {} },
+          })),
+        });
+      case "/posts":
+        state.visibility = request.postDataJSON().visibility;
+        state.caption = request.postDataJSON().caption;
+        return send({ post: { postId, status: "PROCESSING" } }, 201);
+      case "/posts/post_test":
+        return send({ post: { postId, status: "READY" } });
+      case "/profiles/tester/posts/post_test":
+        if (request.method() === "DELETE") state.deleted = true;
+        if (request.method() === "PATCH") state.caption = request.postDataJSON().caption;
+        return send({ post: { postId, caption: state.caption } });
+      default:
+        return route.abort();
+    }
+  });
+  return state;
+}
+
+test("Studio drafts survive refresh and publish with the selected audience", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await expect(dialog.getByRole("button", { name: "Members", exact: true })).toBeDisabled();
+  await dialog.getByLabel("Attach media").setInputFiles([
+    "apps/web/public/editorial/01.webp",
+    "apps/web/public/editorial/02.webp",
+  ]);
+  await dialog.getByRole("button", { name: "Move item 2 earlier" }).click();
+  await dialog.getByRole("textbox").fill("A second take");
+  await dialog.getByRole("button", { name: "Public" }).click();
+  await dialog.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("A second take")).toBeVisible();
+  expect(state.uploaded).toBe(0);
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await page.getByText("A second take").click();
+  await expect(dialog.getByRole("img").first()).toHaveAttribute("alt", "02.webp");
+  await expect(dialog.getByRole("button", { name: "Public" })).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  expect(state.uploaded).toBe(2);
+  expect(state.visibility).toBe("PUBLIC");
+  await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await expect(page.getByText("A second take")).toBeVisible();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await expect(page.getByText("No drafts yet")).toBeVisible();
+});
+
+test("the mobile create button works from Studio and preserves the sign-in destination", async ({ page, baseURL }) => {
+  await services(page, baseURL);
+  await page.goto("/me/?create=1");
+  await expect(page.getByRole("heading", { name: "Creator Studio" })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Sign in" }).click();
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "New post" });
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Close new post" }).click();
+  await expect(page).toHaveURL("/me/");
+  await page.getByRole("link", { name: "Create post" }).click();
+  await expect(editor).toBeVisible();
+});
+
+test("Studio filters, edits and confirms deletion of a published post", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "Behind the scenes";
+  await login(page);
+  await page.getByText("Behind the scenes").waitFor();
+  await page.getByLabel("Audience", { exact: true }).selectOption("PUBLIC");
+  await expect(page.getByText("No matching posts.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: "Manage post", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Behind the lens");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByText("Behind the lens")).toBeVisible();
+  await page.getByRole("button", { name: "Manage post", exact: true }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  expect(state.deleted).toBe(false);
+  await dialog.getByRole("button", { name: "Delete post", exact: true }).click();
+  await expect(page.getByText("Share your first post")).toBeVisible();
+  expect(state.deleted).toBe(true);
+});
+
+test("unverified creators can draft and explicitly request verification before uploading", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.verified = false;
+  await login(page);
+  const photo = page.getByRole("button", { name: "Edit profile picture" });
+  await expect(photo).toBeDisabled();
+  await page.getByRole("button", { name: "New post" }).click();
+  await page.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Untitled draft")).toBeVisible();
+  expect(state.sent).toBe(0);
+  expect(state.uploaded).toBe(0);
+  await page.getByRole("button", { name: "Send verification email" }).click();
+  await expect(page.getByText(/Open the link we sent/)).toBeVisible();
+  expect(state.sent).toBe(1);
+  state.verified = true;
+  await page.getByRole("button", { name: "Check verification" }).click();
+  await expect(photo).toBeEnabled();
+  expect(state.refreshed).toBeGreaterThan(0);
+});

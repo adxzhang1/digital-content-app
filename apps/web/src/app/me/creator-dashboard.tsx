@@ -1,194 +1,215 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import type { User } from "firebase/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpRight, Camera, Check, Clapperboard, Crown, FilePenLine, Globe,
+  Heart, Images, Plus, Settings, UsersRound,
+} from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  isAuthSessionLoading,
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
-import { ProfileHeader } from "../profiles/profile-header";
-import { ProfilePostGrid } from "../profiles/[username]/profile-post-grid";
-import {
-  getProfile,
-  type Profile,
-  profileQueryKey,
-} from "@/features/profile/profile-api";
+import Image from "next/image";
+import { useRouter, useSearchParams } from "next/navigation";
+import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
+import type { AppAccount } from "@/features/auth/account-api";
+import { signInLink } from "@/features/auth/flow";
+import { CreatorBilling, useMemberships } from "@/features/billing/membership";
+import { getProfile, type Profile, profileQueryKey } from "@/features/profile/profile-api";
+import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts";
 import { AccountSettings } from "./account-settings";
-import { CreatePostForm } from "./create-post-form";
+import { CreatePostForm, readPending } from "./create-post-form";
 import { EditProfileForm } from "./profile-editor/edit-profile-form";
 import { EditProfilePicture } from "./profile-editor/edit-profile-picture";
+import { StudioLibrary } from "./studio-library";
+import { DraftList } from "./draft-list";
+import { VerifyEmail } from "./verify-email";
 import styles from "./page.module.css";
 
 export function CreatorDashboard() {
-  const auth = useAuth();
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const isAccountLoading = isAuthSessionLoading(auth.session);
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const username = auth.account?.username;
-  const [isCreatePostOpen, setIsCreatePostOpen] = useState(false);
-  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
-  const [isEditProfilePictureOpen, setIsEditProfilePictureOpen] =
-    useState(false);
-  const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
-  const profileQuery = useQuery({
-    enabled: Boolean(isAccountReady && username),
-    queryKey: username ? profileQueryKey(username) : ["profile"],
-    queryFn: () => {
-      if (!username) {
-        throw new Error("Could not load profile.");
-      }
-
-      return getProfile(username);
-    },
-  });
-  const profile = profileQuery.data ?? null;
-  const activeProfile = profile?.username === username ? profile : null;
-
-  useEffect(() => {
-    if (!isAccountLoading && !isAccountReady) {
-      router.replace("/auth");
-    }
-  }, [isAccountLoading, isAccountReady, router]);
-
-  if (isAccountLoading || !isAccountReady || !auth.account) {
-    return (
-      <div className={styles.creatorLoading} aria-label="Loading" role="status">
-        <span />
-      </div>
-    );
+  const { session } = useAuth();
+  const params = useSearchParams();
+  if (isAuthSessionLoading(session)) {
+    return <main className={styles.loading} role="status" aria-label="Loading studio"><span /></main>;
+  }
+  if (session.status === "ready") {
+    return <Studio key={session.account.profileId} account={session.account} user={session.firebaseUser} />;
   }
 
-  const headerProfile = activeProfile ?? {
-    username: auth.account.username,
-    displayName: auth.account.displayName,
-    bio: "",
-    counts: { posts: 0, likes: "0" },
+  const signedOut = session.status === "unauthenticated";
+  const signIn = signInLink(params.get("create") === "1" ? "/me/?create=1" : "/me/");
+  return (
+    <main className={styles.welcome}>
+      <div className={styles.intro}>
+        <span className={styles.eyebrow}><Clapperboard size={19} /> Orbit for creators</span>
+        <h1>Creator Studio</h1>
+        <p>Share photos and short videos, choose who gets to see them, and track how your posts perform.</p>
+        <ul>
+          <li><Check size={17} /> Save drafts on this device</li>
+          <li><Check size={17} /> Publish to everyone or just your followers</li>
+          <li><Check size={17} /> Manage your profile and library</li>
+        </ul>
+        {session.status === "error" && <p role="alert">{session.message}</p>}
+        <div className={styles.actions}>
+          {signedOut && <Link className={styles.primary} href={signIn + "&mode=signup"}>Create account <ArrowUpRight size={18} /></Link>}
+          <Link className={signedOut ? styles.button : styles.primary} href={signIn}>
+            {signedOut ? "Sign in" : "Continue to account"}
+          </Link>
+        </div>
+      </div>
+      <div className={styles.showcase} aria-hidden="true">
+        <div className={styles.preview}>
+          <Image src="/editorial/01.webp" alt="" fill sizes="300px" loading="eager" />
+          <span><Images size={18} /> Post preview</span>
+        </div>
+        <div className={styles.sampleAudience}>
+          <strong>Who can see this?</strong>
+          <span><Globe size={16} /> Public</span>
+          <span><UsersRound size={16} /> Followers <Check size={16} /></span>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+type Panel = "settings" | "profile" | "photo" | "composer";
+type Section = "library" | "drafts" | "membership";
+
+function Studio({ account, user }: { account: AppAccount; user: User }) {
+  // This component mounts after Firebase confirms the viewer in the browser.
+  const { username, profileId } = account;
+  const { refreshAccount } = useAuth();
+  const client = useQueryClient();
+  const { creatorStatus } = useMemberships();
+  const [emailVerified, setEmailVerified] = useState(user.emailVerified);
+  const params = useSearchParams();
+  const router = useRouter();
+  const openFromNavigation = params.get("create") === "1";
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [section, setSection] = useState<Section>(() =>
+    params.has("connect") ? "membership" : "library",
+  );
+  const [draft, setDraft] = useState<Draft>();
+  const [pending, setPending] = useState(() => readPending(profileId));
+  const profileQuery = useQuery({
+    queryKey: profileQueryKey(username),
+    queryFn: () => getProfile(username),
+  });
+  const drafts = useQuery({
+    queryKey: draftsKey(profileId),
+    queryFn: () => listDrafts(profileId),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  const profile = profileQuery.data;
+  const counts = profile?.counts;
+  const displayName = profile?.displayName || account.displayName;
+  const close = () => {
+    if (openFromNavigation) router.replace("/me/", { scroll: false });
+    setPanel(null);
+    setDraft(undefined);
   };
 
-  if (!activeProfile) {
-    if (profileQuery.isPending) {
-      return <div className={styles.creatorLoading} role="status" aria-label="Loading profile"><span /></div>;
-    }
-    return (
-      <div className={styles.creatorLoading} role="alert">
-        <p>Couldn’t load your profile. </p>
-        <button className={styles.editProfileButton} onClick={() => void profileQuery.refetch()}>Try again</button>
-        <button className={styles.settingsButton} aria-label="Account settings" onClick={() => setIsAccountSettingsOpen(true)}>⚙</button>
-        {isAccountSettingsOpen && <AccountSettings onClose={() => setIsAccountSettingsOpen(false)} />}
-      </div>
-    );
+  function updated(next: Profile) {
+    client.setQueryData(profileQueryKey(username), { ...next, counts: counts ?? next.counts });
+    void client.invalidateQueries({ queryKey: ["feed"] });
+    void refreshAccount();
+    close();
   }
 
-  function handleEditProfileOpen() {
-    setIsEditProfileOpen(true);
-  }
-
-  function handleEditProfilePictureOpen() {
-    setIsEditProfilePictureOpen(true);
-  }
-
-  function handleProfileUpdated(updatedProfile: Profile) {
-    queryClient.setQueryData(
-      profileQueryKey(updatedProfile.username),
-      { ...updatedProfile, counts: activeProfile?.counts ?? updatedProfile.counts }
-    );
-    void auth.refreshAccount();
-    setIsEditProfileOpen(false);
-    setIsEditProfilePictureOpen(false);
+  function compose(selected?: Draft) {
+    if (!pending) setDraft(selected);
+    setPanel("composer");
   }
 
   return (
-    <div className={styles.dashboard}>
-      <ProfileHeader
-        profile={headerProfile}
-        avatarAction={
-          <button
-            className={styles.editAvatarButton}
-            onClick={handleEditProfilePictureOpen}
-            type="button"
-          >
-            Edit photo
+    <main className={styles.dashboard}>
+      <header className={styles.header}>
+        <h1>Creator Studio</h1>
+        <div className={styles.actions}>
+          <button className={styles.icon} aria-label="Account settings" onClick={() => setPanel("settings")}>
+            <Settings size={20} />
           </button>
-        }
-      >
-        <div className={styles.profileActions}>
-          <Link
-            className={styles.profileActionLink}
-            href="/me/subscriptions"
-          >
-            Subscriptions
-          </Link>
-          <button
-            className={styles.editProfileButton}
-            onClick={handleEditProfileOpen}
-            type="button"
-          >
-            Edit profile
-          </button>
-          <button
-            aria-label="Account settings"
-            className={styles.settingsButton}
-            onClick={() => setIsAccountSettingsOpen(true)}
-            type="button"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
-              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.08a1.7 1.7 0 0 0-1.03-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34A1.7 1.7 0 0 0 10.04 3V3a2 2 0 1 1 4 0v.08a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.08A1.7 1.7 0 0 0 19.4 15Z" />
-            </svg>
+          <button className={styles.primary} onClick={() => compose()}>
+            {pending ? "Post status" : <><Plus size={19} /> New post</>}
           </button>
         </div>
-      </ProfileHeader>
-
-      <section className={styles.postsSection} aria-label="Your posts">
-        <div className={styles.postsHeader}>
-          <h2>Posts</h2>
-          <button
-            className={styles.createButton}
-            aria-label="Create post"
-            onClick={() => setIsCreatePostOpen(true)}
-            type="button"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+      </header>
+      {!emailVerified && <VerifyEmail user={user} onVerified={() => setEmailVerified(true)} />}
+      <section className={styles.overview} aria-label="Your profile">
+        <div className={styles.identity}>
+          <button className={styles.avatar} disabled={!emailVerified} aria-label="Edit profile picture"
+            title={emailVerified ? "Edit photo" : "Verify your email to change your photo"}
+            onClick={() => setPanel("photo")}>
+            {profile?.image?.url
+              ? <Image src={profile.image.url} width={82} height={82} alt="" />
+              : Array.from(displayName)[0]?.toUpperCase()}
+            <span><Camera size={15} /></span>
           </button>
+          <div className={styles.details}>
+            <h2>{displayName}</h2>
+            <a href={`/profiles/${username}/`}>@{username} <ArrowUpRight size={15} /></a>
+            {profile && <button onClick={() => setPanel("profile")}>Edit profile</button>}
+          </div>
         </div>
-        <ProfilePostGrid username={auth.account.username} />
+        {profileQuery.isError || (!profile && !profileQuery.isPending) ? (
+          <button className={styles.button} onClick={() => void profileQuery.refetch()}>Reload profile</button>
+        ) : (
+          <dl className={styles.stats}>
+            <div><dt><Images size={16} /> Posts</dt><dd>{counts?.posts.toLocaleString() ?? "—"}{counts?.partial && "+"}</dd></div>
+            <div><dt><Heart size={16} /> Likes</dt><dd>{counts?.likes ?? "—"}{counts?.partial && "+"}</dd></div>
+          </dl>
+        )}
       </section>
 
       <CreatePostForm
-        key={auth.account.profileId}
-        profileId={auth.account.profileId}
-        username={auth.account.username}
-        open={isCreatePostOpen}
-        onOpen={() => setIsCreatePostOpen(true)}
-        onClose={() => setIsCreatePostOpen(false)}
+        key={draft?.id ?? "new"}
+        profileId={profileId}
+        username={username}
+        draft={draft}
+        paymentsReady={creatorStatus === "ready"}
+        emailVerified={emailVerified}
+        open={openFromNavigation || panel === "composer"}
+        pending={pending}
+        setPending={setPending}
+        onOpen={() => setPanel("composer")}
+        onClose={close}
+        onSaved={() => {
+          close();
+          setSection("drafts");
+        }}
+        onPublished={() => {
+          close();
+          setSection("library");
+        }}
       />
+      <div className={styles.tabs} role="group" aria-label="Studio sections">
+        <button aria-pressed={section === "library"} onClick={() => setSection("library")}>
+          <Images size={16} /> Posts
+        </button>
+        <button aria-pressed={section === "drafts"} onClick={() => setSection("drafts")}>
+          <FilePenLine size={16} /> Drafts {!!drafts.data?.length && <span>{drafts.data.length}</span>}
+        </button>
+        <button aria-pressed={section === "membership"} onClick={() => setSection("membership")}>
+          <Crown size={16} /> Memberships
+        </button>
+      </div>
+      {section === "library" && <StudioLibrary username={username} onCreate={() => compose()} />}
+      {section === "membership" && <CreatorBilling emailVerified={emailVerified} />}
+      {section === "drafts" && (
+        drafts.isError ? (
+          <p role="alert" className={styles.empty}>Couldn’t read drafts. Allow storage in this browser and try again.
+            <button className={styles.button} onClick={() => void drafts.refetch()}>Try again</button>
+          </p>
+        ) : drafts.isPending ? <p role="status">Loading drafts…</p> : (
+          <DraftList drafts={drafts.data} onOpen={compose} blocked={Boolean(pending)} />
+        )
+      )}
 
-      {isEditProfileOpen ? (
-        <EditProfileForm
-          bio={headerProfile.bio}
-          displayName={headerProfile.displayName}
-          onClose={() => setIsEditProfileOpen(false)}
-          onUpdated={handleProfileUpdated}
-        />
-      ) : null}
-
-      {isEditProfilePictureOpen ? (
-        <EditProfilePicture
-          onClose={() => setIsEditProfilePictureOpen(false)}
-          onUpdated={handleProfileUpdated}
-          username={auth.account.username}
-        />
-      ) : null}
-
-      {isAccountSettingsOpen ? (
-        <AccountSettings onClose={() => setIsAccountSettingsOpen(false)} />
-      ) : null}
-    </div>
+      {panel === "profile" && profile && (
+        <EditProfileForm bio={profile.bio} displayName={displayName} onClose={close} onUpdated={updated} />
+      )}
+      {panel === "photo" && <EditProfilePicture username={username} onClose={close} onUpdated={updated} />}
+      {panel === "settings" && <AccountSettings onClose={close} />}
+    </main>
   );
 }

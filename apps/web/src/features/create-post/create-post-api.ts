@@ -3,7 +3,7 @@ import { publicConfig } from "@/lib/config";
 import type { PublishAudience } from "./studio";
 
 export type PostProcessingStatus =
-  "UPLOADING" | "PROCESSING" | "READY" | "FAILED" | "DELETED";
+  "UPLOADING" | "PROCESSING" | "READY" | "FAILED" | "DELETED" | "HIDDEN";
 
 export type UploadMedia = {
   mediaId: string;

@@ -2,7 +2,9 @@
 
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import { useMutation } from "@tanstack/react-query";
+import { maxPhotoBytes } from "@/features/create-post/media";
 import {
   completeProfilePictureUpload,
   createProfilePictureUpload,
@@ -80,9 +82,10 @@ export function EditProfilePicture({
 
     if (
       !file.size ||
+      file.size > maxPhotoBytes ||
       !["image/jpeg", "image/png", "image/webp"].includes(file.type)
     ) {
-      setError("Choose a non-empty JPEG, PNG or WebP photo.");
+      setError("Choose a non-empty JPEG, PNG or WebP photo up to 10 MB.");
       setImageFile(null);
       setImagePreviewUrl("");
       return;
@@ -117,7 +120,7 @@ export function EditProfilePicture({
     <Modal title="Edit profile picture" onClose={close}>
       <form className={styles.form} onSubmit={handleSubmit}>
         <label>
-          Choose a JPEG, PNG or WebP photo
+          Choose a JPEG, PNG or WebP photo up to 10 MB
           <input
             disabled={updateImageMutation.isPending}
             accept="image/jpeg,image/png,image/webp"
@@ -129,7 +132,7 @@ export function EditProfilePicture({
 
         {imagePreviewUrl ? (
           <div className={styles.profilePicturePreview}>
-            <img alt="" src={imagePreviewUrl} />
+            <Image alt="" src={imagePreviewUrl} width={112} height={112} />
           </div>
         ) : null}
 

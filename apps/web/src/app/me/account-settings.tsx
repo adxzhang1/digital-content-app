@@ -37,7 +37,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
         {account && (
           <CopyLink
             label="Copy profile link"
-            path={"/profiles/" + account.username}
+            path={"/profiles/" + account.username + "/"}
           />
         )}
         {sent ? (

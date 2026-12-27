@@ -1,13 +1,15 @@
-import { ProfileLayout } from "../profiles/profile-layout";
-import { profileViewport } from "../profiles/profile-viewport";
+import { Suspense } from "react";
 import { CreatorDashboard } from "./creator-dashboard";
 
-export const viewport = profileViewport;
+export const metadata = {
+  title: "Creator Studio",
+  robots: { index: false, follow: false },
+};
 
 export default function MePage() {
   return (
-    <ProfileLayout>
+    <Suspense fallback={<p role="status">Loading studio…</p>}>
       <CreatorDashboard />
-    </ProfileLayout>
+    </Suspense>
   );
 }
