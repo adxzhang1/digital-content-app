@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { json } from "./http.js";
+import { activeOwnerCondition } from "./profile-state.js";
 
 export const maxImageBytes = 10 * 1024 * 1024;
 export const maxVideoBytes = 50 * 1024 * 1024;
@@ -67,10 +68,21 @@ export async function reserveUpload(command: TransactWriteCommand) {
   }
 }
 
-// Transactions append quota checks after the upload metadata write.
-export function quotaError(error: unknown, offset: number) {
-  if (error instanceof TransactionCanceledException &&
-      error.CancellationReasons?.slice(offset).some(reason => reason.Code === "ConditionalCheckFailed")) {
+export function uploadOwnerCheck(owner: { profileId: string; userId: string }) {
+  return { ConditionCheck: {
+    TableName: requireEnv("PROFILES_TABLE_NAME"),
+    Key: { PK: "PROFILE#" + owner.profileId, SK: "METADATA" },
+    ...activeOwnerCondition(owner)
+  } };
+}
+
+// Both transactions write the reservation, check its owner and then debit quotas.
+export function reservationError(error: unknown) {
+  if (!(error instanceof TransactionCanceledException)) return;
+  if (error.CancellationReasons?.[1]?.Code === "ConditionalCheckFailed") {
+    return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
+  }
+  if (error.CancellationReasons?.slice(2).some(reason => reason.Code === "ConditionalCheckFailed")) {
     return json(429, {
       code: "UPLOAD_LIMIT",
       message: "The daily upload limit has been reached. Try again after midnight UTC."

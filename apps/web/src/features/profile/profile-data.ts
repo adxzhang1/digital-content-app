@@ -7,7 +7,7 @@ export type ProfilePicture = {
 
 export type Profile = {
   profileId: string;
-  userId: string;
+  userId?: string;
   username: string;
   displayName: string;
   bio: string;

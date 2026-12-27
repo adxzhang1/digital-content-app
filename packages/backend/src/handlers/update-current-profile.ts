@@ -108,6 +108,9 @@ export async function handler(
   }
 
   return json(200, {
-    profile: await toProfileResponse(profile, getMediaSigningConfig())
+    profile: {
+      ...await toProfileResponse(profile, getMediaSigningConfig()),
+      userId: authenticatedUser.userId
+    }
   });
 }

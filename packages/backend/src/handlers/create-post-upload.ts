@@ -3,7 +3,7 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { maxImageBytes, maxVideoBytes, quotaError, reserveUpload, uploadQuotas } from "../lib/upload-quota.js";
+import { maxImageBytes, maxVideoBytes, reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
@@ -155,13 +155,14 @@ export async function handler(
             ConditionExpression: "attribute_not_exists(PK)"
           }
         },
+        uploadOwnerCheck(authenticatedUser),
         ...uploadQuotas(profileId, reserved[0].type === "VIDEO"
           ? { type: "VIDEO" }
           : { type: "POST", imageBytes: mediaItems.reduce((sum, file) => sum + file.sizeBytes, 0) })
       ]
     }));
   } catch (error) {
-    const limited = quotaError(error, 1);
+    const limited = reservationError(error);
     if (limited) return limited;
     throw error;
   }

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { BatchGetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { documentClient } from "../lib/dynamodb.js";
 import { handler } from "./get-insights.js";
 
 Object.assign(process.env, {
-  POSTS_TABLE_NAME: "posts", MEDIA_BASE_URL: "https://cdn.test",
+  POSTS_TABLE_NAME: "posts", PROFILES_TABLE_NAME: "profiles", MEDIA_BASE_URL: "https://cdn.test",
   MEDIA_SIGNING_KEY_PAIR_ID: "pair", MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "media"
 });
 
@@ -31,6 +31,7 @@ function post(id: number) {
 
 test("insights require an onboarded viewer and derive the creator from the authorizer", async t => {
   t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof QueryCommand);
     assert.equal(command.input.ExpressionAttributeValues?.[":profile"], "PROFILE#creator");
     assert.equal(command.input.IndexName, "GSI1");
@@ -56,6 +57,7 @@ test("insights recheck base rows, preserve published order and expose only owner
     Parameter: { Value: privateKey.export({ type: "pkcs8", format: "pem" }) }
   }));
   t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     if (command instanceof QueryCommand) return { Items: entries };
     assert.ok(command instanceof BatchGetCommand);
     const batch = command.input.RequestItems!.posts;
@@ -101,6 +103,7 @@ for (const [firstPage, secondPage, more, expected, partial] of [
     let batches = 0;
     const entries = Array.from({ length: firstPage + secondPage }, (_, i) => post(i));
     t.mock.method(documentClient, "send", async (command: unknown) => {
+      if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
       if (command instanceof QueryCommand) {
         queries++;
         assert.ok(queries <= 2);
@@ -124,3 +127,17 @@ for (const [firstPage, secondPage, more, expected, partial] of [
     assert.equal(response.posts.at(-1).postId, "post_" + (expected - 1));
   });
 }
+
+test("private insight signing checks the active owner even when an identity is cached", async t => {
+  let row: Record<string, unknown> | undefined;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof GetCommand);
+    assert.equal(command.input.ConsistentRead, true);
+    assert.deepEqual(command.input.Key, { PK: "PROFILE#creator", SK: "METADATA" });
+    return { Item: row };
+  });
+  for (row of [
+    undefined, { profileId: "creator", userId: "other" },
+    { profileId: "creator", userId: "viewer", status: "SUSPENDED" }
+  ]) assert.equal((await handler(request("creator"))).statusCode, 404);
+});

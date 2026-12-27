@@ -13,6 +13,7 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { sqsClient } from "../lib/sqs.js";
+import { hasActiveOwner } from "../lib/profiles.js";
 
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 const profilePictureProcessingQueueUrl = requireEnv(
@@ -62,6 +63,9 @@ export async function handler(
   }
 
   const { imageId } = parsedBody.data;
+  if (!await hasActiveOwner(profilesTableName, authenticatedUser)) {
+    return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
+  }
   const updatedAt = new Date().toISOString();
   let profilePicture;
 

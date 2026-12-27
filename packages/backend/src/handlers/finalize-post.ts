@@ -7,7 +7,7 @@ import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { z } from "zod";
 import {
   authErrorResponse,
-  requireOnboardedUser,
+  requireVerifiedCreator,
   userOwnsProfile
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
@@ -18,6 +18,7 @@ import { getMediaSigningConfig } from "../lib/media-config.js";
 import { sqsClient } from "../lib/sqs.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { toPostResponse } from "../lib/posts.js";
+import { hasActiveOwner } from "../lib/profiles.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const postProcessingQueueUrl = requireEnv("POST_PROCESSING_QUEUE_URL");
@@ -75,7 +76,7 @@ export async function handler(
   let authenticatedUser;
 
   try {
-    authenticatedUser = requireOnboardedUser(event);
+    authenticatedUser = requireVerifiedCreator(event);
   } catch (error) {
     const response = authErrorResponse(error);
 
@@ -91,6 +92,10 @@ export async function handler(
       code: "PROFILE_ACCESS_DENIED",
       message: "Only the profile owner can finalize posts."
     });
+  }
+
+  if (!await hasActiveOwner(requireEnv("PROFILES_TABLE_NAME"), authenticatedUser)) {
+    return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
   }
 
   if (visibility === "MEMBERS" && !await canSellMembership(profileId)) {

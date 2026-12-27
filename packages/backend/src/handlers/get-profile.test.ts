@@ -14,7 +14,7 @@ test("high-volume creators return bounded totals with explicit truncation", asyn
   const event = { pathParameters: { username: "creator" } } as unknown as APIGatewayProxyEventV2;
   let queries = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) return { Item: { profileId: "creator", username: "creator" } };
+    if (command instanceof GetCommand) return { Item: { profileId: "creator", username: "creator", userId: "private" } };
     assert.ok(command instanceof QueryCommand);
     assert.equal(command.input.ScanIndexForward, false);
     assert.equal(command.input.Limit, 101);
@@ -23,5 +23,6 @@ test("high-volume creators return bounded totals with explicit truncation", asyn
   });
   const result = await handler(event);
   assert.equal(queries, 1);
+  assert.doesNotMatch(result.body!, /private|userId/);
   assert.deepEqual(JSON.parse(result.body!).profile.counts, { posts: 100, likes: "2,000", partial: true });
 });

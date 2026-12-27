@@ -37,6 +37,11 @@ export async function getProfileById(
   return isActiveProfile(result.Item, profileId) ? result.Item : undefined;
 }
 
+export async function hasActiveOwner(table: string, owner: { userId: string; profileId: string }) {
+  const profile = await getProfileById(table, owner.profileId);
+  return profile?.userId === owner.userId;
+}
+
 export async function getProfileByUsername(
   profilesTableName: string,
   username: string
@@ -92,7 +97,6 @@ export const toProfileResponse = async (
   size: AvatarSize = "profile"
 ) => ({
   profileId: String(profile.profileId),
-  userId: String(profile.userId),
   username: String(profile.username),
   displayName: String(profile.displayName),
   bio: String(profile.bio),

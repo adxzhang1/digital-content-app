@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { documentClient } from "../lib/dynamodb.js";
 import { sqsClient } from "../lib/sqs.js";
@@ -63,11 +63,11 @@ test("site and per-user limits are checked atomically with the reservation and q
   t.mock.method(documentClient, "send", async (command: unknown) => {
     assert.ok(command instanceof TransactWriteCommand);
     const items = command.input.TransactItems!;
-    assert.deepEqual(items.slice(1).map(item => item.Update?.ExpressionAttributeValues?.[":remaining"]), [19, 4, 12]);
-    assert.equal(items[3].Update?.Key?.PK, "UPLOAD_QUOTA#SITE");
-    assert.match(items[3].Update?.Key?.SK, /^\d{4}-\d\d-\d\d#VIDEO$/);
+    assert.deepEqual(items.slice(2).map(item => item.Update?.ExpressionAttributeValues?.[":remaining"]), [19, 4, 12]);
+    assert.equal(items[4].Update?.Key?.PK, "UPLOAD_QUOTA#SITE");
+    assert.match(items[4].Update?.Key?.SK, /^\d{4}-\d\d-\d\d#VIDEO$/);
     throw new TransactionCanceledException({
-      $metadata: {}, message: "daily limit", CancellationReasons: [{}, {}, {}, { Code: "ConditionalCheckFailed" }]
+      $metadata: {}, message: "daily limit", CancellationReasons: [{}, {}, {}, {}, { Code: "ConditionalCheckFailed" }]
     });
   });
   const denied = await handler(request(upload));
@@ -106,6 +106,7 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
       reservation = command.input.TransactItems![0].Put!.Item!;
       return {};
     }
+    if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof UpdateCommand);
     assert.match(command.input.ConditionExpression!, /#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now/);
     assert.match(command.input.UpdateExpression!, /REMOVE expiresAt/);
@@ -194,6 +195,7 @@ test("avatar completion rejects expired reservations and atomically clears expir
   const { handler } = await import("./complete-profile-picture-upload.js");
   let queued = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof UpdateCommand);
     assert.match(command.input.ConditionExpression!, /uploadExpiresAt > :now/);
     assert.match(command.input.ConditionExpression!, /attribute_not_exists\(uploadExpiresAt\) AND createdAt > :cutoff/);
@@ -207,4 +209,39 @@ test("avatar completion rejects expired reservations and atomically clears expir
   assert.equal((await handler(request({ imageId: "expired" }))).statusCode, 404);
   assert.equal((await handler(request({ imageId: "ok" }))).statusCode, 202);
   assert.equal(queued, 1);
+});
+
+test("suspension rejects both grant transactions and stops pending uploads before queueing", async t => {
+  const { handler: reserve } = await import("./create-post-upload.js");
+  const { handler: avatar } = await import("./create-profile-picture-upload.js");
+  const { handler: finalize } = await import("./finalize-post.js");
+  const { handler: complete } = await import("./complete-profile-picture-upload.js");
+  t.mock.method(sqsClient, "send", () => assert.fail("no media job should be queued"));
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.equal(command.input.ConsistentRead, true);
+      return { Item: { userId: "viewer", profileId: "creator", status: "SUSPENDED" } };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const check = command.input.TransactItems![1].ConditionCheck!;
+    assert.equal(check.Key?.PK, "PROFILE#creator");
+    assert.match(check.ConditionExpression!, /attribute_not_exists\(deletedAt\)/);
+    assert.equal(check.ExpressionAttributeValues?.[":active"], "ACTIVE");
+    assert.equal(check.ExpressionAttributeValues?.[":ownerUser"], "viewer");
+    throw new TransactionCanceledException({
+      $metadata: {}, message: "inactive", CancellationReasons: [{}, { Code: "ConditionalCheckFailed" }]
+    });
+  });
+  const payload = {
+    postId: "post_0193ee1b-036f-7f97-895f-6d1279c17539", profileId: "creator", visibility: "PUBLIC",
+    media: [{ position: 0, type: "IMAGE", mediaId: "id", contentType: "image/jpeg", originalKey: "key" }]
+  };
+  assert.equal((await finalize(request(payload, false))).statusCode, 403);
+  for (const result of [
+    await reserve(request(upload)), await avatar(request(image)),
+    await finalize(request(payload)), await complete(request({ imageId: "avatar" }))
+  ]) {
+    assert.equal(result.statusCode, 404);
+    assert.equal(JSON.parse(result.body!).code, "PROFILE_NOT_FOUND");
+  }
 });

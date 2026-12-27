@@ -10,8 +10,7 @@ import {
   authErrorResponse,
   requireVerifiedCreator
 } from "../lib/auth.js";
-import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { maxImageBytes, quotaError, reserveUpload, uploadQuotas } from "../lib/upload-quota.js";
+import { maxImageBytes, reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { s3Client } from "../lib/s3.js";
@@ -100,33 +99,14 @@ export async function handler(
               ConditionExpression: "attribute_not_exists(PK)"
             }
           },
-          {
-            ConditionCheck: {
-              TableName: profilesTableName,
-              Key: {
-                PK: `PROFILE#${authenticatedUser.profileId}`,
-                SK: "METADATA"
-              },
-              ConditionExpression: "attribute_exists(PK)"
-            }
-          },
+          uploadOwnerCheck(authenticatedUser),
           ...uploadQuotas(authenticatedUser.profileId, { type: "AVATAR", imageBytes: sizeBytes })
         ]
       })
     );
   } catch (error) {
-    const limited = quotaError(error, 2);
+    const limited = reservationError(error);
     if (limited) return limited;
-    if (
-      error instanceof TransactionCanceledException &&
-      error.CancellationReasons?.[1]?.Code === "ConditionalCheckFailed"
-    ) {
-      return json(404, {
-        code: "PROFILE_NOT_FOUND",
-        message: "Profile not found."
-      });
-    }
-
     throw error;
   }
 

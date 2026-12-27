@@ -8,6 +8,7 @@ import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { visibilityOf } from "../lib/post-visibility.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
+import { hasActiveOwner } from "../lib/profiles.js";
 
 const maxPosts = 100;
 type Post = Record<string, unknown>;
@@ -91,6 +92,9 @@ export async function handler(event: APIGatewayProxyEventV2) {
     throw error;
   }
 
+  if (!await hasActiveOwner(requireEnv("PROFILES_TABLE_NAME"), owner)) {
+    return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
+  }
   const asOf = new Date().toISOString();
   const { posts, partial } = await recentPosts(owner.profileId);
   return json(200, { asOf, partial, posts: await Promise.all(posts.map(insight)) });
