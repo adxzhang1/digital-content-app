@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SQSEvent } from "aws-lambda";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { CopyObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { CreateJobCommand, ProbeCommand } from "@aws-sdk/client-mediaconvert";
-import { DeleteCommand, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
 import { mediaConvertClient } from "../lib/mediaconvert.js";
 import { s3Client } from "../lib/s3.js";
@@ -34,18 +35,22 @@ test("probe runs on a sealed input, silent phone video rotates, and repeat deliv
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
       assert.equal(command.input.ConsistentRead, true);
+      if (command.input.TableName === "profiles") return { Item: { profileId: "creator" } };
       return { Item: { ...post, mediaConvertJobId: submitted ? "submitted" : undefined } };
     }
-    assert.ok(command instanceof UpdateCommand);
-    const values = command.input.ExpressionAttributeValues!;
-    if (values[":media"]) {
-      assert.match(command.input.ConditionExpression!, /attribute_not_exists\(dispatchId\)/);
+    if (command instanceof TransactWriteCommand) {
+      const [claim, owner] = command.input.TransactItems!;
+      assert.equal(owner.ConditionCheck?.Key?.PK, "PROFILE#creator");
+      assert.match(owner.ConditionCheck!.ConditionExpression!, /attribute_not_exists\(deletedAt\)/);
+      const values = claim.Update!.ExpressionAttributeValues!;
+      assert.match(claim.Update!.ConditionExpression!, /attribute_not_exists\(dispatchId\)/);
       dispatchId = values[":dispatch"];
       assert.equal(values[":media"][0].inputKey, sealed);
       assert.equal(values[":media"][0].height, 1920);
       assert.equal(values[":media"][0].width, 1080);
     } else {
-      assert.equal(values[":jobId"], "submitted");
+      assert.ok(command instanceof UpdateCommand);
+      assert.equal(command.input.ExpressionAttributeValues![":jobId"], "submitted");
     }
     return {};
   });
@@ -91,6 +96,7 @@ test("overlong videos never start MediaConvert and the queue isolates failed rec
   let jobs = 0;
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
+      if (command.input.TableName === "profiles") return { Item: { profileId: "creator" } };
       return command.input.Key?.PK === "POST#id" ? { Item: post } : {};
     }
     assert.ok(command instanceof UpdateCommand);
@@ -111,13 +117,79 @@ test("overlong videos never start MediaConvert and the queue isolates failed rec
   assert.equal(jobs, 0);
 });
 
+for (const stage of ["queued", "dispatch", "completion"]) {
+  test(`a creator removed at video ${stage} leaves no live post or repeat billable work`, async t => {
+    const { handler: submit } = await import("./process-post-media.js");
+    const { handler: finish } = await import("./complete-post-video-processing.js");
+    let failed = false;
+    let probes = 0;
+    let started = 0;
+    let writes = 0;
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(documentClient, "send", async (command: unknown) => {
+      if (command instanceof GetCommand) {
+        if (command.input.TableName === "profiles") {
+          assert.equal(command.input.ConsistentRead, true);
+          return { Item: stage === "queued" ? undefined : { profileId: "creator" } };
+        }
+        return { Item: {
+          ...post, status: failed ? "FAILED" : "PROCESSING",
+          ...(stage === "completion" && { media: [{ thumbnailKey: "poster" }], mediaConvertJobId: "job" })
+        } };
+      }
+      if (command instanceof TransactWriteCommand) {
+        const [transition, creator] = command.input.TransactItems!;
+        assert.equal(creator.ConditionCheck?.TableName, "profiles");
+        assert.equal(creator.ConditionCheck?.ExpressionAttributeValues?.[":ownerProfile"], post.profileId);
+        assert.match(transition.Update!.ConditionExpression!, /#status = :processing/);
+        throw new TransactionCanceledException({
+          $metadata: {}, message: "Profile changed", CancellationReasons: [{}, { Code: "ConditionalCheckFailed" }]
+        });
+      }
+      assert.ok(command instanceof UpdateCommand);
+      assert.equal(command.input.ExpressionAttributeValues?.[":failed"], "FAILED");
+      assert.equal(command.input.ExpressionAttributeValues?.[":ready"], undefined);
+      failed = true;
+      writes++;
+      return {};
+    });
+    t.mock.method(s3Client, "send", async () => ({}));
+    t.mock.method(mediaConvertClient, "send", async (command: unknown) => {
+      if (command instanceof CreateJobCommand) started++;
+      else if (command instanceof ProbeCommand) probes++;
+      return { ProbeResults: [{ Container: { Duration: 20, Tracks: [
+        { TrackType: "video", VideoProperties: { Width: 720, Height: 1280 } }
+      ] } }] };
+    });
+    if (stage === "completion") {
+      const event = {
+        detail: { status: "COMPLETE", jobId: "job", userMetadata: { postId: post.postId } }
+      } as Parameters<typeof finish>[0];
+      await finish(event);
+      await finish(event);
+    } else {
+      assert.deepEqual((await submit(queue("id", "id"))).batchItemFailures, []);
+    }
+    assert.equal(started, 0);
+    assert.equal(probes, stage === "dispatch" ? 1 : 0);
+    assert.equal(writes, 1);
+  });
+}
+
 test("only newly published posts join discovery, soft deletion removes both indexes", async t => {
   const { handler } = await import("./delete-post.js");
   const writes: UpdateCommand[] = [];
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles" ? { profileId: "creator", username: "creator" } : post };
-    assert.ok(command instanceof UpdateCommand);
-    writes.push(command);
+    if (command instanceof TransactWriteCommand) {
+      const [ready, owner] = command.input.TransactItems!;
+      assert.equal(owner.ConditionCheck?.Key?.PK, "PROFILE#creator");
+      assert.equal(owner.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
+      writes.push(new UpdateCommand(ready.Update!));
+    } else {
+      assert.ok(command instanceof UpdateCommand);
+      writes.push(command);
+    }
     return {};
   });
   await publishPost("posts", post, post.media);

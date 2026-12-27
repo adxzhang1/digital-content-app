@@ -33,6 +33,20 @@ const video = { contentType: "video/mp4", sizeBytes: maxVideoBytes };
 const image = { contentType: "image/png", sizeBytes: maxImageBytes };
 const upload = { profileId: "creator", media: [video] };
 
+test("post status hides expired reservations before asynchronous TTL deletion", async t => {
+  const { handler } = await import("./get-post-status.js");
+  const event = { ...request({}), pathParameters: { postId: "id" } };
+  let expiresAt = Math.floor(Date.now() / 1000) - 1;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof GetCommand);
+    assert.equal(command.input.ConsistentRead, true);
+    return { Item: { profileId: "creator", postId: "id", status: "UPLOADING", expiresAt } };
+  });
+  assert.equal((await handler(event)).statusCode, 404);
+  expiresAt += 3600;
+  assert.equal((await handler(event)).statusCode, 200);
+});
+
 test("unverified creators cannot spend upload quotas or obtain signed media grants", async t => {
   const { handler: reserve } = await import("./create-post-upload.js");
   const { handler: avatar } = await import("./create-profile-picture-upload.js");

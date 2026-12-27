@@ -50,7 +50,8 @@ export async function handler(
     })
   );
 
-  if (!result.Item || result.Item.profileId !== authenticatedUser.profileId) {
+  if (!result.Item || result.Item.profileId !== authenticatedUser.profileId ||
+      (result.Item.status === "UPLOADING" && result.Item.expiresAt <= Date.now() / 1000)) {
     return json(404, {
       code: "POST_NOT_FOUND",
       message: "Post not found."

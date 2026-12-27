@@ -1,4 +1,5 @@
 import type { SQSEvent } from "aws-lambda";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DeleteObjectsCommand,
   GetObjectCommand
@@ -15,6 +16,8 @@ import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
 import { maxImageBytes } from "../lib/upload-quota.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
+import { activeProfileCondition } from "../lib/profile-state.js";
+import { getProfileById } from "../lib/profiles.js";
 import { s3Client } from "../lib/s3.js";
 
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
@@ -120,7 +123,10 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
     return;
   }
 
+  const batch = imageBatch(`profiles/processed/${profileId}/${imageId}`);
+  const profile = await getProfileById(profilesTableName, profileId);
   try {
+    if (!profile) throw new Error("Creator unavailable.");
     const original = await s3Client.send(
       new GetObjectCommand({
         Bucket: mediaBucketName,
@@ -135,7 +141,6 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
     const { source, info } = await imageInput(await original.Body.transformToByteArray());
     const { width, height } = info;
     const size = Math.min(width, height, 320);
-    const batch = imageBatch(`profiles/processed/${profileId}/${imageId}`);
     const prepareSquare = async (edge: number, quality: number) => {
       const data = await source.clone()
         .rotate()
@@ -157,17 +162,8 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       thumbnail
     };
 
-    const profileResult = await documentClient.send(
-      new GetCommand({
-        ConsistentRead: true,
-        TableName: profilesTableName,
-        Key: {
-          PK: `PROFILE#${profileId}`,
-          SK: "METADATA"
-        }
-      })
-    );
-    const previousImageId = profileResult.Item?.imageId;
+    const owner = activeProfileCondition(profileId);
+    const previousImageId = profile.imageId;
     await batch.save(mediaBucketName);
 
     await documentClient.send(
@@ -180,7 +176,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
                 PK: `PROFILE_IMAGE#${imageId}`,
                 SK: "METADATA"
               },
-              ConditionExpression: "#status = :processing",
+              ConditionExpression: "#status = :processing AND profileId = :ownerProfile",
               UpdateExpression:
                 [
                   "SET #status = :ready,",
@@ -196,6 +192,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
               },
               ExpressionAttributeValues: {
                 ":processing": "PROCESSING",
+                ":ownerProfile": profileId,
                 ":ready": "READY",
                 ":processedKey": main.key,
                 ":thumbnail": thumbnail,
@@ -212,13 +209,15 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
                 PK: `PROFILE#${profileId}`,
                 SK: "METADATA"
               },
-              ConditionExpression: "attribute_exists(PK)",
+              ConditionExpression: owner.ConditionExpression,
               UpdateExpression:
                 "SET imageId = :imageId, #image = :image, updatedAt = :updatedAt",
               ExpressionAttributeNames: {
+                ...owner.ExpressionAttributeNames,
                 "#image": "image"
               },
               ExpressionAttributeValues: {
+                ...owner.ExpressionAttributeValues,
                 ":imageId": imageId,
                 ":image": profilePicture,
                 ":updatedAt": updatedAt
@@ -229,7 +228,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       })
     );
 
-    if (previousImageId !== imageId) {
+    if (typeof previousImageId === "string" && previousImageId !== imageId) {
       await deletePreviousProfilePicture(previousImageId);
     }
   } catch (error) {
@@ -240,7 +239,12 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       return;
     }
 
-    if (shouldRetry(error, attempt)) throw error;
+    const canceled = error instanceof TransactionCanceledException ? error.CancellationReasons : undefined;
+    const replaced = canceled?.[0]?.Code === "ConditionalCheckFailed";
+    const unavailable = !profile || canceled?.[1]?.Code === "ConditionalCheckFailed";
+    if (replaced || unavailable) await batch.discardUnpublished(mediaBucketName);
+    if (replaced) return;
+    if (!unavailable && shouldRetry(error, attempt)) throw error;
     const updatedAt = new Date().toISOString();
 
     try {
@@ -251,7 +255,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
             PK: `PROFILE_IMAGE#${imageId}`,
             SK: "METADATA"
           },
-          ConditionExpression: "#status = :processing",
+          ConditionExpression: "#status = :processing AND profileId = :ownerProfile",
           UpdateExpression:
             [
               "SET #status = :failed,",
@@ -264,6 +268,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
           },
           ExpressionAttributeValues: {
             ":processing": "PROCESSING",
+            ":ownerProfile": profileId,
             ":failed": "FAILED",
             ":failureReason":
               error instanceof Error ? error.message : "Image processing failed.",
@@ -282,7 +287,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       throw updateError;
     }
 
-    throw error;
+    if (!unavailable) throw error;
   }
 }
 

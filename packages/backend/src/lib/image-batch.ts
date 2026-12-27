@@ -14,7 +14,24 @@ type Output = {
 export function imageBatch(parent: string) {
   const prefix = `${parent}/${randomUUID()}`;
   const outputs: Output[] = [];
+  const attempted: { Key: string }[] = [];
+
+  // Only clean up after a known failed write or a definitive rejection of
+  // this attempt. A timeout during publication may mean a successful commit.
+  async function discardUnpublished(bucket: string) {
+    if (!attempted.length) return;
+    try {
+      const result = await s3Client.send(new DeleteObjectsCommand({
+        Bucket: bucket, Delete: { Objects: attempted, Quiet: true }
+      }));
+      if (result.Errors?.length) throw new Error("Incomplete cleanup.");
+    } catch {
+      console.warn("Check unreferenced image outputs", { prefix });
+    }
+  }
+
   return {
+    discardUnpublished,
     add(name: string, Body: Buffer, ContentType: Output["ContentType"]) {
       const Key = `${prefix}/${name}`;
       outputs.push({ Key, Body, ContentType });
@@ -22,7 +39,6 @@ export function imageBatch(parent: string) {
     },
 
     async save(bucket: string) {
-      const attempted: { Key: string }[] = [];
       try {
         for (const output of outputs) {
           attempted.push({ Key: output.Key });
@@ -31,14 +47,7 @@ export function imageBatch(parent: string) {
       } catch (error) {
         // No publication has been attempted yet. A timed-out PUT may have
         // succeeded, so include it. Never remove originals or another attempt.
-        try {
-          const result = await s3Client.send(new DeleteObjectsCommand({
-            Bucket: bucket, Delete: { Objects: attempted, Quiet: true }
-          }));
-          if (result.Errors?.length) throw new Error("Incomplete cleanup.");
-        } catch {
-          console.warn("Check unreferenced image outputs", { prefix });
-        }
+        await discardUnpublished(bucket);
         throw error;
       }
     }

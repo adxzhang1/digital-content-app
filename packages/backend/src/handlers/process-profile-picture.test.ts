@@ -4,7 +4,7 @@ import test from "node:test";
 import type { SQSEvent } from "aws-lambda";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
-import { DeleteCommand, GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import sharp from "sharp";
 import { documentClient } from "../lib/dynamodb.js";
 import { toProfileResponse } from "../lib/profiles.js";
@@ -41,7 +41,7 @@ for (const edge of [800, 100]) {
           case "PROFILE_IMAGE#new":
             return { Item: { profileId: "p", status: "PROCESSING", originalKey: "input" } };
           case "PROFILE#p":
-            return { Item: { imageId: "old" } };
+            return { Item: { profileId: "p", imageId: "old" } };
           case "PROFILE_IMAGE#old":
             return { Item: { originalKey: "original", processedKey: "large", thumbnail: { key: "small" } } };
         }
@@ -49,6 +49,7 @@ for (const edge of [800, 100]) {
       if (command instanceof DeleteCommand) return {};
       assert.ok(command instanceof TransactWriteCommand);
       const [record, profile] = command.input.TransactItems!;
+      assert.match(profile.Update!.ConditionExpression!, /attribute_not_exists\(deletedAt\)/);
       image = profile.Update!.ExpressionAttributeValues![":image"];
       assert.deepEqual(record.Update!.ExpressionAttributeValues![":thumbnail"], image?.thumbnail);
       return {};
@@ -78,3 +79,27 @@ for (const edge of [800, 100]) {
     assert.equal(fallback.width, 512);
   });
 }
+
+test("a queued avatar for an inactive creator fails once before fetching media", async t => {
+  const { handler } = await import("./process-profile-picture.js");
+  let failed = 0;
+  let calls = 0;
+  t.mock.method(s3Client, "send", async () => { calls++; return {}; });
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.ok(command.input.ConsistentRead);
+      if (command.input.Key!.PK === "PROFILE#p") return { Item: { profileId: "p", status: "SUSPENDED" } };
+      return { Item: { profileId: "p", status: failed ? "FAILED" : "PROCESSING" } };
+    }
+    assert.ok(command instanceof UpdateCommand);
+    assert.equal(command.input.ExpressionAttributeValues?.[":failed"], "FAILED");
+    assert.equal(command.input.ExpressionAttributeValues?.[":ownerProfile"], "p");
+    failed++;
+    return {};
+  });
+  const body = JSON.stringify({ profileId: "p", imageId: "new" });
+  const result = await handler({ Records: [{ body }, { body }] } as SQSEvent);
+  assert.deepEqual(result.batchItemFailures, []);
+  assert.equal(failed, 1);
+  assert.equal(calls, 0);
+});

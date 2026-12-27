@@ -4,7 +4,7 @@ import test from "node:test";
 import type { APIGatewayProxyEventV2, SQSEvent } from "aws-lambda";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
-import { BatchGetCommand, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import sharp from "sharp";
 import { documentClient } from "../lib/dynamodb.js";
 import { s3Client } from "../lib/s3.js";
@@ -41,9 +41,10 @@ test("only the cover gets a WebP preview, shared by grid and refresh while feed 
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: command.input.TableName === "profiles"
       ? { profileId: "creator", username: "creator" } : post };
-    if (command instanceof UpdateCommand) {
-      post.media = command.input.ExpressionAttributeValues![":media"];
-      post.status = command.input.ExpressionAttributeValues![":ready"];
+    if (command instanceof TransactWriteCommand) {
+      const values = command.input.TransactItems![0].Update!.ExpressionAttributeValues!;
+      post.media = values[":media"];
+      post.status = values[":ready"];
       return {};
     }
     if (command instanceof QueryCommand) return { Items: [post] };
@@ -111,10 +112,10 @@ test("video completion retains the poster and never enlarges small previews", as
   let published = false;
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) {
-      return { Item: { status: "PROCESSING", media: [{ thumbnailKey }] } };
+      return { Item: { profileId: "creator", postId: "abc", status: "PROCESSING", media: [{ thumbnailKey }] } };
     }
-    assert.ok(command instanceof UpdateCommand);
-    const [item] = command.input.ExpressionAttributeValues![":media"];
+    assert.ok(command instanceof TransactWriteCommand);
+    const [item] = command.input.TransactItems![0].Update!.ExpressionAttributeValues![":media"];
     assert.equal(item.thumbnailKey, thumbnailKey);
     assert.equal(item.previewImage.key, thumbnailKey.replace(".jpg", "-preview.webp"));
     published = true;

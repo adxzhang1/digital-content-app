@@ -25,7 +25,8 @@ import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { imageBatch } from "../lib/image-batch.js";
 import { imageInput } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
-import { publishPost } from "../lib/publish-post.js";
+import { publishPost, transitionPost } from "../lib/publish-post.js";
+import { getProfileById } from "../lib/profiles.js";
 import { maxImageBytes, maxVideoSeconds } from "../lib/upload-quota.js";
 import { renderPreviewImage } from "../lib/preview-image.js";
 import { documentClient } from "../lib/dynamodb.js";
@@ -243,32 +244,18 @@ async function submitVideoJob(
       thumbnailKey: `${thumbnailBaseKey}.0000000.jpg`
     }
   ];
-  await documentClient.send(
-    new UpdateCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      },
-      UpdateExpression:
-        "SET #media = :media, dispatchId = :dispatch, updatedAt = :updatedAt, " +
-        "version = if_not_exists(version, :zero) + :one",
-      ConditionExpression:
-        "#status = :processing AND attribute_not_exists(dispatchId) AND attribute_not_exists(mediaConvertJobId)",
-      ExpressionAttributeNames: {
-        "#media": "media",
-        "#status": "status"
-      },
-      ExpressionAttributeValues: {
-        ":media": updatedMedia,
-        ":dispatch": dispatchId,
-        ":processing": "PROCESSING",
-        ":updatedAt": new Date().toISOString(),
-        ":zero": 0,
-        ":one": 1
-      }
-    })
-  );
+  const claimed = await transitionPost(postsTableName, post, {
+    UpdateExpression:
+      "SET #media = :media, dispatchId = :dispatch, updatedAt = :updatedAt, " +
+      "version = if_not_exists(version, :zero) + :one",
+    claimVideo: true,
+    ExpressionAttributeNames: { "#media": "media" },
+    ExpressionAttributeValues: {
+      ":media": updatedMedia, ":dispatch": dispatchId,
+      ":updatedAt": new Date().toISOString(), ":zero": 0, ":one": 1
+    }
+  });
+  if (!claimed) return;
 
   const job = await mediaConvertClient.send(
     new CreateJobCommand({
@@ -390,9 +377,9 @@ async function processImages(
     });
   }
   await batch.save(mediaBucketName);
-  // A lost response from DynamoDB can mean a successful commit. The cleanup
-  // boundary is deliberately before publication, never after it.
-  await publishPost(postsTableName, post, processedMedia);
+  if (!await publishPost(postsTableName, post, processedMedia)) {
+    await batch.discardUnpublished(mediaBucketName);
+  }
 }
 
 async function processPost(postId: string, attempt: number) {
@@ -409,10 +396,11 @@ async function processPost(postId: string, attempt: number) {
 
   const post = result.Item;
 
-  if (!post || post.status !== "PROCESSING" || post.mediaConvertJobId) {
+  if (!post || post.postId !== postId || post.status !== "PROCESSING" || post.mediaConvertJobId) {
     return;
   }
 
+  let unavailable = false;
   try {
     if (post.dispatchId) {
       // The prior invocation could have timed out after claiming dispatch.
@@ -420,6 +408,10 @@ async function processPost(postId: string, attempt: number) {
       // twice on redelivery and fail a stale claim if there is no completion.
       if (Date.now() - Date.parse(post.updatedAt) < 25 * 60_000) return;
       throw new Error("No confirmation from the video processor.");
+    }
+    if (!await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
+      unavailable = true;
+      throw new Error("Creator unavailable.");
     }
     const media = (post.media as PostMedia[]).sort(
       (left, right) => left.position - right.position
@@ -452,12 +444,14 @@ async function processPost(postId: string, attempt: number) {
           },
           UpdateExpression:
             "SET #status = :failed, failedAt = :updatedAt, failureReason = :failureReason, updatedAt = :updatedAt, version = if_not_exists(version, :zero) + :one",
-          ConditionExpression: "#status = :processing",
+          ConditionExpression: "#status = :processing AND profileId = :owner" +
+            (unavailable ? " AND attribute_not_exists(dispatchId)" : ""),
           ExpressionAttributeNames: {
             "#status": "status"
           },
           ExpressionAttributeValues: {
             ":processing": "PROCESSING",
+            ":owner": post.profileId,
             ":failed": "FAILED",
             ":failureReason":
               error instanceof Error ? error.message : "Media processing failed.",
@@ -478,7 +472,7 @@ async function processPost(postId: string, attempt: number) {
       throw updateError;
     }
 
-    throw error;
+    if (!unavailable) throw error;
   }
 }
 

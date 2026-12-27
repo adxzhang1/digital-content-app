@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SQSEvent } from "aws-lambda";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import sharp from "sharp";
 import { documentClient } from "../lib/dynamodb.js";
 import { s3Client } from "../lib/s3.js";
 
 Object.assign(process.env, {
-  MEDIA_BUCKET_NAME: "media", POSTS_TABLE_NAME: "posts", MEDIACONVERT_ROLE_ARN: "test"
+  MEDIA_BUCKET_NAME: "media", POSTS_TABLE_NAME: "posts", PROFILES_TABLE_NAME: "profiles", MEDIACONVERT_ROLE_ARN: "test"
 });
 
 const post = {
@@ -20,7 +21,7 @@ const post = {
 };
 const batch = { Records: [{ messageId: "job", body: '{"postId":"post"}' }] } as SQSEvent;
 
-for (const failure of ["malformed photo", "partial PUT", "ambiguous commit"] as const) {
+for (const failure of ["malformed photo", "partial PUT", "ambiguous commit", "suspension"] as const) {
   test(`album failure during ${failure} never deletes originals or potentially live media`, async t => {
     const { handler } = await import("./process-post-media.js");
     const photo = await sharp({
@@ -33,12 +34,23 @@ for (const failure of ["malformed photo", "partial PUT", "ambiguous commit"] as 
     let failed = 0;
     t.mock.method(console, "error", () => {});
     t.mock.method(documentClient, "send", async (command: unknown) => {
-      if (command instanceof GetCommand) return { Item: post };
-      assert.ok(command instanceof UpdateCommand);
-      if (command.input.ExpressionAttributeValues?.[":ready"]) {
+      if (command instanceof GetCommand) {
+        return { Item: command.input.TableName === "profiles" ? { profileId: "creator" } : post };
+      }
+      if (command instanceof TransactWriteCommand) {
         published++;
+        if (failure === "suspension") {
+          const [ready, creator] = command.input.TransactItems!;
+          assert.equal(ready.Update?.ExpressionAttributeValues?.[":ownerProfile"], post.profileId);
+          assert.equal(creator.ConditionCheck?.Key?.PK, "PROFILE#creator");
+          throw new TransactionCanceledException({
+            $metadata: {}, message: "Profile changed", CancellationReasons: [{}, { Code: "ConditionalCheckFailed" }]
+          });
+        }
         throw Object.assign(new Error("Lost response"), { name: "TimeoutError" });
       }
+      assert.ok(command instanceof UpdateCommand);
+      assert.equal(command.input.ExpressionAttributeValues?.[":failed"], "FAILED");
       failed++;
       return {};
     });
@@ -61,11 +73,11 @@ for (const failure of ["malformed photo", "partial PUT", "ambiguous commit"] as 
     });
 
     const result = await handler(batch);
-    assert.deepEqual(result.batchItemFailures, [{ itemIdentifier: "job" }]);
+    assert.deepEqual(result.batchItemFailures, failure === "suspension" ? [] : [{ itemIdentifier: "job" }]);
     assert.equal(originals, 2);
-    assert.equal(published, failure === "ambiguous commit" ? 1 : 0);
+    assert.equal(published, failure === "ambiguous commit" || failure === "suspension" ? 1 : 0);
     assert.equal(failed, failure === "ambiguous commit" ? 0 : 1);
     assert.equal(writes.length, failure === "malformed photo" ? 0 : failure === "partial PUT" ? 2 : 3);
-    assert.deepEqual(deleted, failure === "partial PUT" ? writes : []);
+    assert.deepEqual(deleted, failure === "partial PUT" || failure === "suspension" ? writes : []);
   });
 }

@@ -4,7 +4,7 @@ The [CDK stack](../../infra/lib/application-stack.ts) connects API Gateway to La
 
 ## Publishing
 
-Both `POST /posts/upload` and `POST /me/profile-picture` require a completed profile and a Firebase ID token with a verified email. Refresh the token after verification. The API rejects unverified creators before reserving quota or issuing any upload URL.
+Both `POST /posts/upload` and `POST /me/profile-picture` require a completed profile and a Firebase ID token with a verified email. Refresh the token after verification. The API checks active ownership during the reservation transaction and checks again before queueing media. Completion also requires a verified email.
 
 1. A creator requests a reservation with `POST /posts/upload`, passing their own `profileId` and an ordered `media` list of `{contentType, sizeBytes}` objects. The server generates all IDs and object keys. The response includes a 15-minute S3 POST policy for each file.
 2. Upload each original directly to the signed S3 endpoint. Call `POST /posts` with the returned `postId`, the same profile, ordered media descriptors, a caption of up to 2,200 characters and an explicit `visibility`. A conditional write consumes the one-hour reservation. A changed, expired or reused reservation returns 409. Legacy clients with uploads started before this change must refresh and upload again.
@@ -12,6 +12,8 @@ Both `POST /posts/upload` and `POST /me/profile-picture` require a completed pro
 4. Owners can send `PATCH /profiles/{username}/posts/{postId}` with `{caption}` to edit a ready post. The audience cannot be changed in place. DELETE hides the post and removes index keys. The explicit `deleteMode=force` option also removes known media objects and post metadata. Social records and previously delivered copies have separate lifetimes.
 
 ## Audience controls
+
+Public creator records use `profileId`. The private account ID remains on the owner's account response. A creator profile is available when it exists, has no `deletedAt` attribute and either has `status: ACTIVE` or predates the status field. Username lookups verify the handle against the current record. Content reads recheck the creator independently of cached sign-in state. A suspended creator's profile, posts, avatars and authored comments disappear from new content responses. A matching account can still reach its billing controls. A profile suspension does not cancel subscriptions, erase stored items or revoke existing URLs.
 
 | Stored visibility | Viewers allowed to read media and captions |
 | --- | --- |
@@ -42,7 +44,9 @@ The endpoint reads at most two GSI1 pages. It checks each candidate against the 
 
 A transaction reserves quota **before** issuing upload URLs. Abandoned grants count toward the limit. The image counter debits the full signed byte allowance of every file, including each member of a photo album. Set the CDK context values `-c imageUploadMiBPerDay=1024` and `-c videoUploadsPerDay=20` on deployments to tune the limits. Setting either limit to zero disables new reservations of that kind. Review actual output minutes, delivery, storage, Lambda and database usage before increasing it. Reservation counts cannot guarantee a dollar ceiling.
 
-Image workers validate and resize all photos before writing the first output. Each attempt has a unique output prefix. On a partial S3 write failure the worker attempts to remove only its own new outputs. A worker timeout or an ambiguous database commit can still leave unreferenced files. Reconcile the affected post or avatar metadata before removing any such files. The worker avoids deleting files that may already be published.
+Workers check the current creator before processing a queued upload. Both video dispatch and the final publication transaction require the creator to remain active. A removed creator's pending job fails without another paid dispatch. Already submitted video jobs can still incur processing and storage costs. Their output stays private.
+
+Image workers validate and resize all photos before writing the first output. Each attempt has a unique output prefix. On a partial S3 write failure or a definitive publication rejection the worker attempts to remove only its own new outputs. A worker timeout or an ambiguous database commit can still leave unreferenced files. Reconcile the affected post or avatar metadata before removing any such files. The worker avoids deleting files that may already be published.
 
 The worker copies each video into an uploader-inaccessible prefix before calling [MediaConvert Probe](https://docs.aws.amazon.com/mediaconvert/latest/apireference/probe.html). It rejects absent or excessive duration, then conditionally claims a dispatch and submits that exact input for 30 fps HLS encoding. The job uses [automatic rotation](https://docs.aws.amazon.com/mediaconvert/latest/ug/auto-rotate.html) and omits audio output for silent clips. Redelivery cannot start another job for the same claim. EventBridge completes the matching job. Drain active video jobs before deploying a change to the MediaConvert role's permitted prefixes.
 
