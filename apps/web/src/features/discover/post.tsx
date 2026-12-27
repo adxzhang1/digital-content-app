@@ -12,6 +12,7 @@ import { PostMediaVideoManager } from "@/features/post-feed/post-media-video-man
 import mediaStyles from "@/features/post-feed/post-feed.module.css";
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
+import { OriginalClip } from "./original-clip";
 import { creatorUrl, type FeedPost } from "./catalog";
 import { Avatar, Follow } from "./creator";
 import styles from "./home.module.css";
@@ -104,9 +105,15 @@ export function Post({ item, active }: { item: FeedPost; active: boolean }) {
       <div className={styles.card}>
         {post.locked ? <Locked post={post} /> : (
           <div className={mediaStyles.mediaStage}>
-            <PostMediaVideoManager activeVideo={video} isImageCover={cover}>
+            {editorial && post.clip && active ? (
+              <OriginalClip src={post.clip} poster={first?.url} cover={cover} />
+            ) : video ? (
+              <PostMediaVideoManager activeVideo={video} isImageCover={cover}>
+                <PostMedia post={post} isActive={active} isImageCover={cover} thumbnail={null} />
+              </PostMediaVideoManager>
+            ) : (
               <PostMedia post={post} isActive={active} isImageCover={cover} thumbnail={null} />
-            </PostMediaVideoManager>
+            )}
             {editorial && (
               <Link href="/about/#originals" className={styles.original}>
                 <Aperture size={15} />Orbit Original

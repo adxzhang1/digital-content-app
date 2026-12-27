@@ -5,6 +5,7 @@ export type FeedPost = ProfilePostDetail & {
   profile: Creator;
   saved?: boolean;
   location?: string;
+  clip?: string;
 };
 
 const artists = [
@@ -31,7 +32,7 @@ export const collections: Creator[] = artists.map(([displayName, username, topic
   image: { imageId: username, url: `/editorial/avatar-${index + 1}.webp`, width: 172, height: 172 },
 }));
 
-export const originals: FeedPost[] = [1, 2, 5, 3, 4, 6, 7, 10, 12, 15, 11, 13, 14, 16].map(id => {
+function photo(id: number): FeedPost {
   const index = id < 10 ? id - 1 : id - 10;
   const profile = collections[index];
   const postId = "orbit-" + id;
@@ -46,7 +47,20 @@ export const originals: FeedPost[] = [1, 2, 5, 3, 4, 6, 7, 10, 12, 15, 11, 13, 1
     media, mediaCount: media.length, visibility: "PUBLIC", status: "READY",
     likeCount: 0, liked: false, createdAt: "",
   };
-});
+}
+
+const motion: FeedPost = {
+  postId: "orbit-motion",
+  profileId: collections[5].profileId,
+  profile: collections[5],
+  caption: "Filament · A study of light and motion in a seven-second loop.",
+  location: "Brooklyn, NY",
+  clip: "/editorial/motion.mp4",
+  media: [{ mediaId: "filament", type: "VIDEO", position: 0, url: "/editorial/motion.webp", width: 720, height: 1280 }],
+  mediaCount: 1, visibility: "PUBLIC", status: "READY", likeCount: 0, liked: false, createdAt: "",
+};
+
+export const originals = [photo(1), motion, ...[2, 5, 3, 4, 6, 7, 10, 12, 15, 11, 13, 14, 16].map(photo)];
 
 export const creatorUrl = (creator: Creator) =>
   creator.profileId.startsWith("orbit-")

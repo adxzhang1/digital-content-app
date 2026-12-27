@@ -63,3 +63,19 @@ test("a topic and the mobile creator search work during paging", async ({ page }
   await page.goto("/?tab=following");
   await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeInViewport({ ratio: 0.95 });
 });
+
+test("the original clip plays only in view and responds to a tap", async ({ page }) => {
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [] },
+  }));
+  await page.goto("/?post=orbit-motion");
+  const video = page.getByRole("article", { name: "Post by Nia James" }).locator("video");
+  await expect.poll(() => video.evaluate(node => (node as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Pause clip" }).click();
+  await expect(video).toHaveJSProperty("paused", true);
+  await page.getByRole("button", { name: "Play clip" }).click();
+  await expect(video).toHaveJSProperty("paused", false);
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeInViewport({ ratio: .95 });
+  await expect(page.locator("article video")).toHaveCount(0);
+});
