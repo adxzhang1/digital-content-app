@@ -9,8 +9,9 @@ import { useMutedCreators } from "@/features/social/muted-creators";
 import { useEditorial } from "@/features/social/editorial";
 import type { Orbit } from "@/features/orbits/orbit-api";
 import { orderedFeed, originals, type FeedPost } from "./catalog";
+import { nextFeedCursor, type FeedPosition } from "./feed-cursor";
 
-type FeedPage = { posts: FeedPost[]; nextCursor?: string };
+type FeedPage = FeedPosition & { posts: FeedPost[] };
 
 async function fetchPage(following: boolean, signedIn: boolean, cursor: string, signal: AbortSignal, orbitId?: string) {
   const url = new URL(signedIn ? "feed" : "discover", publicConfig.apiBaseUrl.replace(/\/?$/, "/"));
@@ -40,8 +41,7 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
     enabled: !waiting && live,
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => fetchPage(following, !!account, pageParam, signal, orbit?.orbitId),
-    getNextPageParam: (page, _pages, _cursor, previous) =>
-      page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
+    getNextPageParam: (page, pages, _cursor, previous) => nextFeedCursor(page, pages, previous),
     staleTime: 30_000,
   });
   const ordered = useMemo(() => {

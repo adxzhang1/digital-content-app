@@ -120,6 +120,7 @@ test("discovery ignores viewer context and never signs locked, deleted or legacy
   assert.equal(posts[1].commentCount, 0);
   assert.match(posts[2].media[0].url, /^https:\/\/cdn\.test\/processed\/a\?/);
   assert.equal(posts[2].profile.username, "creator");
+  assert.equal("userId" in posts[2].profile, false);
   assert.doesNotMatch(response.body!, /caption-[bcd]|image-[bcd]|legacy|private@/);
   assert.equal(send.mock.callCount(), feedPartitions.length + 2);
 });
@@ -162,13 +163,85 @@ test("following merges only followed creators and can move past an empty group",
     post("a", "FOLLOWERS", "p22"), post("b", "PUBLIC", "p23"), post("c", "PUBLIC")
   ], follows);
   const first = await handler(event("GET /feed", { following: "true" }));
-  const { posts, nextCursor } = JSON.parse(first.body!);
+  const { posts, nextCursor, followingPage } = JSON.parse(first.body!);
   assert.deepEqual(posts, []);
   assert.ok(nextCursor);
+  assert.deepEqual(followingPage, { nextGroup: nextCursor });
   const second = await handler(event("GET /feed", { following: "true", cursor: nextCursor }));
   const page = JSON.parse(second.body!);
   assert.deepEqual(page.posts.map((row: Row) => row.postId), ["b", "a"]);
   assert.equal(page.nextCursor, undefined);
+  assert.deepEqual(page.followingPage, {});
+});
+
+async function followingPage(cursor?: string) {
+  const result = await handler(event("GET /feed", { following: "true", limit: "1", cursor }));
+  assert.equal(result.statusCode, 200);
+  return JSON.parse(result.body!);
+}
+
+test("following can rotate through a short last group and independently resume both timelines", async t => {
+  const follows = Array.from({ length: 13 }, (_, i) => follow("p" + (10 + i)));
+  mockStore(t, [
+    post("z", "FOLLOWERS", "p10"), post("x", "FOLLOWERS", "p10"),
+    post("w", "FOLLOWERS", "p22"), post("v", "MEMBERS", "p22")
+  ], follows);
+  const first = await followingPage();
+  const last = await followingPage(first.followingPage.nextGroup);
+  const resumed = await followingPage(first.followingPage.moreHere);
+  const done = await followingPage(last.followingPage.moreHere);
+  assert.deepEqual([first, last, resumed, done].map(page => page.posts[0].postId), ["z", "w", "x", "v"]);
+  assert.equal(done.posts[0].locked, true);
+  assert.deepEqual(resumed.followingPage, {});
+  assert.deepEqual(done.followingPage, {});
+  assert.equal((await followingPage(first.nextCursor)).posts[0].postId, "x");
+  for (const route of ["GET /discover", "GET /feed"]) {
+    const denied = await handler(event(route, { cursor: first.followingPage.moreHere }));
+    assert.equal(denied.statusCode, 400);
+  }
+});
+
+test("unfollowing between turns cannot pull in another group or retain access", async t => {
+  const follows = Array.from({ length: 13 }, (_, i) => follow("p" + (10 + i)));
+  mockStore(t, [
+    post("z", "FOLLOWERS", "p10"), post("y", "FOLLOWERS", "p10"), post("x", "PUBLIC", "p22")
+  ], follows);
+  const first = await followingPage();
+  follows.shift();
+  const next = await followingPage(first.followingPage.moreHere);
+  assert.deepEqual(next.posts, []);
+  assert.deepEqual(next.followingPage, {});
+  assert.equal((await followingPage(first.followingPage.nextGroup)).posts[0].postId, "x");
+});
+
+test("adding an earlier follow preserves displaced creators at the original post boundary", async t => {
+  const follows = Array.from({ length: 12 }, (_, i) => follow("p" + (11 + i)));
+  mockStore(t, [
+    post("z", "PUBLIC", "p22"), post("y", "PUBLIC", "p22"), post("x", "PUBLIC", "p11")
+  ], follows);
+  const first = await followingPage();
+  follows.unshift(follow("p10"));
+  const next = await followingPage(first.followingPage.moreHere);
+  const displaced = await followingPage(next.followingPage.nextGroup);
+  assert.deepEqual([first, next, displaced].map(page => page.posts[0].postId), ["z", "x", "y"]);
+  assert.deepEqual(displaced.followingPage, {});
+});
+
+test("maximum-length rotated continuations round-trip and reject inverted ranges", async t => {
+  const names = Array.from({ length: 13 }, (_, i) => String(10 + i).padStart(100, "a"));
+  const last = names.at(-1)!;
+  mockStore(t, [post("z".repeat(100), "PUBLIC", last), post("x", "PUBLIC", last)], names.map(follow));
+  const first = await followingPage();
+  const next = await followingPage(first.followingPage.nextGroup);
+  const cursor = next.followingPage.moreHere;
+  assert.ok(cursor.length <= 512);
+  assert.equal((await followingPage(cursor)).posts[0].postId, "x");
+  const invalid = JSON.parse(Buffer.from(cursor, "base64url").toString());
+  invalid.after = invalid.end;
+  const denied = await handler(event("GET /feed", {
+    following: "true", cursor: Buffer.from(JSON.stringify(invalid)).toString("base64url")
+  }));
+  assert.equal(denied.statusCode, 400);
 });
 
 test("an early DynamoDB page boundary cannot skip unseen posts in another partition", async t => {

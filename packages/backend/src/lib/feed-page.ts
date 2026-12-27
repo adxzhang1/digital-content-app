@@ -17,7 +17,11 @@ const cursorSchema = z.strictObject({
   following: z.boolean(),
   orbitId: slot.optional()
 });
-type Cursor = z.infer<typeof cursorSchema>;
+// A rotation continuation covers a fixed range of the viewer's follows.
+// Compact field names keep three maximum-length keys within 512 characters.
+const continuation = z.strictObject({ after: profileId.optional(), end: profileId, before: sortKey });
+const position = z.union([cursorSchema, continuation]);
+type Cursor = z.infer<typeof cursorSchema> & { end?: string };
 
 export function parseFeedQuery(
   params: Record<string, string | undefined> = {},
@@ -33,8 +37,14 @@ export function parseFeedQuery(
   // follow list. It never selects a table, partition, user or access level.
   if (!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)) return;
   try {
-    const value = cursorSchema.safeParse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
-    if (!value.success || value.data.following !== isFollowing || value.data.orbitId !== orbitId) return;
+    const value = position.safeParse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
+    if (!value.success) return;
+    if ("end" in value.data) {
+      const { after, end, before } = value.data;
+      if (!isFollowing || (after && after >= end)) return;
+      return { limit: Number(limit), following: true, afterProfile: after, end, before };
+    }
+    if (value.data.following !== isFollowing || value.data.orbitId !== orbitId) return;
     if (!isFollowing && value.data.afterProfile) return;
     return { limit: Number(limit), ...value.data };
   } catch {
@@ -42,8 +52,8 @@ export function parseFeedQuery(
   }
 }
 
-function encodeCursor(position: Cursor) {
-  return Buffer.from(JSON.stringify(position)).toString("base64url");
+function encodeCursor(cursor: z.infer<typeof position>) {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
 }
 
 export type Candidate = {
@@ -55,12 +65,14 @@ export type Candidate = {
 // Both indexes use POST#<ISO time>#<id>. The last emitted key is an exclusive
 // upper bound on every partition, including ties at the same millisecond.
 export async function feedPage(query: Cursor & { limit: number }, userId?: string) {
-  const { following, limit, before, afterProfile, orbitId } = query;
+  const { following, limit, before, afterProfile, orbitId, end } = query;
   if ((following || orbitId) && !userId) throw new Error("Viewer required for a personal feed.");
   const group = following && userId
     ? await followedCreators(userId, creatorBatchSize, afterProfile)
     : undefined;
-  const creators = orbitId && userId ? await orbitMembers(userId, orbitId) : group?.profileIds;
+  // Removing a follow must not pull the next group's work into this one.
+  const creators = orbitId && userId ? await orbitMembers(userId, orbitId)
+    : group?.profileIds.filter(id => !end || id <= end);
   const partitions = creators?.map(id => `PROFILE#${id}`) ?? feedPartitions;
   const index = creators ? "GSI1" : "GSI2";
   const sk = `${index}SK`;
@@ -95,11 +107,23 @@ export async function feedPage(query: Cursor & { limit: number }, userId?: strin
     .sort((a, b) => a.sort === b.sort ? 0 : a.sort > b.sort ? -1 : 1);
   const candidates = merged.slice(0, limit);
   const more = merged.length > limit || Boolean(boundary);
-  let nextCursor: string | undefined;
-  if (more && candidates.length) {
-    nextCursor = encodeCursor({ following, afterProfile, orbitId, before: candidates.at(-1)!.sort });
-  } else if (group?.nextCursor) {
-    nextCursor = encodeCursor({ following, afterProfile: group.nextCursor });
-  }
-  return { candidates, nextCursor };
+  const older = more ? candidates.at(-1)?.sort : undefined;
+  const nextCursor = older && !end
+    ? encodeCursor({ following, afterProfile, orbitId, before: older }) : undefined;
+  if (!group) return { candidates, nextCursor };
+
+  // A new follow can split a previously full group. Resume its displaced
+  // creators with the same time boundary, without replaying newer posts.
+  const nextGroupStart = group.nextCursor;
+  const split = end && nextGroupStart && nextGroupStart < end;
+  const upper = split ? nextGroupStart : end ?? nextGroupStart ?? group.profileIds.at(-1);
+  const nextGroup = split && before ? encodeCursor({ after: nextGroupStart, end, before })
+    : !end && nextGroupStart ? encodeCursor({ following, afterProfile: nextGroupStart }) : undefined;
+  const moreHere = older && upper ? encodeCursor({ after: afterProfile, end: upper, before: older }) : undefined;
+  return {
+    candidates,
+    // Existing consumers can still drain one group before advancing.
+    nextCursor: (end ? moreHere : nextCursor) ?? nextGroup,
+    followingPage: { nextGroup, moreHere }
+  };
 }

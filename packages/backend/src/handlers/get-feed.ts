@@ -82,9 +82,9 @@ export async function handler(
   }
   const query = parseFeedQuery(event.queryStringParameters, Boolean(viewer));
   if (!query) return json(400, { code: "INVALID_QUERY", message: "Invalid feed options." });
-  const { candidates, nextCursor } = await feedPage(query, viewer?.userId);
+  const { candidates, nextCursor, followingPage } = await feedPage(query, viewer?.userId);
   const posts = candidates.length ? await hydrate(candidates, viewer) : [];
-  const response = json(200, { posts, nextCursor });
+  const response = json(200, { posts, nextCursor, followingPage });
   return {
     ...response,
     headers: {
