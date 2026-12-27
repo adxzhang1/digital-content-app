@@ -108,7 +108,10 @@ test("guest edits persist, only selected Originals play, and deletion removes th
   await page.keyboard.press("ArrowDown");
   await expect(ren).toContainText("A midnight drive");
   await expect(ren).toBeInViewport({ ratio: 0.95 });
-  await expect(page.getByLabel("Posts viewed")).toHaveAttribute("max", "2");
+  await expect(page.getByLabel("Post position")).toHaveAttribute("max", "2");
+  await expect(page.getByLabel("Post position")).toHaveAttribute("value", "2");
+  await expect(page.getByRole("navigation", { name: "Mobile" }).getByRole("link", { name: "Orbits" }))
+    .toHaveAttribute("aria-current", "page");
   await page.getByRole("navigation", { name: "Current orbit" }).getByRole("link").tap();
   await page.getByRole("button", { name: "Edit After midnight" }).tap();
   await dialog.getByRole("button", { name: "Remove orbit" }).tap();

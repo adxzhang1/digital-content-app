@@ -13,11 +13,15 @@ Run commands from the repository root. See [local setup](../../README.md#run-loc
 
 ## Routes and data
 
-The feed at `/` supports vertical snap scrolling and arrow keys. Photo sets also scroll horizontally. `/?tab=following` selects the personal feed. Explore searches loaded posts and starter galleries and can look up an exact creator handle. Topic filters apply to the curated galleries.
+Spotlight at `/` supports vertical snap scrolling, arrow keys and a numbered contents index. The index lists up to 12 loaded posts per page. Opening a dialog pauses playback, and closing it resumes a clip only if playback was requested. Photo sets scroll horizontally. `/?tab=following` selects followed creators. Press Command+K or Ctrl+K in the feed to search Explore. It combines local matches with paginated handle-prefix queries. Topic filters apply to curated galleries.
+
+Private feeds live at `/orbits/`. Guests can combine Originals on this device. Signing in offers an explicit import that copies a guest selection. Account Orbits live in DynamoDB. The same `/?orbit=1` URL resolves independently for each viewer. Named starter selections like `/?orbit=sunset` use the bundled catalog. The [discovery guide](../../packages/backend/DISCOVERY.md) covers access and conflict handling.
+
+`/activity/` lists recent follows, likes and comments for the signed-in creator. It reads on demand. The browser does not poll for notifications. `/saved/` shows a private library with list and grid views.
 
 CloudFront serves exported profile and post shells for `/profiles/{username}/` and `/profiles/{username}/posts/{postId}/`. The browser resolves the actual URL on hydration. The local preview loads the [same routing function](../../infra/lib/web-router.js). Keep these rewrites in sync with static route generation.
 
-Studio lives at `/me/`. Drafts are saved explicitly to IndexedDB for the current creator. They survive sign-out on that browser and can be lost if the browser clears storage. Originals use local storage scoped by account or guest. Interactions on real posts go to the API. Memberships and following are at `/me/subscriptions/`.
+Studio lives at `/me/`. Drafts are scoped to the current creator in IndexedDB. Publishing also saves a recovery copy by default. Creators can disable this in the composer. They survive sign-out on that browser and can be lost if the browser clears storage. Originals use local storage scoped by account or guest. Interactions on real posts go to the API. Memberships and following are at `/me/subscriptions/`.
 
 ## Mobile checks
 

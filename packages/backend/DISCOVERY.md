@@ -5,10 +5,11 @@
 | `GET /discover` | Anonymous | Recently published posts and locked cards |
 | `GET /feed` | Onboarded | Same order, with access, hearts and saves checked for the viewer |
 | `GET /feed?following=true` | Onboarded | Recent posts from followed creators |
+| `GET /feed?orbitId=1` | Onboarded | Recent posts from the creators in the viewer’s first Orbit |
 | `GET /me/subscriptions` | Onboarded | Up to 60 creators the viewer follows |
 | `GET /creators/search?q=ari` | Anonymous | Creators whose handles start with `ari` |
 
-The three feed options accept `limit` from 1 through 12 and default to 8.
+The four feed options accept `limit` from 1 through 12 and default to 8.
 They return `{ posts, nextCursor? }`. Each post includes a creator `profile`
 without aggregate counts, `visibility`, `locked`, `liked`, `saved`, and
 `commentCount`. Locked cards have empty captions and media. The subscriptions
@@ -16,6 +17,14 @@ list returns `{ profiles, nextCursor? }`. Pass a returned `nextCursor` unchanged
 as the URL-encoded `cursor` with the same feed options to request the next page.
 Only absence of a cursor marks the end. A stale index entry or a group with
 no eligible posts can produce an empty page.
+
+## Private Orbits
+
+Use `GET /me/orbits` for the authenticated viewer’s shelf and the current public details of its creators. The Users table stores one item per occupied slot with `PK = ORBITS#<viewer user ID>` and `SK = ORBIT#<slot>`. Slots 1 through 8 enforce the account limit without a count query. The shelf lookup reads at most eight records plus a batch of up to 64 distinct creator profiles.
+
+Create a collection with `PUT /me/orbits/{slot}`, a trimmed title of 1–36 characters, a theme (`ember`, `lunar`, `ocean` or `citrus`) and `profileIds` containing one to eight distinct creator IDs. Leave out `revision` when creating. Include the last returned revision on edits, and use `DELETE /me/orbits/{slot}?revision=…` to remove it. A conditional write prevents losing another device’s changes. On HTTP 409, reload the shelf and review the current version before retrying.
+
+`orbitId` and `following=true` are mutually exclusive. The authenticated feed reads the requested slot consistently and merges at most eight GSI1 creator timelines. The browser renders bundled Originals separately. An unavailable slot returns no posts. An Orbit never grants access. Locked results omit captions and media just as in the global feed.
 
 ## Creator directory
 

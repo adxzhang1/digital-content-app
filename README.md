@@ -2,14 +2,16 @@
 
 A mobile-first web app for independent creators to publish photo sets and short videos, build a following and offer exclusive posts.
 
-[Development site](https://d35094fq173bqe.cloudfront.net/) · [Original video](https://d35094fq173bqe.cloudfront.net/?post=orbit-motion) · [Creator Studio](https://d35094fq173bqe.cloudfront.net/me/) · [Guidelines](https://d35094fq173bqe.cloudfront.net/about/)
+[Development site](https://d35094fq173bqe.cloudfront.net/) · [Personal Orbits](https://d35094fq173bqe.cloudfront.net/orbits/) · [Original video](https://d35094fq173bqe.cloudfront.net/?post=orbit-motion) · [Creator Studio](https://d35094fq173bqe.cloudfront.net/me/) · [Guidelines](https://d35094fq173bqe.cloudfront.net/about/)
 
 The development site uses the existing AWS and Firebase development environment. Uploads, follows and comments on real accounts persist. **Billing is disabled.** Orbit Originals are fictional starter galleries with separate browser-local reactions, follows, notes and saves.
 
 ## Product
 
-- Browse by swiping up and down, swipe across a photo set, explore creators by handle, follow for free and save posts privately.
-- Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, check processing, update captions and remove posts.
+- Spotlight pairs framed artwork with a creator byline, caption and post actions. The book icon opens a numbered contents index. Jump to any loaded post, swipe through a photo set, or choose an upcoming post on desktop.
+- Build private Orbits of up to eight creators each. Remix starter collections, add someone from a profile or post menu, and import a guest selection into your account by choice. A custom feed respects the audience on every post.
+- Search creator handles in Explore, follow for free, revisit saved work as a grid or list, and see recent follows, likes and comments in Activity.
+- Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, recover interrupted uploads, check processing, update captions and remove posts. Studio Insights compares the current like and comment counts on up to 100 published posts.
 - The API checks public, followers-only and members-only access before returning captions, signing media or allowing interaction. Older posts without an audience stay restricted to signed-in viewers with completed profiles and are excluded from discovery.
 - Stripe Connect, hosted Checkout and the customer portal support a USD 5 monthly plan per creator when configured. Only the server can grant membership. A free follow never grants members-only access.
 
@@ -35,7 +37,7 @@ npm run test:e2e
 npm run test:export
 ```
 
-The two browser runs exercise the same Playwright scenarios against Next development mode and the static release respectively. Both use installed Chrome, with test fixtures for account, billing and media flows. The infrastructure suite synthesizes a template, then checks configuration, routing and deployment safeguards. See the [web guide](apps/web/README.md) for previews and mobile checks.
+The two browser runs exercise the same Playwright scenarios against Next development mode and the static release respectively. Both use installed Chrome, with test fixtures for account, billing and media flows. The infrastructure suite synthesizes a template, then checks configuration, routing and deployment safeguards. See the [web guide](apps/web/README.md) for previews and mobile checks. The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises the deployed API with two temporary accounts and one small photo. It incurs normal service charges.
 
 ## Architecture and operations
 
@@ -53,5 +55,5 @@ The two browser runs exercise the same Playwright scenarios against Next develop
 1. Provision an isolated production stage with its own Firebase project, service credentials, signing keys and authorized web origin. Review the CDK diff and test backup recovery, rollback and alert delivery.
 2. Assign operators for support, account deletion requests, abuse reports and appeals. Review privacy, retention, terms, rights, prohibited content, tax and refund policies. The current content policy is for non-explicit creative work.
 3. Obtain provider approval for the business model. Complete the [sandbox checklist](packages/backend/BILLING.md) before enabling live payments. Never rely on a browser redirect for access.
-4. Configure an AWS Budget with a monitored recipient. Verify actual spend per upload, minute of video and feed session. Storage, queue polling and traffic can incur costs. The default daily site-wide video reservation limit is 20. Alerts and throttles cannot guarantee a dollar ceiling.
+4. Configure an AWS Budget with a monitored recipient. Verify actual spend per upload, minute of video and feed session. Storage, queue polling and traffic can incur costs. The default site-wide daily reservation limits are 20 videos and 1,024 MiB of photos and avatars. Alerts and throttles cannot guarantee a dollar ceiling.
 5. Run cost-bounded load tests on an isolated stage before raising quotas. Validate hot creators, skewed follower counts, media delivery, p95 latency, throttles, retry rates and queue backlog. A synthetic benchmark cannot establish live capacity. Following currently merges groups of 12 creators in sequence. Revisit this tradeoff for accounts following many active creators.
