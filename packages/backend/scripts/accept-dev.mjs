@@ -77,6 +77,16 @@ async function exercise(context) {
   const { account, api, run, stack } = context;
   const creator = await account(true);
   const viewer = await account(false);
+  for (const [path, method] of [
+    ["/moderation/reports", "GET"], ["/moderation/decisions", "GET"],
+    ["/moderation/review", "POST"], ["/moderation/decisions", "POST"]
+  ]) {
+    // A disposable verified creator never receives a moderator grant. Even
+    // an empty input must be denied before inspection or decision validation.
+    const denied = await api(creator, path, method, method === "POST" ? {} : undefined, 403);
+    check(denied.code === "MODERATOR_REQUIRED", "Missing moderator gate.");
+  }
+  console.log("Passed moderator restrictions for verified ordinary accounts.");
   const { profiles } = await api(null, "/creators/search?q=" + creator.username.slice(0, -3));
   check(profiles.some(p => p.profileId === creator.profileId && p.username === creator.username && !p.userId),
     "Creator prefix search failed.");
@@ -91,7 +101,11 @@ async function exercise(context) {
       !denied.caption && !denied.media, "Locked post did not separate public and private content.");
   }
   await api(viewer, "/posts/" + postId, "GET", undefined, 404);
-  console.log("Passed verification, photo upload, processing and private post gates.");
+  const reportPath = "/posts/" + postId + "/reports";
+  await api(viewer, reportPath, "POST", { target: "post", reason: "other" }, 404);
+  const previewReceipt = await api(viewer, reportPath, "POST", { target: "preview", reason: "other" }, 202);
+  check(previewReceipt.received === true, "Preview reporting failed.");
+  console.log("Passed verification, photo processing, private post gates and preview-only reporting.");
 
   const orbitPath = "/me/orbits/1";
   const orbitFeed = "/feed?orbitId=1";
@@ -153,7 +167,7 @@ async function exercise(context) {
   check(insights.posts.length === 1 && insights.posts[0].postId === postId &&
     insights.posts[0].likeCount === 1 && insights.posts[0].commentCount === 1 &&
     !(await api(viewer, "/me/insights")).posts.length, "Wrong insight counts or scope.");
-  const inbox = async user => (await api(user, "/me/activity")).events;
+  const inbox = async user => (await api(user, "/me/activity?notices=1")).events;
   const events = await inbox(creator);
   check(events.map(item => item.kind).sort().join() === "COMMENT,FOLLOW,LIKE" &&
     events.every(item => item.actor.profileId === viewer.profileId && !item.read) &&

@@ -230,6 +230,9 @@ export function createContext(withWeb = false) {
           }
           if (run.postId) {
             const post = "POST#" + run.postId;
+            remove(stack.posts, {
+              PK: "MODERATION#OPEN", SK: post + "#USER#" + viewer.userId
+            }, "reporterId", viewer.userId);
             const receipt = { PK: user, SK: "COMMENT_REQUEST#" + run.requestId };
             const { Item } = await db.send(new GetCommand({
               TableName: stack.posts, Key: receipt, ConsistentRead: true

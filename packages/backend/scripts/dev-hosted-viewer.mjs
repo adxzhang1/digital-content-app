@@ -28,9 +28,16 @@ export async function checkHostedViewer(stack, credentials, path, caption, previ
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block"
     });
     page.setDefaultTimeout(18000);
-    await page.context().route("**/*", route =>
-      permitted(route.request(), stack) ? route.continue() : route.abort()
-    );
+    let requestedReviews = false;
+    await page.context().route("**/*", route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === stack.api && url.pathname.startsWith("/moderation/")) {
+        requestedReviews = true;
+        return route.abort();
+      }
+      return permitted(request, stack) ? route.continue() : route.abort();
+    });
 
     async function locked() {
       await page.goto(postUrl);
@@ -58,12 +65,22 @@ export async function checkHostedViewer(stack, credentials, path, caption, previ
     step = "opening the viewer's withdrawn support thread";
     await page.goto(stack.web + "/help/?category=ACCOUNT");
     await page.getByText("Withdrawn", { exact: true }).waitFor();
-    step = "signing out and rechecking the locked post";
+    step = "checking the restricted review page as an ordinary account";
+    await page.goto(stack.web + "/moderation/");
+    await page.getByRole("heading", { name: "Restricted access" }).waitFor();
     await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
+    check(!(await page.getByRole("link", { name: "Moderation", exact: true }).count()),
+      "Review link appeared for an ordinary account.");
+    step = "signing out and rechecking the locked post";
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.waitForURL(stack.web + "/");
     await locked();
-    console.log("Passed hosted Chrome sign-in, exact return, private image load, Help and sign-out.");
+    step = "checking the restricted review page as a guest";
+    await page.goto(stack.web + "/moderation/");
+    await page.getByRole("main").getByRole("link", { name: "Sign in", exact: true }).waitFor();
+    check(!requestedReviews, "Unexpected request for restricted review data.");
+    console.log("Passed hosted Chrome sign-in, exact return, private image load, Help, sign-out and reviewer gates.");
   } catch {
     // Playwright errors can contain passwords, DOM text or signed URLs.
     throw new CheckFailed("Hosted Chrome check failed while " + step + ".");
