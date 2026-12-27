@@ -15,9 +15,17 @@ The Lambda authorizer uses [Firebase Admin revocation checks](https://firebase.g
 Both `POST /posts/upload` and `POST /me/profile-picture` require a completed profile and a Firebase ID token with a verified email. Refresh the token after verification. The API checks active ownership during the reservation transaction and checks again before queueing media. Completion also requires a verified email.
 
 1. A creator requests a reservation with `POST /posts/upload`, passing their own `profileId` and an ordered `media` list of `{contentType, sizeBytes}` objects. The server generates all IDs and object keys. The response includes a 15-minute S3 POST policy for each file.
-2. Upload each original directly to the signed S3 endpoint. Call `POST /posts` with the returned `postId`, the same profile, ordered media descriptors, a caption of up to 2,200 characters and an explicit `visibility`. A conditional write consumes the one-hour reservation. A changed, expired or reused reservation returns 409. Legacy clients with uploads started before this change must refresh and upload again.
+2. Upload each original directly to the signed S3 endpoint. Call `POST /posts` with the returned `postId`, the same profile, ordered media descriptors, a caption of up to 2,200 characters and an explicit `visibility`. A conditional write binds the one-hour reservation to this exact submission. A changed, expired or already processed reservation returns 409.
 3. Check `GET /posts/{postId}` as the owner. The post moves from `PROCESSING` to `READY` or `FAILED`. Only a ready post joins the profile and discovery indexes. Workers process each SQS record independently. The queues send persistent failures to their dead-letter queues after five receives. Check worker logs and post status before redriving. A failed post needs a fresh upload.
-4. Owners can send `PATCH /profiles/{username}/posts/{postId}` with `caption`, `publicPreview` or both to edit a ready post. The audience cannot be changed in place. DELETE hides the post and removes index keys. The explicit `deleteMode=force` option also removes known media objects and post metadata. Social records and previously delivered copies have separate lifetimes.
+4. Owners can send `PATCH /profiles/{username}/posts/{postId}` with `caption`, `publicPreview` or both to edit a ready post. The audience cannot be changed in place. DELETE hides the post and removes index keys. The explicit `deleteMode=force` option also removes the media and replaces the post with a minimal 24-hour acknowledgement. Social records and previously delivered copies have separate lifetimes.
+
+### Interrupted uploads and deletions
+
+Post and profile picture completion keep the expiring `UPLOADING` reservation until SQS accepts a ticket. The producer normally confirms `PROCESSING` immediately. The worker can confirm the same ticket independently if the producer stops after delivery. Deploy the ticket-aware workers first. During a rollback, keep them in place until any outstanding tickets drain. The workers also accept older jobs already marked `PROCESSING`.
+
+On a timeout or `503 QUEUE_UNAVAILABLE`, check the owner's post or profile picture status. If still `UPLOADING`, wait at least 10 seconds before explicitly retrying the identical request. Earlier retries can receive `429 QUEUE_RETRY_LATER`. A new upload spends another reservation. On a confirmed `PROCESSING` response, follow the existing job.
+
+Permanent deletion hides the post before removing its files. A second request while deletion holds a lease returns `409 PURGE_IN_PROGRESS`. Wait one minute before retrying. A `503 MEDIA_DELETE_INCOMPLETE` leaves the media references intact for the next authorized attempt. A timeout is inconclusive. Retry the same post ID as its owner. Neither in-flight processing nor an unverified old deletion is eligible for automatic removal. Older video tombstones without proof of publication require manual review.
 
 ### Public previews
 
@@ -62,7 +70,7 @@ The endpoint reads at most two GSI1 pages. It checks each candidate against the 
 
 A transaction reserves quota **before** issuing upload URLs. Abandoned grants count toward the limit. The image counter debits the full signed byte allowance of every file, including each member of a photo album. Set the CDK context values `-c imageUploadMiBPerDay=1024` and `-c videoUploadsPerDay=20` on deployments to tune the limits. Setting either limit to zero disables new reservations of that kind. Review actual output minutes, delivery, storage, Lambda and database usage before increasing it. Reservation counts cannot guarantee a dollar ceiling.
 
-Workers check the current creator before processing a queued upload. Both video dispatch and the final publication transaction require the creator to remain active. A removed creator's pending job fails without another paid dispatch. Already submitted video jobs can still incur processing and storage costs. Their output stays private.
+Workers check the current creator before processing a queued upload. Both video dispatch and the final publication transaction require the creator to remain active. New uploads also require the same account that reserved the media. A removed creator's pending job fails without another paid dispatch. Already submitted video jobs can still incur processing and storage costs. Their output stays private.
 
 Image workers validate and resize all photos before writing the first output. Each attempt has a unique output prefix. On a partial S3 write failure or a definitive publication rejection the worker attempts to remove only its own new outputs. A worker timeout or an ambiguous database commit can still leave unreferenced files. Reconcile the affected post or avatar metadata before removing any such files. The worker avoids deleting files that may already be published.
 
@@ -97,4 +105,4 @@ npm run typecheck --workspace=@digital-content/backend
 node --import tsx --test packages/backend/src/{lib,handlers}/*.test.ts
 ```
 
-The tests stub service calls. Before launch, use a development stack to verify a photo upload, rotated video with sound, silent video, private thumbnail refresh and access removal using separate creator and viewer accounts.
+The unit tests stub service calls. Run the [DynamoDB Local media suite](scripts/media-local.md) to exercise actual queue and deletion state transitions with stubbed SQS and S3 clients. Before launch, use a development stack to verify a photo upload, rotated video with sound, silent video, private thumbnail refresh and access removal using separate creator and viewer accounts.

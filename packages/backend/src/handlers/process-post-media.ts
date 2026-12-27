@@ -21,7 +21,8 @@ import {
   VideoCodec,
   type Output
 } from "@aws-sdk/client-mediaconvert";
-import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { processingMedia } from "../lib/media-handoff.js";
 import { imageBatch } from "../lib/image-batch.js";
 import { imageInput } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
@@ -382,19 +383,8 @@ async function processImages(
   }
 }
 
-async function processPost(postId: string, attempt: number) {
-  const result = await documentClient.send(
-    new GetCommand({
-      ConsistentRead: true,
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      }
-    })
-  );
-
-  const post = result.Item;
+async function processPost(postId: string, attempt: number, ticket?: string) {
+  const post = await processingMedia(postsTableName, { postId }, ticket);
 
   if (!post || post.postId !== postId || post.status !== "PROCESSING" || post.mediaConvertJobId) {
     return;
@@ -409,7 +399,8 @@ async function processPost(postId: string, attempt: number) {
       if (Date.now() - Date.parse(post.updatedAt) < 25 * 60_000) return;
       throw new Error("No confirmation from the video processor.");
     }
-    if (!await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
+    const profile = await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId);
+    if (!profile || (post.userId !== undefined && post.userId !== profile.userId)) {
       unavailable = true;
       throw new Error("Creator unavailable.");
     }
@@ -478,7 +469,7 @@ async function processPost(postId: string, attempt: number) {
 
 export async function handler(event: SQSEvent) {
   return processMediaBatch(event, async (body, attempt) => {
-    const { postId } = JSON.parse(body) as { postId: string };
-    await processPost(postId, attempt);
+    const { postId, queueTicket } = JSON.parse(body) as { postId: string; queueTicket?: string };
+    await processPost(postId, attempt, queueTicket);
   });
 }

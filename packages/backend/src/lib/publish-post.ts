@@ -3,7 +3,7 @@ import { TransactWriteCommand, UpdateCommand, type UpdateCommandInput } from "@a
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { feedIndexKeys } from "./feed-index.js";
-import { activeProfileCondition } from "./profile-state.js";
+import { activeOwnerCondition, activeProfileCondition } from "./profile-state.js";
 
 type PostTransition = Pick<UpdateCommandInput, "UpdateExpression" |
   "ExpressionAttributeNames" | "ExpressionAttributeValues"> & { claimVideo?: boolean };
@@ -13,12 +13,17 @@ type PostTransition = Pick<UpdateCommandInput, "UpdateExpression" |
 export async function transitionPost(
   table: string, post: Record<string, unknown>, change: PostTransition
 ): Promise<boolean> {
-  const { profileId, postId } = post;
+  const { profileId, postId, userId } = post;
   if (typeof profileId !== "string" || typeof postId !== "string") throw new Error("Invalid processing row.");
+  if (userId !== undefined && (typeof userId !== "string" || !userId)) throw new Error("Invalid upload owner.");
   const Key = { PK: "POST#" + postId, SK: "METADATA" };
   const condition = "profileId = :ownerProfile AND postId = :post AND #status = :processing" +
+    (userId ? " AND userId = :user" : " AND attribute_not_exists(userId)") +
     (change.claimVideo ? " AND attribute_not_exists(dispatchId) AND attribute_not_exists(mediaConvertJobId)" : "");
-  const values = { ":ownerProfile": profileId, ":post": postId, ":processing": "PROCESSING" };
+  const values = {
+    ":ownerProfile": profileId, ":post": postId, ":processing": "PROCESSING",
+    ...(userId && { ":user": userId })
+  };
   try {
     await documentClient.send(new TransactWriteCommand({
       TransactItems: [
@@ -31,7 +36,7 @@ export async function transitionPost(
         { ConditionCheck: {
           TableName: requireEnv("PROFILES_TABLE_NAME"),
           Key: { PK: "PROFILE#" + profileId, SK: "METADATA" },
-          ...activeProfileCondition(profileId)
+          ...(userId ? activeOwnerCondition({ profileId, userId }) : activeProfileCondition(profileId))
         } }
       ]
     }));

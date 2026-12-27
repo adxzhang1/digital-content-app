@@ -387,6 +387,9 @@ export class ApplicationStack extends cdk.Stack {
         }
       });
       producer.addEnvironment(variable, queue.queueUrl);
+      // Workers must understand staged media tickets before an upgraded
+      // producer can deliver the first one during a rolling deployment.
+      producer.node.addDependency(consumer);
       queue.grantSendMessages(producer);
       consumer.addEventSource(new SqsEventSource(queue, {
         batchSize: 5,

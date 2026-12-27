@@ -10,6 +10,7 @@ import {
   TransactWriteCommand,
   UpdateCommand
 } from "@aws-sdk/lib-dynamodb";
+import { processingMedia } from "../lib/media-handoff.js";
 import { imageBatch } from "../lib/image-batch.js";
 import { imageInput } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
@@ -154,18 +155,9 @@ async function deletePreviousProfilePicture(profileId: string, previousImageId: 
   }
 }
 
-async function processProfilePicture(profileId: string, imageId: string, attempt: number) {
-  const result = await documentClient.send(
-    new GetCommand({
-      ConsistentRead: true,
-      TableName: profilesTableName,
-      Key: {
-        PK: `PROFILE_IMAGE#${imageId}`,
-        SK: "METADATA"
-      }
-    })
-  );
-  const image = result.Item as ProfilePicture | undefined;
+async function processProfilePicture(profileId: string, imageId: string, attempt: number, ticket?: string) {
+  const row = await processingMedia(profilesTableName, { profileId, imageId }, ticket);
+  const image = row as ProfilePicture | undefined;
 
   if (
     !image ||
@@ -367,7 +359,9 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
 
 export async function handler(event: SQSEvent) {
   return processMediaBatch(event, async (body, attempt) => {
-    const { profileId, imageId } = JSON.parse(body) as { profileId: string; imageId: string };
-    await processProfilePicture(profileId, imageId, attempt);
+    const { profileId, imageId, queueTicket } = JSON.parse(body) as {
+      profileId: string; imageId: string; queueTicket?: string
+    };
+    await processProfilePicture(profileId, imageId, attempt, queueTicket);
   });
 }

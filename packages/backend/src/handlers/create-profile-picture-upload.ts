@@ -94,6 +94,7 @@ export async function handler(
                 PK: `PROFILE_IMAGE#${imageId}`,
                 SK: "METADATA",
                 uploadExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+                userId: authenticatedUser.userId,
                 ...profilePicture
               },
               ConditionExpression: "attribute_not_exists(PK)"

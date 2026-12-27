@@ -2,21 +2,18 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { z } from "zod";
 import {
   authErrorResponse,
   requireVerifiedCreator,
   userOwnsProfile
 } from "../lib/auth.js";
-import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { publishAudiences } from "../lib/post-visibility.js";
 import { publicPreviewSchema, supportsPublicPreview } from "../lib/public-preview.js";
 import { canSellMembership } from "../lib/entitlements.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
-import { sqsClient } from "../lib/sqs.js";
+import { queueMedia, queueProblem } from "../lib/media-handoff.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { toPostResponse } from "../lib/posts.js";
 import { hasActiveOwner } from "../lib/profiles.js";
@@ -110,77 +107,35 @@ export async function handler(
   }
 
   const createdAt = new Date().toISOString();
-  const post = {
-    postId,
-    profileId,
-    caption,
-    publicPreview,
-    visibility,
-    status: "PROCESSING",
-    media,
-    createdAt,
-    updatedAt: createdAt,
-    likeCount: 0
-  };
-
-  try {
-    // Match the full ordered list issued by the server. Comparing just a
-    // filename prefix would allow invented uploads to bypass video budgets.
-    await documentClient.send(new UpdateCommand({
-      TableName: postsTableName,
-      Key: { PK: `POST#${postId}`, SK: "METADATA" },
-      ConditionExpression:
-        "#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now",
-      UpdateExpression:
-        "SET #status = :processing, #visibility = :visibility, caption = :caption, " +
-        (publicPreview ? "publicPreview = :publicPreview, " : "") +
-        "createdAt = :created, updatedAt = :created, version = :one, likeCount = :zero REMOVE expiresAt",
-      ExpressionAttributeNames: {
-        "#status": "status", "#visibility": "visibility", "#media": "media"
-      },
-      ExpressionAttributeValues: {
-        ":uploading": "UPLOADING", ":owner": profileId, ":media": media,
-        ":now": Math.floor(Date.now() / 1000), ":processing": "PROCESSING",
-        ...(publicPreview && { ":publicPreview": publicPreview }),
-        ":visibility": visibility, ":caption": caption, ":created": createdAt, ":one": 1, ":zero": 0
-      }
-    }));
-  } catch (error) {
-    if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
-      return json(409, {
-        code: "INVALID_RESERVATION",
-        message: "Upload details changed, expired or have already been submitted."
-      });
+  const result = await queueMedia({
+    table: postsTableName, queue: postProcessingQueueUrl, job: { postId }, owner: profileId,
+    // Match the complete ordered list to enforce video and image budgets.
+    // Never let a second submission change a potentially in-flight audience.
+    condition: "#media = :media AND expiresAt > :now AND postId = :post AND " +
+      "(attribute_not_exists(userId) OR userId = :user) AND " +
+      "(attribute_not_exists(queueTicket) OR (#visibility = :visibility AND caption = :caption AND " +
+      (publicPreview ? "publicPreview = :publicPreview" : "attribute_not_exists(publicPreview)") + "))",
+    assignments: "#visibility = :visibility, caption = :caption, userId = :user, " +
+      (publicPreview ? "publicPreview = :publicPreview, " : "") +
+      "createdAt = if_not_exists(createdAt, :created), updatedAt = :created, version = :one, likeCount = :zero",
+    names: { "#visibility": "visibility", "#media": "media" },
+    values: {
+      ":media": media, ":post": postId, ":user": authenticatedUser.userId,
+      ...(publicPreview && { ":publicPreview": publicPreview }),
+      ":visibility": visibility, ":caption": caption, ":created": createdAt, ":one": 1, ":zero": 0
     }
-    throw error;
-  }
-
-  try {
-    await sqsClient.send(
-      new SendMessageCommand({
-        QueueUrl: postProcessingQueueUrl,
-        MessageBody: JSON.stringify({
-          postId
-        })
-      })
-    );
-  } catch {
-    // Never leave the composer polling a post that couldn't be queued.
-    await documentClient.send(new UpdateCommand({
-      TableName: postsTableName,
-      Key: { PK: `POST#${postId}`, SK: "METADATA" },
-      UpdateExpression: "SET #status = :failed, updatedAt = :now",
-      ConditionExpression: "#status = :processing",
-      ExpressionAttributeNames: { "#status": "status" },
-      ExpressionAttributeValues: { ":failed": "FAILED", ":processing": "PROCESSING", ":now": new Date().toISOString() }
-    }));
-    return json(500, {
-      code: "POST_FINALIZE_FAILED",
-      message: "Could not finalize post."
+  });
+  if (result.status === "conflict") {
+    return json(409, {
+      code: "INVALID_RESERVATION",
+      message: "Upload details changed, expired or have already been submitted."
     });
   }
+  if (result.status !== "queued") return queueProblem(result.status);
 
-  return json(201, {
-    post: await toPostResponse(post, getMediaSigningConfig())
-  });
+  const post = {
+    postId, profileId, caption, publicPreview, visibility, media, likeCount: 0,
+    status: "PROCESSING", createdAt: result.createdAt ?? createdAt, updatedAt: createdAt
+  };
+  return json(201, { post: await toPostResponse(post, getMediaSigningConfig()) });
 }

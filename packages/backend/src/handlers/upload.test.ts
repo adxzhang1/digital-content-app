@@ -96,6 +96,7 @@ test("profile picture grants use a temporary prefix and debit the avatar quota",
     const [image, check, quota, global] = command.input.TransactItems!;
     assert.match(image.Put?.Item?.originalKey, /^profiles\/original-v2\/creator\//);
     assert.equal(check.ConditionCheck?.Key?.PK, "PROFILE#creator");
+    assert.equal(image.Put?.Item?.userId, "viewer");
     assert.equal(quota.Update?.ExpressionAttributeValues?.[":remaining"], 9);
     assert.ok(image.Put?.Item?.uploadExpiresAt > Date.now() / 1000 + 3500);
     assert.equal(global.Update?.Key?.PK, "UPLOAD_QUOTA#SITE");
@@ -108,6 +109,7 @@ test("profile picture grants use a temporary prefix and debit the avatar quota",
   assert.equal(result.statusCode, 200);
   const { upload, profilePicture } = JSON.parse(result.body!);
   assert.equal(upload.fields.key, profilePicture.originalKey);
+  assert.equal(profilePicture.userId, undefined);
 });
 
 test("finalization accepts only the exact unexpired reservation and a valid audience, then queues once", async t => {
@@ -115,6 +117,7 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
   const { handler: finalize } = await import("./finalize-post.js");
   let reservation: Record<string, unknown> | undefined;
   let queued = 0;
+  let ticket: string;
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof TransactWriteCommand) {
       reservation = command.input.TransactItems![0].Put!.Item!;
@@ -122,28 +125,38 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
     }
     if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof UpdateCommand);
-    assert.match(command.input.ConditionExpression!, /#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now/);
-    assert.match(command.input.UpdateExpression!, /REMOVE expiresAt/);
-    assert.doesNotMatch(command.input.UpdateExpression!, /publicPreview/);
     const values = command.input.ExpressionAttributeValues!;
+    if (values[":processing"]) {
+      assert.equal(queued, 1);
+      assert.equal(values[":ticket"], ticket);
+      assert.match(command.input.ConditionExpression!, /queueTicket = :ticket/);
+      assert.match(command.input.UpdateExpression!, /REMOVE expiresAt, queueTicket, queueRetryAt/);
+      return {};
+    }
+    assert.match(command.input.ConditionExpression!, /#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now/);
+    assert.doesNotMatch(command.input.UpdateExpression!, /REMOVE|PROCESSING/);
+    assert.doesNotMatch(command.input.UpdateExpression!, /publicPreview/);
     assert.equal(values[":visibility"], "FOLLOWERS");
     assert.equal(values[":owner"], "creator");
+    assert.equal(values[":user"], "viewer");
     assert.equal(values[":uploading"], "UPLOADING");
     if (queued || values[":media"][0].originalKey !== (reservation!.media as {originalKey: string}[])[0].originalKey) {
       throw Object.assign(new Error("reservation"), { name: "ConditionalCheckFailedException" });
     }
     assert.deepEqual(values[":media"], reservation!.media);
-    return {};
+    ticket = values[":candidate"];
+    return { Attributes: { queueTicket: ticket } };
   });
   t.mock.method(sqsClient, "send", async (command: unknown) => {
     assert.ok(command instanceof SendMessageCommand);
-    assert.equal(JSON.parse(command.input.MessageBody!).postId, reservation!.postId);
+    assert.deepEqual(JSON.parse(command.input.MessageBody!), { postId: reservation!.postId, queueTicket: ticket });
     queued++;
     return {};
   });
   const result = await reserve(request(upload));
   const { postId, media } = JSON.parse(result.body!);
   assert.equal(reservation?.status, "UPLOADING");
+  assert.equal(reservation?.userId, "viewer");
   assert.match(media[0].originalKey, /^posts\/original-v2\/creator\//);
   const policy = JSON.parse(Buffer.from(media[0].upload.fields.Policy, "base64").toString());
   assert.ok(policy.conditions.some((rule: string[]) => rule[0] === "content-length-range" && Number(rule[2]) === maxVideoBytes));
@@ -154,6 +167,7 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
   assert.equal((await finalize(request(changed))).statusCode, 409);
   const resultWithoutPreview = await finalize(request(entry));
   assert.equal(resultWithoutPreview.statusCode, 201);
+  assert.doesNotMatch(resultWithoutPreview.body!, /queueTicket|queueRetryAt|userId/);
   assert.equal("publicPreview" in JSON.parse(resultWithoutPreview.body!).post, false);
   assert.equal((await finalize(request(entry))).statusCode, 409);
   assert.equal(queued, 1);
@@ -169,10 +183,11 @@ test("finalization stores an explicit preview only for exclusive posts", async t
   const send = t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof UpdateCommand);
+    if (command.input.ExpressionAttributeValues?.[":processing"]) return {};
     assert.match(command.input.UpdateExpression!, /publicPreview = :publicPreview/);
     assert.equal(command.input.ExpressionAttributeValues?.[":publicPreview"], "First look");
     assert.equal(command.input.ExpressionAttributeValues?.[":caption"], payload.caption);
-    return {};
+    return { Attributes: { queueTicket: "test" } };
   });
   const queued = t.mock.method(sqsClient, "send", async () => ({}));
   for (const change of [
@@ -242,17 +257,33 @@ test("avatar completion rejects expired reservations and atomically clears expir
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     assert.ok(command instanceof UpdateCommand);
+    if (command.input.ExpressionAttributeValues?.[":processing"]) {
+      assert.equal(queued, 1);
+      assert.match(command.input.UpdateExpression!, /REMOVE uploadExpiresAt/);
+      return {};
+    }
     assert.match(command.input.ConditionExpression!, /uploadExpiresAt > :now/);
     assert.match(command.input.ConditionExpression!, /attribute_not_exists\(uploadExpiresAt\) AND createdAt > :cutoff/);
-    assert.match(command.input.UpdateExpression!, /REMOVE uploadExpiresAt/);
+    assert.doesNotMatch(command.input.UpdateExpression!, /REMOVE/);
+    assert.equal(command.input.ExpressionAttributeValues?.[":user"], "viewer");
     if (command.input.Key?.PK === "PROFILE_IMAGE#expired") {
       throw Object.assign(new Error("expired"), { name: "ConditionalCheckFailedException" });
     }
-    return { Attributes: { imageId: "ok", status: "PROCESSING" } };
+    return { Attributes: { imageId: "ok", status: "UPLOADING", queueTicket: "ticket", userId: "viewer" } };
   });
-  t.mock.method(sqsClient, "send", async () => { queued++; return {}; });
+  t.mock.method(sqsClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof SendMessageCommand);
+    assert.deepEqual(JSON.parse(command.input.MessageBody!), {
+      profileId: "creator", imageId: "ok", queueTicket: "ticket"
+    });
+    queued++;
+    return {};
+  });
   assert.equal((await handler(request({ imageId: "expired" }))).statusCode, 404);
-  assert.equal((await handler(request({ imageId: "ok" }))).statusCode, 202);
+  const response = await handler(request({ imageId: "ok" }));
+  assert.equal(response.statusCode, 202);
+  assert.equal(JSON.parse(response.body!).profilePicture.status, "PROCESSING");
+  assert.doesNotMatch(response.body!, /queueTicket|queueRetryAt|userId|originalKey/);
   assert.equal(queued, 1);
 });
 

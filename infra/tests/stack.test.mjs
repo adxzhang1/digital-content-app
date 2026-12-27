@@ -228,6 +228,16 @@ test("video completion failures are isolated from paid processing with send-only
   assert.doesNotMatch(JSON.stringify(actions), /mediaconvert:|dynamodb:(Delete|Put|Query|BatchGet)/);
 });
 
+test("media handoff deploys the ticket-aware workers before the producers", () => {
+  for (const [sender, worker] of [
+    ["FinalizePost", "ProcessPostMedia"], ["CompleteProfilePictureUpload", "ProcessProfilePicture"]
+  ]) {
+    const target = resource(worker + "Handler");
+    const id = Object.keys(template.Resources).find(key => template.Resources[key] === target);
+    assert.ok(resource(sender + "Handler").DependsOn?.includes(id), sender);
+  }
+});
+
 test("creator status checks grant just the profile operations each handler needs", () => {
   for (const [name, accesses] of [
     ["CreatePostUpload", ["ConditionCheckItem"]],

@@ -2,17 +2,14 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { SendMessageCommand } from "@aws-sdk/client-sqs";
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import {
   authErrorResponse,
   requireVerifiedCreator
 } from "../lib/auth.js";
-import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
-import { sqsClient } from "../lib/sqs.js";
+import { queueMedia, queueProblem } from "../lib/media-handoff.js";
 import { hasActiveOwner } from "../lib/profiles.js";
 
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
@@ -67,78 +64,22 @@ export async function handler(
     return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
   }
   const updatedAt = new Date().toISOString();
-  let profilePicture;
-
-  try {
-    const result = await documentClient.send(
-      new UpdateCommand({
-        TableName: profilesTableName,
-        Key: {
-          PK: `PROFILE_IMAGE#${imageId}`,
-          SK: "METADATA"
-        },
-        ConditionExpression:
-          "profileId = :profileId AND #status = :uploading AND " +
-          "(uploadExpiresAt > :now OR (attribute_not_exists(uploadExpiresAt) AND createdAt > :cutoff))",
-        UpdateExpression: "SET #status = :processing, updatedAt = :updatedAt REMOVE uploadExpiresAt",
-        ExpressionAttributeNames: {
-          "#status": "status"
-        },
-        ExpressionAttributeValues: {
-          ":profileId": authenticatedUser.profileId,
-          ":now": Math.floor(Date.now() / 1000),
-          ":cutoff": new Date(Date.now() - 3600_000).toISOString(),
-          ":uploading": "UPLOADING",
-          ":processing": "PROCESSING",
-          ":updatedAt": updatedAt
-        },
-        ReturnValues: "ALL_NEW"
-      })
-    );
-
-    profilePicture = result.Attributes;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.name === "ConditionalCheckFailedException"
-    ) {
-      return json(404, {
-        code: "PROFILE_PICTURE_NOT_FOUND",
-        message: "Profile picture not found."
-      });
+  const profileId = authenticatedUser.profileId;
+  const result = await queueMedia({
+    table: profilesTableName, queue: profilePictureProcessingQueueUrl,
+    job: { profileId, imageId }, owner: profileId,
+    condition: "imageId = :image AND (attribute_not_exists(userId) OR userId = :user) AND " +
+      "(uploadExpiresAt > :now OR (attribute_not_exists(uploadExpiresAt) AND createdAt > :cutoff))",
+    assignments: "userId = :user, updatedAt = :updatedAt",
+    values: {
+      ":image": imageId, ":user": authenticatedUser.userId,
+      ":cutoff": new Date(Date.now() - 3600_000).toISOString(), ":updatedAt": updatedAt
     }
-
-    throw error;
-  }
-
-  if (!profilePicture) {
-    return json(404, {
-      code: "PROFILE_PICTURE_NOT_FOUND",
-      message: "Profile picture not found."
-    });
-  }
-
-  try {
-    await sqsClient.send(new SendMessageCommand({
-      QueueUrl: profilePictureProcessingQueueUrl,
-      MessageBody: JSON.stringify({ profileId: authenticatedUser.profileId, imageId })
-    }));
-  } catch {
-    await documentClient.send(new UpdateCommand({
-      TableName: profilesTableName,
-      Key: { PK: `PROFILE_IMAGE#${imageId}`, SK: "METADATA" },
-      ConditionExpression: "#status = :processing AND profileId = :owner",
-      UpdateExpression: "SET #status = :failed, updatedAt = :now",
-      ExpressionAttributeNames: { "#status": "status" },
-      ExpressionAttributeValues: {
-        ":processing": "PROCESSING", ":owner": authenticatedUser.profileId,
-        ":failed": "FAILED", ":now": new Date().toISOString()
-      }
-    }));
-    return json(503, { code: "QUEUE_UNAVAILABLE", message: "Please retry the profile picture upload." });
-  }
-
-  return json(202, {
-    profilePicture
   });
+  if (result.status === "conflict") {
+    return json(404, { code: "PROFILE_PICTURE_NOT_FOUND", message: "Profile picture not found." });
+  }
+  if (result.status !== "queued") return queueProblem(result.status);
+
+  return json(202, { profilePicture: { imageId, profileId, status: "PROCESSING", updatedAt } });
 }

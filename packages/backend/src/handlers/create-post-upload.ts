@@ -148,6 +148,7 @@ export async function handler(
               SK: "METADATA",
               postId,
               profileId,
+              userId: authenticatedUser.userId,
               status: "UPLOADING",
               media: reserved,
               expiresAt: Math.floor(Date.now() / 1000) + 3600
