@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { creatorUrl, matches, orderedFeed, originals, uniqueCreators } from "../src/features/discover/catalog.ts";
+
+test("editorial galleries have local assets and separate routes from real creators", () => {
+  assert.equal(uniqueCreators(originals.map(item => item.profile)).length, 7);
+  for (const { postId, media, profile } of originals) {
+    assert.ok(postId.startsWith("orbit-"));
+    assert.match(creatorUrl(profile), /^\/explore\/\?creator=/);
+    assert.ok(media.length > 0);
+    for (const { url } of [...media, profile.image]) {
+      assert.ok(existsSync(new URL("../public" + url, import.meta.url)));
+    }
+  }
+  assert.equal(creatorUrl({ profileId: "p_1", username: "miareyes" }), "/profiles/miareyes/");
+});
+
+test("feed consistently merges live and local pages with a pinned share target", () => {
+  const live = [{ postId: "a" }, { postId: "b" }, { postId: "a", locked: true }];
+  const local = [{ postId: "orbit-1" }, { postId: "orbit-2" }];
+  assert.deepEqual(orderedFeed(live, local, "orbit-2"), [local[1], live[2], live[1], local[0]]);
+  assert.deepEqual(orderedFeed(live, [], "missing"), [live[2], live[1]]);
+});
+
+test("explore matches a handle, location, category or caption", () => {
+  for (const query of ["@MiaReyes", "Los Angeles", "Photo", "daylight"]) {
+    assert.ok(matches(originals[0], query));
+  }
+  assert.ok(!matches(originals[0], "new york"));
+});

@@ -41,18 +41,18 @@
 
 .button {
   align-items: center;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.54);
+  background: rgba(0, 0, 0, 0.27);
+  border: 1px solid rgba(255, 255, 255, 0.23);
   border-radius: 50%;
-  color: rgba(0, 0, 0, 0.82);
+  color: white;
   cursor: pointer;
   display: flex;
-  height: 42px;
+  height: 34px;
   justify-content: center;
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 42px;
+  width: 34px;
   z-index: 2;
 }
 
@@ -68,19 +68,19 @@
 
 .button:disabled {
   cursor: default;
-  opacity: 0.35;
+  visibility: hidden;
 }
 
 .previous {
-  left: 24px;
+  left: 14px;
 }
 
 .next {
-  right: 24px;
+  right: 14px;
 }
 
 .dots {
-  bottom: 18px;
+  bottom: 13px;
   display: flex;
   gap: 6px;
   left: 50%;
@@ -100,9 +100,9 @@
   background: #ffffff;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) and (hover:none) {
   .button {
-    height: 38px;
+    display: none;
     width: 38px;
   }
 

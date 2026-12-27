@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ArrowDown, ArrowUp, Search, UsersRound } from "lucide-react";
+import Link from "next/link";
+import { useAuth } from "@/features/auth/auth-provider";
+import { useFeed } from "./use-feed";
+import { Post } from "./post";
+import { Suggestions } from "./suggestions";
+import styles from "./home.module.css";
+
+function Tabs({ following }: { following: boolean }) {
+  return (
+    <nav className={styles.tabs} aria-label="Feed">
+      <Link href="/" aria-current={!following ? "page" : undefined}>For you</Link>
+      <Link href="/?tab=following" aria-current={following ? "page" : undefined}>Following</Link>
+      <Link aria-label="Search" className={styles.search} href="/explore/?search=1"><Search size={22} /></Link>
+    </nav>
+  );
+}
+
+export function Home() {
+  const params = useSearchParams();
+  const following = params.get("tab") === "following";
+  const post = params.get("post");
+  return (
+    <main className={styles.home}>
+      <Timeline key={following ? "following" : post ?? "home"} following={following} first={post} />
+    </main>
+  );
+}
+
+function Timeline({ following, first }: { following: boolean; first: string | null }) {
+  const { account } = useAuth();
+  const { posts, feed, waiting } = useFeed(following, first);
+  const [selected, select] = useState<string | null>(first);
+  const index = Math.max(0, posts.findIndex(post => post.postId === selected));
+  const viewer = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetching, fetchNextPage, isError } = feed;
+
+  // Preserve the current post if a background refresh or page arrival adds
+  // posts above it. Scrolling itself updates selection, never the reverse.
+  const previousOrder = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const element = viewer.current;
+    if (element && selected && previousOrder.current.indexOf(selected) !== index) {
+      element.scrollTop = element.clientHeight * index;
+    }
+    previousOrder.current = posts.map(post => post.postId);
+  }, [posts, index, selected]);
+
+  const step = useCallback((direction: number) => {
+    const element = viewer.current;
+    if (!element) return;
+    element.scrollTo({
+      top: (index + direction) * element.clientHeight,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }, [index]);
+
+  useEffect(() => {
+    function keyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
+          document.querySelector("dialog[open]") ||
+          (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        step(event.key === "ArrowDown" ? 1 : -1);
+      }
+    }
+    window.addEventListener("keydown", keyboard);
+    return () => window.removeEventListener("keydown", keyboard);
+  }, [step]);
+
+  const remaining = posts.length - index;
+  useEffect(() => {
+    if (!hasNextPage || isFetching || isError || !posts.length) return;
+    // Avoid unbounded reads if a page is empty or only contains duplicates.
+    const live = feed.data?.pages.at(-1)?.posts;
+    if (!live?.length) return;
+    const end = posts.findIndex(post => post.postId === live.at(-1)?.postId);
+    if (remaining <= 3 || (index > 0 && end >= index && end - index < 3)) {
+      void fetchNextPage();
+    }
+  }, [index, posts, remaining, hasNextPage, isFetching, isError, fetchNextPage, feed.data]);
+
+  const noResults = !posts.length && !waiting;
+  return (
+    <>
+      <section className={styles.stage} aria-label="Posts">
+        <Tabs following={following} />
+        {posts.length > 0 && (
+          <div className={styles.viewer} ref={viewer} onScroll={event => {
+            const el = event.currentTarget;
+            const next = Math.round(el.scrollTop / el.clientHeight);
+            if (posts[next] && next !== index) select(posts[next].postId);
+          }}>
+            {posts.map((post, i) => (
+              <div key={post.postId} className={styles.frame} inert={index !== i}>
+                {Math.abs(i - index) <= 1 && <Post item={post} active={index === i} />}
+              </div>
+            ))}
+          </div>
+        )}
+        {noResults && (
+          <div className={styles.empty}>
+            <UsersRound size={38} />
+            <h1>{isError ? "Couldn’t load posts" : "Your following feed"}</h1>
+            <p>{isError ? "Check your connection, then try again." : "Follow creators to see their latest posts here."}</p>
+            {!isError && <Link href="/explore/">Explore creators</Link>}
+            {!account && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
+          </div>
+        )}
+        {posts.length > 1 && (
+          <div className={styles.arrows}>
+            <button aria-label="Previous post" disabled={!index} onClick={() => step(-1)}><ArrowUp /></button>
+            <button aria-label="Next post" disabled={remaining === 1} onClick={() => step(1)}><ArrowDown /></button>
+          </div>
+        )}
+        {(isError || (hasNextPage && (remaining <= 1 || !feed.data?.pages.at(-1)?.posts.length))) && (
+          <button type="button" className={styles.retry} disabled={isFetching}
+            onClick={() => void (hasNextPage ? fetchNextPage() : feed.refetch())}>
+            {isFetching ? "Loading…" : isError ? "Retry live feed" : "Load more posts"}
+          </button>
+        )}
+      </section>
+      <Suggestions posts={posts} />
+    </>
+  );
+}

@@ -64,7 +64,7 @@ export function Navigation() {
   const { session, account } = useAuth();
   const [open, setOpen] = useState(false);
   const signIn = session.status === "needs_onboarding" ? "Finish setup" : "Sign in";
-  const profilePath = account ? `/profiles/${account.username}/` : signInLink(pathname);
+  const profilePath = account ? `/profiles/${account.username}/` : signInLink(session.status === "checking_firebase" ? "/" : pathname);
   return (
     <>
       <nav aria-label="Main" className={styles.sidebar}>

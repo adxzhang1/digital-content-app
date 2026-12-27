@@ -1,0 +1,129 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
+import { useAuth } from "@/features/auth/auth-provider";
+import { activePostRefreshOptions, refreshDelay } from "@/features/profile/media-refresh";
+import { detailOptions } from "@/features/profile/profile-post-api";
+import { PostMedia } from "@/features/post-feed/post-media";
+import { PostMediaVideoManager } from "@/features/post-feed/post-media-video-manager";
+import mediaStyles from "@/features/post-feed/post-feed.module.css";
+import { ActionRail } from "@/features/social/action-rail";
+import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
+import { creatorUrl, type FeedPost } from "./catalog";
+import { Avatar, Follow } from "./creator";
+import styles from "./home.module.css";
+
+function Locked({ post }: { post: FeedPost }) {
+  const membership = post.visibility === "MEMBERS";
+  return (
+    <div className={styles.locked}>
+      <div><LockKeyhole size={29} /></div>
+      <h2>{membership ? "Members only" : "Followers only"}</h2>
+      <p>{membership ? "Join" : "Follow"} {post.profile.displayName} to see this post.</p>
+      <ProfileSubscriptionButton
+        username={post.profile.username}
+        profileId={post.profileId}
+        only={membership ? "support" : "follow"}
+      />
+    </div>
+  );
+}
+
+function Caption({ post }: { post: FeedPost }) {
+  const { caption, location, profile } = post;
+  const [expanded, setExpanded] = useState(false);
+  const long = caption.length > 92 || caption.split("\n").length > 2;
+  return (
+    <footer className={styles.caption}>
+      <div className={styles.author}>
+        <a href={creatorUrl(profile)}>
+          <Avatar creator={profile} size={43} />
+          <div>
+            <strong>{profile.displayName}</strong>
+            <span>@{profile.username}</span>
+          </div>
+        </a>
+        {!post.locked && <Follow creator={profile} />}
+      </div>
+      {caption && (
+        <p>
+          {long && !expanded ? caption.replace(/\s+/g, " ").slice(0, 88) + "…" : caption}
+          {long && <button onClick={() => setExpanded(!expanded)}>{expanded ? "Less" : "More"}</button>}
+        </p>
+      )}
+      {location ? (
+        <div className={styles.meta}>
+          <MapPin size={14} />{location}
+          <i />
+          <Link href={"/explore/?topic=" + profile.topic}>{profile.topic}</Link>
+        </div>
+      ) : (
+        <div className={styles.meta}>
+          {post.visibility === "MEMBERS" ? <><Crown size={15} />Members only<i /></>
+            : post.visibility === "FOLLOWERS" && <><UsersRound size={15} />Followers only<i /></>}
+          <time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" })}</time>
+        </div>
+      )}
+    </footer>
+  );
+}
+
+export function Post({ item, active }: { item: FeedPost; active: boolean }) {
+  const { account } = useAuth();
+  const [cover, setCover] = useState(true);
+  const editorial = item.postId.startsWith("orbit-");
+  const delay = refreshDelay(item);
+  const detail = useQuery({
+    ...activePostRefreshOptions,
+    ...detailOptions(item.profile.username, item.postId, account?.userId),
+    enabled: !editorial && active && !item.locked,
+    initialData: !editorial && !item.locked && delay !== false && delay > 0 ? item : undefined,
+  });
+  const post = !editorial && !item.locked && detail.data
+    ? { ...item, ...detail.data }
+    : item;
+  const first = post.media[0];
+  const hlsUrl = first?.sources?.hls?.url;
+  const video = active && !post.locked && hlsUrl ? {
+    postId: post.postId,
+    mediaItemId: first.mediaId,
+    hlsUrl,
+    renew: async () => {
+      const { data } = await detail.refetch({ throwOnError: true });
+      const url = data?.media.find(m => m.mediaId === first.mediaId)?.sources?.hls?.url;
+      if (!url) throw new Error("Video unavailable");
+      return url;
+    },
+  } : null;
+
+  return (
+    <article className={styles.post} aria-label={"Post by " + item.profile.displayName}>
+      <div className={styles.card}>
+        {post.locked ? <Locked post={post} /> : (
+          <div className={mediaStyles.mediaStage}>
+            <PostMediaVideoManager activeVideo={video} isImageCover={cover}>
+              <PostMedia post={post} isActive={active} isImageCover={cover} thumbnail={null} />
+            </PostMediaVideoManager>
+            {editorial && (
+              <Link href="/about/#originals" className={styles.original}>
+                <Aperture size={15} />Orbit Original
+              </Link>
+            )}
+            <button className={styles.fit} type="button"
+              onClick={() => setCover(!cover)} title={cover ? "Fit to frame" : "Fill frame"}
+              aria-label={cover ? "Fit to frame" : "Fill frame"}>
+              {cover ? <Maximize2 size={17} /> : <Minimize2 size={17} />}
+            </button>
+          </div>
+        )}
+        <Caption post={post} />
+      </div>
+      <div className={styles.actions}>
+        <ActionRail profile={post.profile} post={post} active={active} />
+      </div>
+    </article>
+  );
+}
