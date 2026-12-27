@@ -1,16 +1,12 @@
 "use client";
 
-import { SupportButton } from "@/features/billing/membership";
-import { useParams, usePathname } from "next/navigation";
-import { signInLink } from "@/features/auth/flow";
-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import {
-  isAuthSessionLoading,
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
+import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
+import { signInLink } from "@/features/auth/flow";
+import { SupportButton } from "@/features/billing/membership";
+import { postDetailQueryRoot, profilePostsQueryRoot } from "@/features/profile/profile-post-api";
 import {
   getProfileSubscription,
   profileSubscriptionQueryKey,
@@ -21,106 +17,99 @@ import styles from "./profile-subscription-button.module.css";
 
 type ProfileSubscriptionButtonProps = {
   profileId: string;
+  username: string;
+  only?: "follow" | "support";
+  compact?: boolean;
+  /** The paged Following list already knows the viewer follows this account. */
+  onUnfollow?: (profileId: string) => void;
 };
 
 export function ProfileSubscriptionButton({
   profileId,
+  username,
+  only,
+  compact,
+  onUnfollow,
 }: ProfileSubscriptionButtonProps) {
-  const { username } = useParams<{ username: string }>();
-  const pathname = usePathname();
-  const auth = useAuth();
+  const { account, session } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const isOwnProfile = auth.account?.profileId === profileId;
-  const subscriptionQuery = useQuery({
-    enabled: isAccountReady && !isOwnProfile,
-    queryKey: profileSubscriptionQueryKey(profileId),
+  const isOwnProfile = account?.profileId === profileId;
+  const showFollow = only !== "support";
+  const queryKey = [...profileSubscriptionQueryKey(profileId), account?.userId];
+  const subscription = useQuery({
+    enabled: Boolean(account && showFollow && !isOwnProfile && !onUnfollow),
+    queryKey,
     queryFn: () => getProfileSubscription(profileId),
+    initialData: onUnfollow ? true : undefined,
   });
-  const subscriptionMutation = useMutation({
+  const update = useMutation({
     mutationFn: updateProfileSubscription,
     onSuccess: (subscribed) => {
-      queryClient.setQueryData(
-        profileSubscriptionQueryKey(profileId),
-        subscribed,
-      );
+      queryClient.setQueryData(queryKey, subscribed);
+      if (!subscribed) onUnfollow?.(profileId);
       void queryClient.invalidateQueries({
         queryKey: subscriptionsQueryKey,
+        refetchType: onUnfollow ? "none" : "active",
       });
+      for (const key of [
+        [...profilePostsQueryRoot, username],
+        [...postDetailQueryRoot, username],
+        ["feed"],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
     },
   });
 
-  if (isOwnProfile) {
-    return null;
-  }
-
-  const isLoading =
-    isAuthSessionLoading(auth.session) ||
-    (isAccountReady && subscriptionQuery.isPending);
-  if (isLoading) {
-    return (
-      <span
-        aria-label="Checking subscription"
-        className={styles.placeholder}
-        role="status"
-      />
-    );
-  }
-
-  const isSubscribed = isAccountReady ? subscriptionQuery.data : undefined;
-  const needsRetry = isAccountReady && isSubscribed === undefined;
-  const error =
-    subscriptionMutation.error instanceof Error
-      ? subscriptionMutation.error.message
-      : subscriptionQuery.error instanceof Error
-        ? subscriptionQuery.error.message
-        : "";
+  if (isOwnProfile) return null;
+  const loading = isAuthSessionLoading(session) ||
+    Boolean(account && showFollow && subscription.isPending);
+  const subscribed = account && (onUnfollow ? true : subscription.data);
+  const retry = account && subscription.isError && subscription.data === undefined;
+  const showSignIn = !account && only === "support";
 
   function handleClick() {
-    if (!isAccountReady) {
-      router.push(signInLink(pathname));
-      return;
+    if (!account) {
+      router.push(signInLink(window.location.pathname + window.location.search));
+    } else if (retry) {
+      void subscription.refetch();
+    } else {
+      update.mutate({ profileId, subscribe: !subscribed });
     }
-
-    if (needsRetry) {
-      void subscriptionQuery.refetch();
-      return;
-    }
-
-    subscriptionMutation.mutate({
-      profileId,
-      subscribe: !isSubscribed,
-    });
   }
 
   return (
-    <div className={styles.action}>
-      <button
-        aria-pressed={isSubscribed}
-        className={
-          isSubscribed || needsRetry ? styles.subscribed : styles.subscribe
-        }
-        disabled={subscriptionMutation.isPending}
-        onClick={handleClick}
-        type="button"
-      >
-        {needsRetry
-          ? "Retry"
-          : subscriptionMutation.isPending
-            ? "Updating…"
-            : isSubscribed
-              ? "Subscribed"
-              : "Subscribe free"}
-      </button>
-      {auth.account && (
-        <SupportButton
-          key={auth.account.userId + ":" + profileId}
-          account={auth.account}
-          creator={{ profileId, username }}
-        />
+    <div className={styles.action} data-compact={compact || undefined}>
+      {loading ? (
+        <span className={styles.placeholder} aria-label="Checking subscription" role="status" />
+      ) : (
+        <>
+          {(showFollow || showSignIn) && (
+            <button
+              aria-pressed={subscribed ?? undefined}
+              title={subscribed ? `Unfollow @${username}` : undefined}
+              className={subscribed || retry ? styles.subscribed : styles.subscribe}
+              disabled={update.isPending}
+              onClick={handleClick}
+              type="button"
+            >
+              {retry ? "Retry" : showSignIn ? "Sign in to join" :
+                subscribed ? <><Check size={15} aria-hidden />Following</> :
+                  <><Plus size={15} aria-hidden />Follow</>}
+            </button>
+          )}
+          {account && only !== "follow" && (
+            <SupportButton
+              key={account.userId + ":" + profileId}
+              account={account}
+              creator={{ profileId, username }}
+              showUnavailable={only === "support"}
+            />
+          )}
+        </>
       )}
-      {error ? <p role="alert">{error}</p> : null}
+      {update.isError && <p role="alert">Couldn’t update. Try again.</p>}
     </div>
   );
 }

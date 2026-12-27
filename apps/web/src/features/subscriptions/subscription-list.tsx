@@ -1,105 +1,134 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { Search, UsersRound } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  isAuthSessionLoading,
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
-import { getSubscriptions, subscriptionsQueryKey } from "./subscription-api";
+import { useAuth } from "@/features/auth/auth-provider";
+import { ProfileSubscriptionButton } from "./profile-subscription-button";
+import { getSubscriptionsPage, subscriptionsQueryKey } from "./subscription-api";
 import styles from "./subscription-list.module.css";
 
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
-  const auth = useAuth();
-  const router = useRouter();
-  const isAccountLoading = isAuthSessionLoading(auth.session);
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const subscriptionsQuery = useQuery({
-    enabled: isAccountReady,
-    queryKey: subscriptionsQueryKey,
-    queryFn: getSubscriptions,
+  const { account } = useAuth();
+  const client = useQueryClient();
+  const queryKey = [...subscriptionsQueryKey, "pages", account?.userId];
+  const query = useInfiniteQuery({
+    enabled: Boolean(account),
+    queryKey,
+    queryFn: ({ pageParam }) => getSubscriptionsPage(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => page.nextCursor,
   });
+  const following = useMemo(
+    () => query.data?.pages.flatMap(page => page.profiles) ?? [],
+    [query.data],
+  );
 
-  useEffect(() => {
-    if (!isAccountLoading && !isAccountReady) {
-      router.replace("/auth?next=/me/subscriptions");
-    }
-  }, [isAccountLoading, isAccountReady, router]);
-
-  if (isAccountLoading || !isAccountReady || subscriptionsQuery.isPending) {
-    return (
-      <div
-        aria-label="Loading subscriptions"
-        className={styles.loading}
-        role="status"
-      >
-        <span />
-      </div>
-    );
+  // Removing one creator must not fetch or re-sign every previously read page.
+  function removeCreator(profileId: string) {
+    void client.cancelQueries({ queryKey });
+    client.setQueryData<typeof query.data>(queryKey, current => current && ({
+      ...current,
+      pages: current.pages.map(page => ({
+        ...page,
+        profiles: page.profiles.filter(profile => profile.profileId !== profileId),
+      })),
+    }));
   }
 
-  if (subscriptionsQuery.isError) {
+  if (query.isPending) {
+    return <p className={styles.message} role="status">Loading creators…</p>;
+  }
+
+  if (query.isError && !query.data) {
     return (
       <p className={styles.message} role="alert">
-        Couldn’t load subscriptions.{" "}
-        <button onClick={() => void subscriptionsQuery.refetch()}>
-          Try again
-        </button>
-      </p>
-    );
-  }
-
-  if (subscriptionsQuery.data.length === 0) {
-    return (
-      <p className={styles.message}>
-        Free subscriptions will appear here.{" "}
-        <Link href="/">Find a creator →</Link>
+        Couldn’t load creators.
+        <button onClick={() => void query.refetch()}>Try again</button>
       </p>
     );
   }
 
   const term = filter.trim().replace(/^@/, "").toLowerCase();
-  const profiles = subscriptionsQuery.data.filter((profile) =>
+  const profiles = following.filter((profile) =>
     [profile.username, profile.displayName].some((value) =>
       value.toLowerCase().includes(term),
     ),
   );
   return (
-    <div className={styles.list}>
-      <input
-        type="search"
-        placeholder="Filter by name or username"
-        aria-label="Filter subscriptions"
-        value={filter}
-        onChange={(event) => setFilter(event.target.value)}
-      />
-      {!profiles.length && (
-        <p className={styles.message}>No matching creators.</p>
+    <section className={styles.list} aria-label="Following">
+      <div className={styles.heading}>
+        <UsersRound size={20} aria-hidden />
+        <h2>Following</h2>
+        <span>{following.length}{query.hasNextPage && "+"}</span>
+      </div>
+      {!following.length && !query.hasNextPage ? (
+        <div className={styles.message}>
+          <p>Creators you follow will appear here.</p>
+          <Link href="/explore/">Explore creators</Link>
+        </div>
+      ) : (
+        <label className={styles.search}>
+          <Search size={18} aria-hidden />
+          <input
+            type="search"
+            placeholder={query.hasNextPage ? "Filter loaded creators" : "Find a creator you follow"}
+            aria-label="Filter creators you follow"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        </label>
+      )}
+      {following.length > 0 && !profiles.length && (
+        <p className={styles.message}>
+          {query.hasNextPage ? "No matches in loaded creators." : "No matching creators."}
+        </p>
       )}
       {profiles.map((profile) => (
-        <Link
-          className={styles.profile}
-          href={`/profiles/${encodeURIComponent(profile.username)}`}
-          key={profile.profileId}
-        >
-          <div className={styles.avatar} aria-hidden={!profile.image?.url}>
-            {profile.image?.url ? (
-              <img alt="" src={profile.image.url} />
-            ) : (
-              <span>{profile.displayName.slice(0, 1).toUpperCase()}</span>
-            )}
-          </div>
-          <div className={styles.details}>
-            <strong>{profile.displayName}</strong>
-            <span>@{profile.username}</span>
-            {profile.bio ? <p>{profile.bio}</p> : null}
-          </div>
-        </Link>
+        <div key={profile.profileId} className={styles.row}>
+          <a
+            className={styles.profile}
+            href={`/profiles/${encodeURIComponent(profile.username)}/`}
+          >
+            <div className={styles.avatar} aria-hidden>
+              {profile.image?.url ? (
+                <Image alt="" src={profile.image.url} width={48} height={48} unoptimized />
+              ) : (
+                <span>{profile.displayName.slice(0, 1).toUpperCase()}</span>
+              )}
+            </div>
+            <div className={styles.details}>
+              <strong>{profile.displayName}</strong>
+              <span>@{profile.username}</span>
+            </div>
+          </a>
+          <ProfileSubscriptionButton
+            profileId={profile.profileId}
+            username={profile.username}
+            onUnfollow={removeCreator}
+            only="follow"
+            compact
+          />
+        </div>
       ))}
-    </div>
+      {query.isError && (
+        <p className={styles.message} role="alert">
+          Couldn’t refresh this list.
+          <button onClick={() => void query.refetch()}>Try again</button>
+        </p>
+      )}
+      {query.hasNextPage && (
+        <button
+          className={styles.load}
+          onClick={() => void query.fetchNextPage()}
+          disabled={query.isFetching}
+        >
+          {query.isFetchingNextPage ? "Loading…" : "Load more creators"}
+        </button>
+      )}
+    </section>
   );
 }
