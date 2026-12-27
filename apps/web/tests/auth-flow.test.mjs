@@ -14,6 +14,7 @@ test("auth only returns to known app routes", () => {
     "/?post=orbit-skyline-01",
     "/saved/",
     "/activity/",
+    "/moderation/",
     "/help/",
     "/help/?category=CLOSURE",
     "/help/?category=BILLING",
@@ -48,6 +49,8 @@ test("auth only returns to known app routes", () => {
     "/help/?category=ACCOUNT&redirect=outside",
     "/help/?message=personal",
     "/me/#other",
+    "/moderation/?caseId=private",
+    "/moderation/decisions/",
     "/?tab=following\n",
   ]) {
     assert.equal(authDestination(path), "/me");

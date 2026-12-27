@@ -42,8 +42,11 @@ async function request<T>(uid: string, signal: AbortSignal, path: string, input?
 export type View = "reports" | "decisions";
 
 export function loadPage(
-  uid: string, signal: AbortSignal, view: View, filter: ReportFilter, cursor?: string,
+  uid: string, signal: AbortSignal, view: View, filter: ReportFilter, cursor?: string, caseId?: string,
 ) {
+  if (view === "decisions" && caseId) {
+    return request<Decisions>(uid, signal, "review", { lookupCaseId: caseId });
+  }
   const params = new URLSearchParams({ ...(view === "reports" && filter), ...(cursor && { cursor }) });
   const path = view + (params.size ? "?" + params : "");
   return request<Reports | Decisions>(uid, signal, path);

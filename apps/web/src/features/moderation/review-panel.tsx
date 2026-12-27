@@ -50,7 +50,7 @@ function DecisionDialog({ action, cancel, confirm, saving }: {
 
 function Content({ review, showMedia }: { review: Review; showMedia: () => void }) {
   const { status, comment, target, caption, publicPreview, canShowMedia, media } = review;
-  if (status === "MISSING" || status === "DELETED") {
+  if (status === "MISSING" || status === "DELETED" || (target === "preview" && !publicPreview)) {
     return <p className={styles.note}>This content is no longer available for review.</p>;
   }
   if (target === "comment") return <blockquote dir="auto">{comment}</blockquote>;

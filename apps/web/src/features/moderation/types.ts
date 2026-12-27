@@ -20,6 +20,7 @@ export type Decision = Subject & {
   decidedAt: string;
   restoredByCaseId?: string;
   sourceCaseId?: string;
+  unavailable?: true;
 };
 export type ReviewSource = { reportToken: string } | { caseId: string };
 export type Review = Subject & {

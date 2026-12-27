@@ -28,6 +28,7 @@ async function services(page: Page, baseURL: string, reportsReady?: Promise<void
     history: [] as Decision[],
     queries: [] as Record<string, string>[],
     reviews: [] as Read[],
+    lookups: [] as string[],
     writes: [] as Write[],
     photos: [] as string[],
     requests: 0,
@@ -74,13 +75,18 @@ async function services(page: Page, baseURL: string, reportsReady?: Promise<void
       });
     }
     if (url.pathname === "/moderation/review" && method === "POST") {
+      const { lookupCaseId } = request.postDataJSON();
+      if (lookupCaseId) {
+        state.lookups.push(lookupCaseId);
+        return send({ decisions: state.history.filter(row => row.caseId === lookupCaseId) });
+      }
       const source: Read = request.postDataJSON();
       state.reviews.push(source);
       const hidden = "caseId" in source;
       const report = hidden
         ? state.history.find(item => item.caseId === source.caseId)
         : state.reports.find(item => item.reportToken === source.reportToken);
-      if (!report) return stale();
+      if (!report || ("unavailable" in report && report.unavailable)) return stale();
       const { target, postId, commentId, reportedAt, reason } = report;
       const review: Review = {
         target, postId, commentId, reportedAt, reason,
@@ -264,6 +270,41 @@ test("a post review fetches media only on request, uses its new token, and can b
   await expect(page.getByText(caption)).toHaveCount(0);
   await expect(button(page, /^Review hidden post/)).toHaveCount(0);
   expect(state.writes[1]).toEqual({ reviewToken: "review-3", action: "restore-post", rationale: "appeal", confirm: true });
+});
+
+test("appeal lookup shows only the matching decision and checks restore eligibility separately", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL!);
+  const id = "019d4ed4-af10-7000-8000-000000000001";
+  const other = "019d4ed4-af10-7000-8000-000000000002";
+  const action: Decision = {
+    target: "post", postId: "one", caseId: id, reason: "unsafe", reportedAt, decidedAt: reportedAt,
+    action: "hide-post", rationale: "unsafe",
+  };
+  state.history.push(action, { ...action, caseId: other, postId: "two", unavailable: true });
+  await login(page, "/moderation/");
+  await button(page, "Decisions").click();
+  await expect(page.getByText("Restoration unavailable")).toBeVisible();
+  const search = page.getByRole("textbox", { name: "Case ID" });
+  await search.fill("wrong");
+  await button(page, "Find case").click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("complete case ID");
+  expect(state.lookups).toEqual([]);
+  await search.fill(id.toUpperCase());
+  await button(page, "Find case").click();
+  await expect(page.getByText("Post hidden", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Restoration unavailable")).toHaveCount(0);
+  expect(state.lookups).toEqual([id]);
+  expect(state.reviews).toEqual([]);
+  expect(state.photos).toEqual([]);
+  await expect(page).toHaveURL("/moderation/");
+  await checkLayout(page);
+  action.unavailable = true;
+  await button(page, /^Review hidden post/).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("no longer available");
+  await expect(button(page, /^Review hidden post/)).toHaveCount(0);
+  await button(page, "Clear case search").click();
+  await expect(page.getByText("Restoration unavailable")).toHaveCount(2);
+  expect(state.writes).toEqual([]);
 });
 
 test("a stale preview cannot reveal member content or silently resubmit a decision", async ({ page, baseURL }) => {

@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowRight, Check, ChevronRight, FileText, Image, Inbox, MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, FileText, Image, Inbox, MessageSquare, Search, X } from "lucide-react";
+import { useState } from "react";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
 import type { Decision, Decisions, Reason, Report, ReportFilter, Reports, ReviewSource, Target } from "./types";
 import styles from "./moderation.module.css";
@@ -32,6 +33,38 @@ export function Filters({ filter, update }: {
 const icons = { post: Image, preview: FileText, comment: MessageSquare };
 type Inspect = (source: ReviewSource) => void;
 
+export function CaseFinder({ caseId, find }: { caseId?: string; find: (id?: string) => void }) {
+  const [value, setValue] = useState(caseId ?? "");
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <form className={styles.finder} role="search" aria-label="Decision history" autoComplete="off"
+      onSubmit={event => {
+        event.preventDefault();
+        const id = value.trim().toLowerCase();
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) {
+          setInvalid(true);
+          return;
+        }
+        find(id);
+      }}>
+      <div className={styles.filters}>
+        <input aria-label="Case ID" placeholder="Find by case ID" value={value} spellCheck={false}
+          autoCapitalize="off" aria-invalid={invalid} maxLength={64} onChange={event => {
+            setValue(event.currentTarget.value);
+            setInvalid(false);
+          }} />
+        <button type="submit" aria-label="Find case" className={styles.icon} disabled={!value.trim()}>
+          <Search size={18} aria-hidden />
+        </button>
+        {caseId && <button type="button" className={styles.icon} aria-label="Clear case search" onClick={() => find()}>
+          <X size={18} aria-hidden />
+        </button>}
+      </div>
+      {invalid && <p role="alert" className={styles.notice}>Enter a complete case ID from a decision notice.</p>}
+    </form>
+  );
+}
+
 function ReportRow({ report, active, open }: { report: Report; active: boolean; open: Inspect }) {
   const Icon = icons[report.target];
   const date = formatDate(report.reportedAt);
@@ -55,7 +88,7 @@ function ReportRow({ report, active, open }: { report: Report; active: boolean; 
 
 function DecisionRow({ item, active, open }: { item: Decision; active: boolean; open: Inspect }) {
   const date = formatDate(item.decidedAt);
-  const canReview = item.action === "hide-post" && !item.restoredByCaseId;
+  const canReview = item.action === "hide-post" && !item.restoredByCaseId && !item.unavailable;
   const content = (
     <>
       <span className={styles.badge}><Check size={19} aria-hidden /></span>
@@ -64,6 +97,7 @@ function DecisionRow({ item, active, open }: { item: Decision; active: boolean; 
         <strong>{actions[item.action].past}{item.restoredByCaseId && " · Restored"}</strong>
         <time dateTime={item.decidedAt}>{date}</time>
         {canReview && <span className={styles.reviewLink}>Review hidden post</span>}
+        {item.unavailable && <span className={styles.unavailable}>Restoration unavailable</span>}
       </span>
     </>
   );
@@ -90,11 +124,12 @@ function DecisionRow({ item, active, open }: { item: Decision; active: boolean; 
   );
 }
 
-export function Queue({ data, active, open, filtered, page, previous, next }: {
+export function Queue({ data, active, open, filtered, singleCase, page, previous, next }: {
   data: Reports | Decisions;
   active?: ReviewSource;
   open: Inspect;
   filtered: boolean;
+  singleCase: boolean;
   page: number;
   previous: () => void;
   next: () => void;
@@ -110,7 +145,8 @@ export function Queue({ data, active, open, filtered, page, previous, next }: {
       {rows.length ? <ul className={styles.rows}>{rows}</ul> : (
         <div className={styles.empty} role="status">
           <Inbox size={24} aria-hidden />
-          <p>{paged ? "No matches on this page."
+          <p>{singleCase ? "No matching case is available to you."
+            : paged ? "No matches on this page."
             : "decisions" in data ? "No decisions recorded here yet."
             : filtered ? "No reports match these filters." : "No open reports to review."}</p>
         </div>

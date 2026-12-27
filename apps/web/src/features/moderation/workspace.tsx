@@ -9,7 +9,7 @@ import { accountQueryKey, type AccountResponse } from "@/features/auth/account-a
 import { signInLink } from "@/features/auth/flow";
 import { inspectReport, loadPage, ReviewError, saveDecision, type View } from "./api";
 import { actions } from "./labels";
-import { Queue, Filters } from "./queue";
+import { CaseFinder, Queue, Filters } from "./queue";
 import { ReviewPanel } from "./review-panel";
 import type { Action, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "./types";
 import styles from "./moderation.module.css";
@@ -57,7 +57,7 @@ function Restricted() {
 
 type Selection = { source: ReviewSource; review?: Review };
 type Notice = { error?: boolean; text: string };
-type Page = { view: View; filter: ReportFilter; cursors: string[] };
+type Page = { view: View; filter: ReportFilter; cursors: string[]; caseId?: string };
 
 function Desk({ uid }: { uid: string }) {
   const client = useQueryClient();
@@ -106,7 +106,7 @@ function Desk({ uid }: { uid: string }) {
 
   useEffect(() => {
     const signal = start();
-    loadPage(uid, signal, page.view, page.filter, page.cursors.at(-1)).then(
+    loadPage(uid, signal, page.view, page.filter, page.cursors.at(-1), page.caseId).then(
       result => { if (!signal.aborted) setData(result); },
       error => { if (!signal.aborted) fail(error); },
     );
@@ -130,7 +130,18 @@ function Desk({ uid }: { uid: string }) {
       const review = await inspectReport(uid, signal, source, withMedia);
       if (!signal.aborted) setSelection({ source, review });
     } catch (error) {
-      if (!signal.aborted) fail(error);
+      if (signal.aborted) return;
+      if ("caseId" in source && error instanceof ReviewError && error.status === 409) {
+        // A post can be deleted or its creator suspended after listing the case.
+        setSelection(undefined);
+        setData(previous => previous && "decisions" in previous ? {
+          ...previous, decisions: previous.decisions.map(item =>
+            item.caseId === source.caseId ? { ...item, unavailable: true } : item),
+        } : previous);
+        setNotice({ error: true, text: "This post is no longer available to restore." });
+      } else {
+        fail(error);
+      }
     }
   }
 
@@ -171,10 +182,11 @@ function Desk({ uid }: { uid: string }) {
       {notice && <p className={styles.notice} role={notice.error ? "alert" : "status"}>{notice.text}</p>}
       <div className={styles.columns}>
         <div className={styles.inbox} tabIndex={-1} ref={list} role="region" aria-label={isOpen ? "Reports" : "Decision history"}>
-          {isOpen && <Filters filter={filter} update={value => navigate({ filter: value })} />}
+          {isOpen ? <Filters filter={filter} update={value => navigate({ filter: value })} />
+            : <CaseFinder key={page.caseId} caseId={page.caseId} find={caseId => navigate({ caseId })} />}
           {data ? (
             <Queue data={data} active={selection?.source} open={open}
-              filtered={!!filter.target || !!filter.reason} page={cursors.length + 1}
+              filtered={!!filter.target || !!filter.reason} singleCase={!!page.caseId} page={cursors.length + 1}
               next={() => { if (data.nextCursor) navigate({ cursors: [...cursors, data.nextCursor] }); }}
               previous={() => navigate({ cursors: cursors.slice(0, -1) })}
             />
