@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, CreditCard, Crown, LockKeyhole, Wallet } from "lucide-react";
 import { Modal } from "@/app/modal";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -21,23 +21,26 @@ import styles from "./membership.module.css";
 
 export function useMemberships(checkoutProfileId?: string) {
   const { account } = useAuth();
-  const query = useQuery({
+  const query = useInfiniteQuery({
     enabled: Boolean(account),
-    queryKey: ["memberships", account?.userId],
-    queryFn: fetchMemberships,
+    queryKey: ["memberships", account?.userId, checkoutProfileId ?? null],
+    queryFn: ({ pageParam }) => fetchMemberships(pageParam, checkoutProfileId),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => page.nextCursor,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     // The Checkout redirect can beat Stripe's webhook. Only the API can
     // confirm activation. Avoid long-lived polling if reconciliation fails.
     refetchInterval: ({ state }) =>
       state.data && !state.error && state.dataUpdateCount < 6 &&
-      checkoutStatus(state.data, checkoutProfileId) === "waiting" ? 3_000 : false,
+      checkoutStatus(state.data.pages[0], checkoutProfileId) === "waiting" ? 3_000 : false,
   });
+  const first = query.data?.pages[0];
   const creatorStatus = query.isPending ? "loading" :
-    query.isError ? "error" :
-    query.data.creatorStatus === "unlinked" ? "inactive" :
-    query.data.creatorStatus;
-  return { ...query, creatorStatus };
+    query.isError || !first ? "error" :
+    first.creatorStatus === "unlinked" ? "inactive" :
+    first.creatorStatus;
+  return { ...query, creatorStatus, first };
 }
 
 function TestMode({ mode }: Pick<BillingConfig, "mode">) {
@@ -88,8 +91,8 @@ function BillingError({ retry }: { retry: () => void }) {
   );
 }
 
-export function CreatorBilling() {
-  const { data, isError, refetch, creatorStatus } = useMemberships();
+export function CreatorBilling({ emailVerified }: { emailVerified: boolean }) {
+  const { first: data, isError, refetch, creatorStatus } = useMemberships();
   if (isError) return <BillingError retry={refetch} />;
   if (!data) return <p role="status">Checking payout status…</p>;
 
@@ -111,11 +114,19 @@ export function CreatorBilling() {
                 ? "Stripe is reviewing your details or needs more information. Complete setup before publishing members-only posts."
                 : "Connect your Stripe account to publish members-only posts and receive payouts."}
           </p>
-          <strong>{monthlyPrice(data)} USD per member each month</strong>
-          <StripeLink
-            action="connect"
-            label={ready ? "View payouts" : pending ? "Review setup" : "Connect Stripe"}
-          />
+          <p>
+            Members pay {monthlyPrice(data)} USD per month before tax.
+            {typeof data.platformFeePercent === "number" &&
+              ` Orbit’s platform fee is ${data.platformFeePercent}%.`}
+          </p>
+          {emailVerified ? (
+            <StripeLink
+              action="connect"
+              label={ready ? "View payouts" : pending ? "Review setup" : "Connect Stripe"}
+            />
+          ) : (
+            <p>Verify your email to connect Stripe.</p>
+          )}
         </>
       ) : (
         <p>
@@ -141,7 +152,7 @@ export function SupportButton({
   const [open, setOpen] = useState(false);
   const { data, isError, refetch } = useQuery({
     enabled: account.profileId !== creator.profileId,
-    queryKey: ["membership-offer", account.userId, creator.profileId],
+    queryKey: ["billing", "offer", account.userId, creator.profileId],
     queryFn: () => fetchOffer(creator.profileId),
     refetchOnWindowFocus: true,
     staleTime: 30_000,
@@ -212,10 +223,16 @@ export function Memberships({
   checkout: string | null;
   profileId: string | null;
 }) {
-  const target = (checkout === "success" && profileId) || undefined;
-  const { data, isError, refetch, isFetching } = useMemberships(target);
-  if (isError) return <BillingError retry={refetch} />;
+  const target = checkout === "success" && profileId && /^[a-zA-Z0-9_-]{1,100}$/.test(profileId)
+    ? profileId : undefined;
+  const query = useMemberships(target);
+  const { first: data, isError, refetch, isFetching } = query;
+  if (isError && !data) return <BillingError retry={refetch} />;
   if (!data) return <p role="status">Loading memberships…</p>;
+  // A pinned Checkout record may reappear in its normal sort position.
+  const records = new Map(query.data?.pages.flatMap(page =>
+    page.memberships.map(item => [item.profileId, item] as const),
+  ));
   const status = checkoutStatus(data, target);
   return (
     <section className={styles.list} aria-label="Paid memberships">
@@ -241,10 +258,10 @@ export function Memberships({
       )}
       {!data.enabled ? (
         <p>Paid memberships aren’t available yet. You can still follow creators for free.</p>
-      ) : !data.memberships.length ? (
-        !status && <p>Join a creator to unlock their members-only posts.</p>
+      ) : !records.size ? (
+        !status && !query.hasNextPage && <p>Join a creator to unlock their members-only posts.</p>
       ) : (
-        data.memberships.map(item => (
+        Array.from(records.values(), item => (
           <div className={styles.row} key={item.profileId}>
             <div>
               <a href={`/profiles/${encodeURIComponent(item.username)}/`}>
@@ -258,6 +275,12 @@ export function Memberships({
             </div>
           </div>
         ))
+      )}
+      {isError && <BillingError retry={query.isFetchNextPageError ? query.fetchNextPage : refetch} />}
+      {query.hasNextPage && !isError && (
+        <button type="button" className={styles.trigger} disabled={isFetching} onClick={() => void query.fetchNextPage()}>
+          {query.isFetchingNextPage ? "Loading…" : "Load more memberships"}
+        </button>
       )}
       {data.enabled && data.portalAvailable && (
         <StripeLink label="Manage billing" action="portal" />

@@ -18,7 +18,9 @@ export type Membership = {
 
 export type MembershipsResponse = BillingConfig & {
   creatorStatus: "disabled" | "unlinked" | "pending" | "ready";
+  platformFeePercent: number | null;
   memberships: Membership[];
+  nextCursor?: string;
 };
 
 export type Offer = BillingConfig & {

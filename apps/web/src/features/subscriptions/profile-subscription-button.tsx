@@ -55,8 +55,11 @@ export function ProfileSubscriptionButton({
       for (const key of [
         [...profilePostsQueryRoot, username],
         [...postDetailQueryRoot, username],
+        ["social", account?.userId],
         ["feed"],
       ]) {
+        // Don't paint previously unlocked media from a stale, inactive page.
+        if (!subscribed) queryClient.removeQueries({ queryKey: key, type: "inactive" });
         void queryClient.invalidateQueries({ queryKey: key });
       }
     },

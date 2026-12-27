@@ -25,8 +25,14 @@ async function request<T>(path: string, body?: Record<string, string>): Promise<
   return result;
 }
 
-export const fetchMemberships = () =>
-  request<MembershipsResponse>("/me/memberships");
+export function fetchMemberships(cursor?: string, include?: string) {
+  const query = new URLSearchParams();
+  if (cursor) query.set("cursor", cursor);
+  if (include) query.set("include", include);
+  return request<MembershipsResponse>(
+    "/me/memberships" + (query.size ? "?" + query.toString() : ""),
+  );
+}
 
 export const fetchOffer = (profileId: string) =>
   request<Offer>("/billing/creators/" + encodeURIComponent(profileId));
