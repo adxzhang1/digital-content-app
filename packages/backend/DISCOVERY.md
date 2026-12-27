@@ -10,13 +10,43 @@
 | `GET /creators/search?q=ari` | Anonymous | Creators whose handles start with `ari` |
 
 The four feed options accept `limit` from 1 through 12 and default to 8.
-They return `{ posts, nextCursor? }`. Each post includes a creator `profile`
+They return `{ posts, nextCursor?, followingPage? }`. Each post includes a creator `profile`
 without aggregate counts, `visibility`, `locked`, `liked`, `saved`, and
 `commentCount`. Locked cards have empty captions and media. The subscriptions
-list returns `{ profiles, nextCursor? }`. Pass a returned `nextCursor` unchanged
+list returns `{ profiles, nextCursor? }`. Pass a returned cursor unchanged
 as the URL-encoded `cursor` with the same feed options to request the next page.
-Only absence of a cursor marks the end. A stale index entry or a group with
-no eligible posts can produce an empty page.
+A stale index entry or a group with no eligible posts can produce an empty
+page. Continue until there are no remaining positions.
+
+## Following pagination
+
+The server reads up to 12 currently followed creators per request in profile
+key order. It merges their GSI1 timelines newest first. The browser takes
+one page per group in turn. With up to 12 follows this gives a single
+chronological timeline. Larger lists trade global recency for bounded reads
+and broader coverage. A prolific account can still dominate its group's turn.
+
+Only Following adds `followingPage: { nextGroup?, moreHere? }`. Use these
+two optional cursors together for rotation.
+
+1. Request `nextGroup` first when present. Save any `moreHere` for later.
+2. When there is no new group, request the oldest unused `moreHere` from
+   previously received pages. Keep appending new continuations in order.
+3. Ignore previously requested positions, including on empty pages. Stop
+   when neither option remains. The web client derives the queue from the
+   viewer's current query cache. An empty timeline requires a manual request
+   to advance, so it cannot start an unbounded series of automatic reads.
+
+Each cursor fits the 512-character limit and describes one position. The API
+keeps no per-session state. A continuation rechecks the viewer's current
+follows and stops at the original group's upper profile key. If a new follow
+displaces a creator, the split range resumes below the same post boundary.
+Refresh to see newly published posts or additions above a position already
+passed. Concurrent changes to follows and index updates are not a snapshot.
+
+Clients that only use `nextCursor` retain the original sequential order,
+finishing one group's archive before moving to the next. Use one strategy
+for a whole session. Spotlight and Orbits always use `nextCursor`.
 
 ## Private Orbits
 
@@ -76,12 +106,11 @@ migration. Each request merges four descending, keys-only queries and uses
 the last emitted key as an exclusive boundary for all shards. Newer posts
 become visible on refresh after index propagation.
 
-Following reads the viewer's `SUBSCRIPTION#` keys consistently. It queries
-GSI1 for up to 12 followed creators per request, in stable profile key order,
-and merges their posts newest first. It finishes one group before the next.
-Users following more than 12 creators see these groups sequentially. This
-bounds reads without copying each post to every follower. For large follow
-graphs, benchmark that tradeoff before moving to asynchronous fan-out.
+Following reads the viewer's `SUBSCRIPTION#` keys consistently, including one
+lookahead item. It queries at most 12 GSI1 partitions with `limit + 1` items
+each. These queries return only post keys to the handler. GSI1 projects all
+attributes in storage, so its read footprint depends on full index item sizes.
+Rotation requires no extra queries per page and no writes per follower.
 
 Candidate keys never authorize access. Strongly consistent base-table
 batches recheck current publication, creator and viewer permissions before
@@ -156,3 +185,54 @@ cannot establish DynamoDB capacity or cost. For sizing,
 measure consumed capacity with representative item sizes and compare endpoint
 latency, throttles and concurrent executions in a separately budgeted
 staging load test before increasing production traffic.
+
+## Local sessions with uneven publishing
+
+Run the following from the repository root. It exercises the same feed
+handler and local SDK doubles, plus the web client's actual cursor selector.
+
+```sh
+node --import tsx packages/backend/scripts/benchmark-discovery-sessions.ts
+```
+
+This deterministic stress case has 120,000 synthetic profiles and 1,198,800
+posts. One profile in every thousand publishes 7,992 posts, together making
+up 80% of posts. Each other profile publishes twice, in reverse profile key
+order to expose sorting bias. Twelve older profiles have no posts eligible
+for discovery. The mixed case puts a prolific creator and 11 occasional
+creators first, with 84 more prolific creators in later groups.
+
+Each row covers one authenticated session through 48 cards, including locked
+ones, at the default eight per page. The newest column counts matches with
+the 48 most recently published eligible cards across all relevant profiles.
+Queries include follow lookups. Index rows count GSI results, including
+repeat reads. Keys count strongly consistent batch requests by item, including
+misses. The script also prints the number of batch calls and empty pages.
+
+| Session | Order | Pages | Queries | Index rows | Keys | Creators | Newest |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spotlight | Global | 6 | 24 | 216 | 228 | 48 | 48 |
+| 12 prolific | Rotation | 6 | 78 | 648 | 228 | 12 | 48 |
+| 96 prolific | Sequential | 6 | 78 | 648 | 228 | 12 | 5 |
+| 96 prolific | Rotation | 6 | 78 | 648 | 231 | 48 | 38 |
+| Mixed | Sequential | 6 | 78 | 186 | 162 | 1 | 0 |
+| Mixed | Rotation | 6 | 78 | 571 | 222 | 41 | 33 |
+| 96 occasional | Sequential | 6 | 78 | 96 | 228 | 24 | 0 |
+| 96 occasional | Rotation | 6 | 78 | 144 | 228 | 48 | 16 |
+| 12 legacy first | Sequential | 9 | 117 | 144 | 300 | 24 | 0 |
+| 12 legacy first | Rotation | 7 | 91 | 168 | 252 | 48 | 24 |
+
+The mixed case illustrates why query counts alone can mislead. Rotating
+into busier groups tripled index rows for the same 78 calls. Increasing
+page size to 12 in the 96-prolific case reduced queries from 78 to 52,
+but index rows fell only from 648 to 624 and newest matches fell from
+38 to 24. The web app keeps the eight-card default.
+
+The script checks complete traversal of 138 eligible posts from 81 follows
+and two edits between requests. Removing the first of 13 follows caused
+one skip under sequential paging. Inserting an earlier follow among 12
+caused one repeat. Rotation passed both cases without skips or repeats.
+Other assertions cover access controls, cursor size, uniqueness, chronological
+order per creator, query bounds and creator coverage. This is a test of
+logical work in deliberately skewed sessions. It does not measure actual
+traffic distributions, hosted throughput, billed units or media delivery.

@@ -46,7 +46,7 @@ The two browser runs exercise the same Playwright scenarios against Next develop
 | --- | --- |
 | [Web](apps/web/README.md) | Next.js static export in a private S3 bucket behind CloudFront. Firebase sessions and TanStack Query in the browser. |
 | [API and media](packages/backend/README.md) | API Gateway HTTP API, Lambda, on-demand DynamoDB, direct S3 uploads, SQS workers, Sharp images, MediaConvert HLS, signed CloudFront delivery. |
-| [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index and bounded follow queries. Includes a local benchmark with 100,000 synthetic profiles. |
+| [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index, bounded follow queries and local benchmarks with up to 120,000 synthetic profiles. |
 | [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, reports and an operator review command. |
 | [Support](packages/backend/SUPPORT.md) | Private requests, replies, withdrawal, expiry and operator access. |
 | [Payments](packages/backend/BILLING.md) | Secure configuration, Stripe Connect onboarding, signed webhooks and entitlement reconciliation. |
@@ -58,4 +58,4 @@ The two browser runs exercise the same Playwright scenarios against Next develop
 2. Assign operators for support, account deletion requests, abuse reports and appeals. Review privacy, retention, terms, rights, prohibited content, tax and refund policies. The current content policy is for non-explicit creative work.
 3. Obtain provider approval for the business model. Complete the [sandbox checklist](packages/backend/BILLING.md) before enabling live payments. Never rely on a browser redirect for access.
 4. Configure an AWS Budget with a monitored recipient. Verify actual spend per upload, minute of video and feed session. Storage, queue polling and traffic can incur costs. The default site-wide daily reservation limits are 20 videos and 1,024 MiB of photos and avatars. Alerts and throttles cannot guarantee a dollar ceiling.
-5. Run cost-bounded load tests on an isolated stage before raising quotas. Validate hot creators, skewed follower counts, media delivery, p95 latency, throttles, retry rates and queue backlog. A synthetic benchmark cannot establish live capacity. Following currently merges groups of 12 creators in sequence. Revisit this tradeoff for accounts following many active creators.
+5. Run cost-bounded load tests on an isolated stage before raising quotas. Validate hot creators, skewed follower counts, media delivery, p95 latency, throttles, retry rates and queue backlog. A synthetic benchmark cannot establish live capacity. Following rotates one page at a time through groups of up to 12 creators. Measure actual read capacity and creator coverage for viewers following many active accounts.

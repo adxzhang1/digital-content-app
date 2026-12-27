@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { mock } from "node:test";
-import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { handler } from "../src/handlers/get-feed.js";
-import { documentClient } from "../src/lib/dynamodb.js";
 import {
-  SyntheticStore, followCount, postId, postsPerProfile, profileCount, profileId, visibility
+  SyntheticStore, followCount, mockDiscoveryClients, postId, postsPerProfile, profileCount, profileId, visibility
 } from "./discovery-fixture.js";
 
 const pageSize = 8;
@@ -76,27 +73,14 @@ function checkPage(mode: Mode, offset: number, body: string) {
 }
 
 const store = new SyntheticStore();
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pem = privateKey.export({ format: "pem", type: "pkcs8" });
-Object.assign(process.env, {
-  POSTS_TABLE_NAME: "posts", PROFILES_TABLE_NAME: "profiles",
-  SUBSCRIPTIONS_TABLE_NAME: "subscriptions", STRIPE_MODE: "test",
-  MEDIA_BASE_URL: "https://cdn.invalid", MEDIA_SIGNING_KEY_PAIR_ID: "fixture",
-  MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "synthetic"
-});
-// Intercept before either SDK can send a request or resolve credentials.
-const reads = mock.method(documentClient, "send", async (command: unknown) => store.send(command));
-const parameters = mock.method(SSMClient.prototype, "send", async (command: unknown) => {
-  assert.ok(command instanceof GetParameterCommand && command.input.Name === "synthetic");
-  return { Parameter: { Value: pem } };
-});
+const { reads, parameters } = mockDiscoveryClients(store);
 
 async function measure(mode: Mode, count: number) {
   const timings: number[] = [];
   let signatures = 0;
   let offset = 0;
   let cursor: string | undefined;
-  store.counts = { queries: 0, rows: 0, batches: 0, keys: 0 };
+  store.resetCounts();
   for (let page = 0; page < count; page++) {
     const request = event(mode, cursor);
     const prior = { ...store.counts };

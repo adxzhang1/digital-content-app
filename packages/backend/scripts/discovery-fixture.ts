@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { mock } from "node:test";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { BatchGetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { documentClient } from "../src/lib/dynamodb.js";
 import { feedIndexKeys, feedPartitions } from "../src/lib/feed-index.js";
 
 export const profileCount = 100_000;
@@ -9,7 +13,7 @@ const newest = Date.UTC(2026, 11, 1);
 const uuid = (id: number) => "019ab007-2be8-7123-8456-" + String(id).padStart(12, "0");
 export const profileId = (index: number) => "p_" + uuid(index);
 export const postId = (rank: number) => "post_" + uuid(rank);
-const idNumber = (key: string) => Number(key.slice(-12));
+export const idNumber = (key: string) => Number(key.slice(-12));
 const timestamp = (rank: number) => new Date(newest - rank * 1000).toISOString();
 const sortKey = (rank: number) => `POST#${timestamp(rank)}#${postId(rank)}`;
 const audiences = ["PUBLIC", "PUBLIC", "PUBLIC", "PUBLIC", "FOLLOWERS", "FOLLOWERS", "MEMBERS", "MEMBERS"];
@@ -17,10 +21,16 @@ export const visibility = (rank: number) => audiences[rank % audiences.length];
 
 // Store only integer ranks for timeline indexes. Materialize full rows on
 // demand, keeping the dataset deterministic without allocating 1.2M objects.
-function metadata(rank: number) {
+type Population = {
+  authors: Uint32Array; // newest post first
+  legacy: ReadonlySet<number>; // authors with no discovery consent on past posts
+};
+
+function metadata(rank: number, population?: Population) {
+  const author = population ? population.authors[rank] : rank % profileCount;
   const post = {
-    profileId: profileId(rank % profileCount), postId: postId(rank),
-    createdAt: timestamp(rank), visibility: visibility(rank)
+    profileId: profileId(author), postId: postId(rank),
+    createdAt: timestamp(rank), visibility: population?.legacy.has(author) ? undefined : visibility(rank)
   };
   const path = `posts/processed/${post.profileId}/${post.postId}`;
   const video = rank % 4 === 2;
@@ -42,7 +52,7 @@ function metadata(rank: number) {
   };
 }
 
-function lookup(table: string, PK: string, SK: string) {
+function lookup(table: string, PK: string, SK: string, follows: Set<number>, population?: Population) {
   if (table === "profiles") {
     const id = idNumber(PK);
     return {
@@ -52,14 +62,14 @@ function lookup(table: string, PK: string, SK: string) {
     };
   }
   if (table === "posts") {
-    if (SK === "METADATA") return metadata(idNumber(PK));
+    if (SK === "METADATA") return metadata(idNumber(PK), population);
     if (SK === "LIKE#viewer") return idNumber(PK) % 3 === 0 ? {} : undefined;
     assert.ok(PK === "USER#viewer" && SK.startsWith("SAVED#"));
     return idNumber(SK) % 5 === 0 ? {} : undefined;
   }
   assert.ok(table === "subscriptions" && PK === "USER#viewer");
   const id = idNumber(SK);
-  if (id >= followCount) return;
+  if (!follows.has(id)) return;
   if (SK.startsWith("SUBSCRIPTION#")) return { status: "ACTIVE" };
   assert.ok(SK.startsWith("MEMBERSHIP#test#"));
   if (id % 8 === 6) return {
@@ -84,18 +94,33 @@ function seek(ranks: number[], before?: string) {
 
 export class SyntheticStore {
   private readonly shards = new Map(feedPartitions.map(key => [key, [] as number[]]));
-  private readonly follows = Array.from({ length: followCount }, (_, i) => ({
-    PK: "USER#viewer", SK: "SUBSCRIPTION#" + profileId(i), status: "ACTIVE"
-  }));
-  counts = { queries: 0, rows: 0, batches: 0, keys: 0 };
+  private readonly timelines = new Map<number, number[]>();
+  private follows = new Set(Array.from({ length: followCount }, (_, i) => i));
+  counts = { queries: 0, rows: 0, indexRows: 0, batches: 0, keys: 0 };
 
-  constructor() {
-    for (let rank = 0; rank < profileCount * postsPerProfile; rank++) {
+  constructor(private readonly population?: Population) {
+    const count = population?.authors.length ?? profileCount * postsPerProfile;
+    for (let rank = 0; rank < count; rank++) {
+      if (population) {
+        const author = population.authors[rank];
+        const timeline = this.timelines.get(author);
+        if (timeline) timeline.push(rank);
+        else this.timelines.set(author, [rank]);
+        if (population.legacy.has(author)) continue;
+      }
       const key = feedIndexKeys({
         postId: postId(rank), createdAt: timestamp(rank), visibility: visibility(rank)
       })!;
       this.shards.get(key.GSI2PK)!.push(rank);
     }
+  }
+
+  follow(ids: number[]) {
+    this.follows = new Set(ids.toSorted((a, b) => a - b));
+  }
+
+  resetCounts() {
+    this.counts = { queries: 0, rows: 0, indexRows: 0, batches: 0, keys: 0 };
   }
 
   private query({ input }: QueryCommand) {
@@ -104,14 +129,18 @@ export class SyntheticStore {
     if (TableName === "subscriptions") {
       assert.equal(values[":user"], "USER#viewer");
       assert.equal(values[":prefix"], "SUBSCRIPTION#");
-      const start = ExclusiveStartKey ? idNumber(ExclusiveStartKey.SK) + 1 : 0;
-      return this.follows.slice(start, start + Limit);
+      assert.equal(input.ConsistentRead, true);
+      const after = ExclusiveStartKey ? idNumber(ExclusiveStartKey.SK) : -1;
+      return [...this.follows].filter(id => id > after).slice(0, Limit).map(id => ({
+        PK: "USER#viewer", SK: "SUBSCRIPTION#" + profileId(id), status: "ACTIVE"
+      }));
     }
     assert.equal(TableName, "posts");
     assert.equal(input.ScanIndexForward, false);
     assert.ok(IndexName === "GSI1" || IndexName === "GSI2");
     const partition = values[":partition"];
     const ranks = IndexName === "GSI2" ? this.shards.get(partition)! :
+      this.population ? this.timelines.get(idNumber(partition)) ?? [] :
       Array.from({ length: postsPerProfile }, (_, i) => i * profileCount + idNumber(partition));
     const start = seek(ranks, values[":before"]);
     return ranks.slice(start, start + Limit).map(rank => ({
@@ -124,6 +153,7 @@ export class SyntheticStore {
       const Items = this.query(command);
       this.counts.queries++;
       this.counts.rows += Items.length;
+      if (command.input.IndexName) this.counts.indexRows += Items.length;
       const LastEvaluatedKey = Items.length === command.input.Limit ? Items.at(-1) : undefined;
       return { Items, LastEvaluatedKey };
     }
@@ -138,11 +168,29 @@ export class SyntheticStore {
     this.counts.batches++;
     this.counts.keys += keys.length;
     const items = keys.flatMap(({ PK, SK }) => {
-      const item = lookup(table, PK, SK);
+      const item = lookup(table, PK, SK, this.follows, this.population);
       return item ? [{ PK, SK, ...item }] : [];
     });
     // BatchGetItem is unordered. Always reverse to catch accidental reliance
     // on result ordering.
     return { Responses: { [table]: items.reverse() } };
   }
+}
+
+export function mockDiscoveryClients(store: SyntheticStore) {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" });
+  Object.assign(process.env, {
+    POSTS_TABLE_NAME: "posts", PROFILES_TABLE_NAME: "profiles",
+    SUBSCRIPTIONS_TABLE_NAME: "subscriptions", STRIPE_MODE: "test",
+    MEDIA_BASE_URL: "https://cdn.invalid", MEDIA_SIGNING_KEY_PAIR_ID: "fixture",
+    MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME: "synthetic"
+  });
+  // Intercept before either SDK can send a request or resolve credentials.
+  const reads = mock.method(documentClient, "send", async (command: unknown) => store.send(command));
+  const parameters = mock.method(SSMClient.prototype, "send", async (command: unknown) => {
+    assert.ok(command instanceof GetParameterCommand && command.input.Name === "synthetic");
+    return { Parameter: { Value: pem } };
+  });
+  return { reads, parameters };
 }
