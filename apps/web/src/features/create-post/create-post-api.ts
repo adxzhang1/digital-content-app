@@ -1,8 +1,9 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import type { PublishAudience } from "./studio";
 
 export type PostProcessingStatus =
-  "PROCESSING" | "READY" | "FAILED" | "DELETED";
+  "UPLOADING" | "PROCESSING" | "READY" | "FAILED" | "DELETED";
 
 export type UploadMedia = {
   mediaId: string;
@@ -68,7 +69,6 @@ export async function createPostUpload({
   }
 
   return {
-    idToken,
     media: data.media,
     postId: data.postId,
   };
@@ -124,17 +124,18 @@ export function uploadFile(
 
 export async function createPost({
   caption,
-  idToken,
+  visibility,
   media,
   postId,
   profileId,
 }: {
   caption: string;
-  idToken: string;
+  visibility: PublishAudience;
   media: UploadMedia[];
   postId: string;
   profileId: string;
 }) {
+  const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/posts`, {
     method: "POST",
     headers: {
@@ -145,6 +146,7 @@ export async function createPost({
       postId,
       profileId,
       caption,
+      visibility,
       media: media.map((mediaItem) => ({
         mediaId: mediaItem.mediaId,
         position: mediaItem.position,
@@ -160,6 +162,9 @@ export async function createPost({
   };
 
   if (!response.ok || !data.post) {
+    if (response.status >= 400 && response.status < 500) {
+      throw new PostRejectedError(data.message ?? "Could not create post.");
+    }
     throw new Error(data.message ?? "Could not create post.");
   }
 }
@@ -185,3 +190,23 @@ export async function getPostStatus(
 }
 
 export class MissingPostError extends Error {}
+export class PostRejectedError extends Error {}
+
+export async function updateCaption(username: string, postId: string, caption: string) {
+  const token = await getCurrentIdToken();
+  const response = await fetch(
+    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ caption }),
+    },
+  );
+  if (!response.ok) {
+    const data = await response.json() as { message?: string };
+    throw new Error(data.message ?? "Could not update caption.");
+  }
+}
