@@ -45,8 +45,10 @@ export async function getSeller(
 ): Promise<Seller | undefined> {
   const key = connectKey(profileId);
   const seller = await readBillingItem(key) as Seller | undefined;
+  // Leave room for the creator to finish composing and upload their media.
+  const threshold = Date.now() + (refresh === "pending" ? 30 * 60_000 : 0);
   if (!seller || (refresh !== "always" && (refresh === "stale" || seller.ready) &&
-      seller.readyUntil > Date.now())) {
+      seller.readyUntil > threshold)) {
     return seller;
   }
   const account = await stripe.accounts.retrieve(seller.accountId);

@@ -8,7 +8,12 @@ import { json, parseJsonBody } from "../lib/http.js";
 import { getMembership, listMemberships, membershipSummary } from "../lib/memberships.js";
 import { loadBilling, plan } from "../lib/stripe-config.js";
 
-const target = z.object({ profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/) }).strict();
+const profileIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const target = z.object({ profileId: profileIdSchema }).strict();
+const pageOptions = z.object({
+  cursor: profileIdSchema.optional(),
+  include: profileIdSchema.optional()
+});
 const invalidTarget = () => json(400, {
   code: "INVALID_CREATOR", message: "Choose a valid creator."
 });
@@ -21,14 +26,24 @@ async function route(event: APIGatewayProxyEventV2) {
   const config = { ...plan, enabled: !!billing, mode: billing?.mode ?? null };
 
   if (event.routeKey === "GET /me/memberships") {
-    const [customer, seller, memberships] = billing ? await Promise.all([
+    const page = pageOptions.safeParse(event.queryStringParameters ?? {});
+    if (!page.success) return json(400, {
+      code: "INVALID_QUERY", message: "Invalid membership list options."
+    });
+    const [customer, seller, list] = billing ? await Promise.all([
       getCustomer(viewer.userId),
       getSeller(billing, viewer.profileId, "pending"),
-      listMemberships(viewer.userId)
-    ]) : [null, null, []];
+      listMemberships(viewer.userId, page.data)
+    ]) : [null, null, { memberships: [] }];
     const creatorStatus = !billing ? "disabled" :
       !seller ? "unlinked" : seller.ready ? "ready" : "pending";
-    return json(200, { ...config, portalAvailable: !!customer, creatorStatus, memberships });
+    return json(200, {
+      ...config,
+      portalAvailable: !!customer,
+      creatorStatus,
+      platformFeePercent: billing?.platformFeePercent ?? 0,
+      ...list
+    });
   }
 
   if (event.routeKey === "GET /billing/creators/{profileId}") {

@@ -32,7 +32,9 @@ async function fromParameter(mode: "test" | "live") {
   return {
     ...settings,
     mode,
-    stripe: new Stripe(secretKey, { maxNetworkRetries: 1, timeout: 4_000 })
+    // Several Stripe requests can run sequentially in one 20s invocation.
+    // Browser retries reuse the reservation and failed webhook deliveries retry.
+    stripe: new Stripe(secretKey, { maxNetworkRetries: 0, timeout: 3_500 })
   };
 }
 

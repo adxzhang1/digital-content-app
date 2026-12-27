@@ -66,7 +66,15 @@ async function setup(t: TestContext) {
     if (command instanceof QueryCommand) {
       const prefix = command.input.ExpressionAttributeValues![":prefix"];
       assert.equal(prefix, "MEMBERSHIP#test#");
-      return { Items: Array.from(records.values()).filter(item => String(item.SK).startsWith(prefix)) };
+      assert.equal(command.input.Limit, 60);
+      const after = command.input.ExclusiveStartKey?.SK ?? "";
+      const rows = Array.from(records.values())
+        .filter(item => String(item.SK).startsWith(prefix) && String(item.SK) > after);
+      const Items = rows.slice(0, command.input.Limit);
+      return {
+        Items,
+        LastEvaluatedKey: rows.length > Items.length ? { SK: Items.at(-1)!.SK } : undefined
+      };
     }
     assert.ok(command instanceof UpdateCommand);
     const { Key, ExpressionAttributeValues: values } = command.input;
@@ -139,6 +147,33 @@ test("Connect binds account links and readiness to the signed-in creator", async
   assert.equal(await canSellMembership("creator"), true);
   assert.equal((await billing(connect)).statusCode, 200);
   assert.equal(logins.mock.calls[0].arguments[0], "acct_1");
+});
+
+test("membership history bounds abandoned attempts and pins the returning purchase only once", async t => {
+  const { records } = await setup(t);
+  for (let i = 0; i < 62; i++) {
+    const profileId = `creator${String(i).padStart(2, "0")}`;
+    const key = membershipKey(viewer.userId, profileId);
+    records.set(key.SK, {
+      ...key, profileId, mode: "test", displayName: "Artist",
+      subscriptionId: i < 60 ? undefined : "sub_" + i,
+      status: i < 60 ? "pending" : "canceled"
+    });
+  }
+  const list = (cursor?: string) => billing({
+    ...request("GET /me/memberships"),
+    queryStringParameters: { include: "creator61", cursor }
+  });
+  assert.equal((await list("USER#other")).statusCode, 400);
+  const first = JSON.parse((await list()).body!);
+  assert.equal(first.platformFeePercent, 10);
+  assert.equal(first.nextCursor, "creator59");
+  assert.equal(first.memberships.length, 1);
+  assert.equal(first.memberships[0].profileId, "creator61");
+  const second = JSON.parse((await list(first.nextCursor)).body!);
+  assert.equal(second.nextCursor, undefined);
+  assert.equal(second.memberships.length, 1);
+  assert.equal(second.memberships[0].profileId, "creator60");
 });
 
 test("Checkout reserves one server-priced attempt and reuses an open session", async t => {

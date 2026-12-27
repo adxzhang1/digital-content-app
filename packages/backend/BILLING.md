@@ -32,16 +32,18 @@ Subscribe to these platform events.
 - `invoice.paid`, `invoice.payment_failed`, `invoice.voided` and `invoice.marked_uncollectible`
 - `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`
 
-All routes except the webhook require the Firebase authorizer and a completed profile.
+All routes except the webhook require the Firebase authorizer and a completed profile. Connect and media upload grants additionally require a verified email in the current Firebase token.
 
 | Route | Purpose |
 | --- | --- |
-| GET /me/memberships | List my memberships and refresh creator onboarding status |
+| GET /me/memberships | List my memberships, platform fee and creator onboarding status |
 | GET /billing/creators/{profileId} | Check creator availability and my current membership |
 | POST /billing/connect | Return a hosted onboarding or Express dashboard link for my profile |
 | POST /billing/checkout | Accept only a profile ID and create or reuse that creator's hosted Checkout session |
 | POST /billing/portal | Return a portal session for my customer ID |
 | POST /billing/webhook | Verify the raw payload, retrieve current state and reconcile access |
+
+Membership lists read at most 60 records per page. Continue with `?cursor=<nextCursor>` even if a page is empty after pending attempts are filtered out. On a Checkout return, pass `include=<profileId>` on each request to pin that membership to the first page.
 
 The SubscriptionsTable stores `USER#id / CUSTOMER#mode`, `PROFILE#id / CONNECT#mode` and `USER#id / MEMBERSHIP#mode#profileId` separately from free follows. Each purchase starts with a conditional reservation. The attempt ID is both the Stripe idempotency key suffix and a binding in subscription metadata. The API decides the price, payer, destination, fee and return URLs. Creator readiness is cached for at most one hour and checked with Stripe on each checkout.
 

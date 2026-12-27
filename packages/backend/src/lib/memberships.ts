@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PutCommand, QueryCommand, type QueryCommandOutput } from "@aws-sdk/lib-dynamodb";
+import { PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "./dynamodb.js";
 import { billingMode, isMember, membershipKey, readBillingItem } from "./entitlements.js";
 import { requireEnv } from "./env.js";
@@ -58,25 +58,33 @@ export async function saveMembership(
   return item;
 }
 
-export async function listMemberships(userId: string) {
-  const memberships = [];
-  let cursor: QueryCommandOutput["LastEvaluatedKey"];
+export async function listMemberships(
+  userId: string, { cursor, include }: { cursor?: string; include?: string }
+) {
   const key = membershipKey(userId, "");
-  do {
-    const page: QueryCommandOutput = await documentClient.send(new QueryCommand({
+  // Bound reads even if there are many abandoned checkout reservations.
+  // A returning buyer can check the purchase without walking their history.
+  const [page, pinned] = await Promise.all([
+    documentClient.send(new QueryCommand({
       TableName: requireEnv("SUBSCRIPTIONS_TABLE_NAME"),
       ConsistentRead: true,
       KeyConditionExpression: "PK = :viewer AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: { ":viewer": key.PK, ":prefix": key.SK },
-      ExclusiveStartKey: cursor
-    }));
-    for (const item of page.Items ?? []) {
-      if (item.mode === billingMode() && item.subscriptionId) {
-        memberships.push(membershipSummary(item as Membership));
-      }
-    }
-    cursor = page.LastEvaluatedKey;
-  } while (cursor);
-  return memberships.sort((a, b) => Number(b.active) - Number(a.active) ||
+      ExclusiveStartKey: cursor ? membershipKey(userId, cursor) : undefined,
+      Limit: 60
+    })),
+    include && !cursor ? getMembership(userId, include) : undefined
+  ]);
+  const memberships = (page.Items ?? [])
+    .filter(item => item.mode === billingMode() && item.subscriptionId && item.profileId !== include)
+    .map(item => membershipSummary(item as Membership));
+  memberships.sort((a, b) => Number(b.active) - Number(a.active) ||
     a.displayName.localeCompare(b.displayName));
+  if (pinned?.subscriptionId && pinned.mode === billingMode()) {
+    memberships.unshift(membershipSummary(pinned));
+  }
+  return {
+    memberships,
+    nextCursor: page.LastEvaluatedKey?.SK.slice(key.SK.length) as string | undefined
+  };
 }
