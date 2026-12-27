@@ -37,7 +37,7 @@ main().catch((error: unknown) => {
   }
   console.error(
     "Review stopped. Use a private terminal, POSTS_TABLE_NAME, AWS_REGION and an authorized AWS profile.\n" +
-    "Run node --import tsx packages/backend/src/ops/moderate.ts [list|resolve|hide-post]\n" +
+    "Run node --import tsx packages/backend/src/ops/moderate.ts [list|resolve|hide-post|remove-comment]\n" +
     "If a decision was submitted, check the current report and post state before retrying."
   );
   process.exitCode = 1;

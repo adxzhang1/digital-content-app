@@ -6,6 +6,8 @@ import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { json } from "./http.js";
+import { getProfileById } from "./profiles.js";
+import { reportKey } from "./reports.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
 
@@ -128,29 +130,74 @@ export async function changeComment(
   return json(change.add ? 201 : 200, { commentId });
 }
 
-// A persistent, queryable inbox. Repeat reports don't overwrite the first
-// reason or disclose if the reporter already flagged a post.
+// Keep the first reason per target and reporter. Neither kind of report
+// stores a copy of the content. Repeated submissions return the same ack.
+function openReport(viewer: OnboardedUser, post: Record<string, unknown>, reason: string, commentId?: string) {
+  return {
+    TableName,
+    Item: {
+      ...reportKey(String(post.postId), viewer.userId, commentId),
+      postId: post.postId,
+      profileId: post.profileId,
+      ...(commentId && { commentId }),
+      reporterId: viewer.userId,
+      reason,
+      createdAt: new Date().toISOString()
+    },
+    ConditionExpression: "attribute_not_exists(PK)"
+  };
+}
+
 export async function reportPost(
   viewer: OnboardedUser,
   post: Record<string, unknown>,
   reason: string
 ) {
   try {
-    await documentClient.send(new PutCommand({
-      TableName,
-      Item: {
-        PK: "MODERATION#OPEN",
-        SK: "POST#" + post.postId + "#USER#" + viewer.userId,
-        postId: post.postId,
-        profileId: post.profileId,
-        reporterId: viewer.userId,
-        reason,
-        createdAt: new Date().toISOString()
-      },
-      ConditionExpression: "attribute_not_exists(PK)"
-    }));
+    await documentClient.send(new PutCommand(openReport(viewer, post, reason)));
   } catch (error) {
     if (!(error instanceof ConditionalCheckFailedException)) throw error;
+  }
+  return json(202, { received: true });
+}
+
+export async function reportComment(
+  viewer: OnboardedUser,
+  post: Record<string, unknown>,
+  commentId: string,
+  reason: string
+) {
+  const PK = "POST#" + post.postId;
+  const Key = { PK, SK: "COMMENT#" + commentId };
+  const { Item } = await documentClient.send(new GetCommand({
+    TableName, Key, ConsistentRead: true, ProjectionExpression: "commentId, profileId"
+  }));
+  const missing = json(404, { message: "Post or comment unavailable." });
+  if (Item?.commentId !== commentId || typeof Item.profileId !== "string" ||
+      Item.profileId === viewer.profileId ||
+      !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), Item.profileId)) return missing;
+  try {
+    await documentClient.send(new TransactWriteCommand({
+      TransactItems: [
+        { ConditionCheck: {
+          TableName, Key: { PK, SK: "METADATA" },
+          ConditionExpression: "profileId = :owner AND #status = :ready",
+          ExpressionAttributeNames: { "#status": "status" },
+          ExpressionAttributeValues: { ":owner": post.profileId, ":ready": "READY" }
+        } },
+        { ConditionCheck: {
+          TableName, Key,
+          ConditionExpression: "commentId = :id AND profileId = :author",
+          ExpressionAttributeValues: { ":id": commentId, ":author": Item.profileId }
+        } },
+        { Put: openReport(viewer, post, reason, commentId) }
+      ]
+    }));
+  } catch (error) {
+    if (!(error instanceof TransactionCanceledException)) throw error;
+    const reasons = error.CancellationReasons;
+    if (reasons?.slice(0, 2).some(r => r.Code === "ConditionalCheckFailed")) return missing;
+    if (reasons?.[2]?.Code !== "ConditionalCheckFailed") throw error;
   }
   return json(202, { received: true });
 }

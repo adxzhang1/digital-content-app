@@ -7,7 +7,8 @@ import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { canViewPost } from "../lib/post-access.js";
 import { getProfileById } from "../lib/profiles.js";
-import { changeComment, reportPost } from "../lib/social-mutations.js";
+import { reportReason } from "../lib/reports.js";
+import { changeComment, reportComment, reportPost } from "../lib/social-mutations.js";
 import { listComments, listSaved } from "../lib/social-queries.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
@@ -16,7 +17,7 @@ const comment = z.object({
   body: z.string().trim().min(1).max(500),
   requestId: z.uuidv4().optional()
 });
-const report = z.object({ reason: z.enum(["spam", "harassment", "unsafe", "rights", "other"]) });
+const report = z.object({ reason: reportReason });
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -91,9 +92,14 @@ export async function handler(
       if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
       return changeComment(viewer, post, { add: true, ...parsed.data });
     }
+    case "POST /posts/{postId}/comments/{commentId}/reports":
     case "POST /posts/{postId}/reports": {
       const parsed = report.safeParse(body);
       if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
+      if (event.routeKey === "POST /posts/{postId}/comments/{commentId}/reports") {
+        if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
+        return reportComment(viewer, post, commentId, parsed.data.reason);
+      }
       return reportPost(viewer, post, parsed.data.reason);
     }
     default:

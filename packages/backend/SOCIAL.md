@@ -12,6 +12,7 @@ All social endpoints require a Firebase token and completed account setup. The r
 | POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters and an optional UUIDv4 `requestId` for retries. Limited to one comment per account per two seconds. |
 | DELETE /posts/{postId}/comments/{commentId} | Allows only the comment author or post owner to delete a known comment from a READY post, including after access expires or a profile becomes inactive. |
 | POST /posts/{postId}/reports | Accepts a `reason` of `spam`, `harassment`, `unsafe`, `rights` or `other`. |
+| POST /posts/{postId}/comments/{commentId}/reports | Accepts the same reasons for another person’s comment on a currently accessible post. |
 
 List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` to continue within the same list.
 
@@ -26,6 +27,7 @@ List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` t
 | Read watermark | PROFILE#recipientProfileId | ACTIVITY_READ |
 | Rate limit | USER#userId | LAST_COMMENT |
 | Open report | MODERATION#OPEN | POST#postId#USER#userId |
+| Open comment report | MODERATION#OPEN | POST#postId#COMMENT#commentId#USER#userId |
 | Decision | MODERATION#CLOSED | CASE#caseId#uuid |
 
 Comment creation and removal update the post's `commentCount` in the same transaction. Bookmark resolution reads the metadata and current viewer entitlements before signing thumbnail URLs. No media URLs are persisted in bookmarks.
@@ -55,24 +57,27 @@ export POSTS_TABLE_NAME=replace-with-the-actual-table-name
 node --import tsx packages/backend/src/ops/moderate.ts
 ```
 
-The default `list` operation reads up to 20 open reports in key order. Type `n` when prompted to load the next page. Press Enter to stop. The list shows the post ID, report time and reason. Repeated reports from a viewer preserve their first reason while that report is open.
+The default `list` operation reads up to 20 open reports in key order. Type `n` when prompted to load the next page. Press Enter to stop. The list shows the post ID, optional comment ID, report time and reason. Each comment and its parent post have separate reports. Repeated reports from a viewer preserve the first reason for that target while its report is open. Open and closed records contain no copies of captions or comments.
 
 ### Decide one report
 
-Investigate the post with authorized review tools and record the reviewer and rationale in a restricted case log. The CLI displays a caption for the selected post. It does not retrieve media, grant membership, sign URLs, or reveal reporter IDs. Avoid recording terminal sessions. Both input and output must be interactive.
+Investigate the reported content with authorized review tools and record the reviewer and rationale in a restricted case log. The CLI displays the selected caption or comment in the terminal. It does not retrieve media, grant membership, sign URLs, or reveal reporter IDs. Avoid recording terminal sessions. Both input and output must be interactive.
 
 Run **one** of these commands depending on the outcome.
 
 ```sh
 node --import tsx packages/backend/src/ops/moderate.ts resolve
 node --import tsx packages/backend/src/ops/moderate.ts hide-post
+node --import tsx packages/backend/src/ops/moderate.ts remove-comment
 ```
 
-1. Select the report by number from the current page. Review the post ID, status, reason and caption.
+1. Select the report by number from the current page. Review the target ID, post status, reason and selected text.
 2. Enter a non-sensitive internal case ID of up to 64 letters, digits, underscores or hyphens.
 3. Enter the full confirmation shown in the terminal. Press Enter without confirming to cancel.
 
 `resolve` closes just this report without changing the post. `hide-post` changes a published post to `HIDDEN` and removes it from both profile and discovery indexes. Other open reports remain in the inbox. No files are deleted. Existing signed media URLs may continue to work until expiry. Urgent media revocation and any later restoration require separate operations review.
+
+`remove-comment` permanently deletes only the reviewed comment on a published post. The transaction checks the exact text and author, decrements the post counter once and withdraws any matching notification. It leaves the post published and the retry receipt in place. The confirmation must include the comment ID. For a comment that has already been removed, use `resolve`. A comment report never authorizes hiding the parent post.
 
 A single DynamoDB transaction checks the selected report and reviewed post revision, removes that report, records a decision under `MODERATION#CLOSED`, and applies the optional hide. If the record changes or another reviewer acts first, refresh the inbox and reassess. After an ambiguous network failure, check the case log and current report state before retrying. Closed decisions keep the case reference, post ID, timestamps, reason, decision and reviewed state. Set the retention policy for those records before public operation.
 
@@ -88,6 +93,8 @@ Restrict the role's resource to the exact PostsTable ARN in the intended account
 | Decide | `PutItem` | `MODERATION#CLOSED` |
 | Resolve | `ConditionCheckItem` | `POST#*` |
 | Hide | `UpdateItem` | `POST#*` |
+| Remove comment | `UpdateItem` | `POST#*` for the counter |
+| Remove comment | `DeleteItem` | `POST#*` for the comment and `PROFILE#*` for its activity |
 
 Use the [DynamoDB transaction IAM guidance](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) to constrain the write and condition-check permissions to `dynamodb:EnclosingOperation = TransactWriteItems`. Review the actual policy before use. The CLI's prompts only protect this workflow. The role's grants also determine which direct AWS operations an operator can perform.
 

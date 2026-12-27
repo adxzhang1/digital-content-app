@@ -57,7 +57,8 @@ test("only accessible published posts accept saves, reports, or comment reads/wr
     return { Item: { ...post, visibility: "MEMBERS" } };
   });
   for (const route of ["GET /posts/{postId}/comments", "POST /posts/{postId}/comments",
-    "PUT /posts/{postId}/saved", "POST /posts/{postId}/reports"]) {
+    "PUT /posts/{postId}/saved", "POST /posts/{postId}/reports",
+    "POST /posts/{postId}/comments/{commentId}/reports"]) {
     const response = await handler(event(route, { body: "message", reason: "spam" }));
     assert.equal(response.statusCode, 404);
   }
@@ -170,4 +171,63 @@ test("reports accept only known reasons and preserve the first report per user",
   const route = "POST /posts/{postId}/reports";
   assert.equal((await handler(event(route, { reason: "unknown" }))).statusCode, 400);
   assert.equal((await handler(event(route, { reason: "spam" }))).statusCode, 202);
+});
+
+test("comment reports bind the viewer and current target, with independent idempotent acknowledgements", async t => {
+  const route = "POST /posts/{postId}/comments/{commentId}/reports";
+  let comment: { commentId: string; profileId: string } | undefined = { commentId: "xyz", profileId: "author" };
+  let failure = -1;
+  let authorActive = true;
+  let writes = 0;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.equal(command.input.ConsistentRead, true);
+      if (command.input.TableName === "profiles") {
+        return command.input.Key?.PK === "PROFILE#creator" ? { Item: creator }
+          : { Item: { profileId: "author", status: authorActive ? "ACTIVE" : "INACTIVE" } };
+      }
+      if (command.input.Key?.SK === "METADATA") return { Item: post };
+      assert.deepEqual(command.input.Key, { PK: "POST#abc", SK: "COMMENT#xyz" });
+      assert.equal(command.input.ProjectionExpression, "commentId, profileId");
+      return { Item: comment };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const [parent, target, report] = command.input.TransactItems!;
+    assert.deepEqual(parent.ConditionCheck?.Key, { PK: "POST#abc", SK: "METADATA" });
+    assert.equal(parent.ConditionCheck?.ExpressionAttributeValues?.[":ready"], "READY");
+    assert.deepEqual(target.ConditionCheck?.Key, { PK: "POST#abc", SK: "COMMENT#xyz" });
+    assert.equal(target.ConditionCheck?.ExpressionAttributeValues?.[":author"], "author");
+    assert.equal(report.Put?.Item?.PK, "MODERATION#OPEN");
+    assert.equal(report.Put?.Item?.SK, "POST#abc#COMMENT#xyz#USER#viewer");
+    assert.equal(report.Put?.Item?.commentId, "xyz");
+    assert.equal(report.Put?.Item?.reason, "harassment");
+    assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
+    assert.doesNotMatch(JSON.stringify(report.Put), /forged|author|private text/);
+    writes++;
+    if (failure >= 0) throw new TransactionCanceledException({
+      $metadata: {}, message: "conditional failure",
+      CancellationReasons: [0, 1, 2].map(i => ({ Code: i === failure ? "ConditionalCheckFailed" : "None" }))
+    });
+    return {};
+  });
+  const report = () => handler(event(route, {
+    reason: "harassment", commentId: "forged", reporterId: "forged", body: "private text"
+  }));
+  assert.equal((await handler(event(route, { reason: "nope" }))).statusCode, 400);
+  const invalid = event(route, { reason: "spam" });
+  invalid.pathParameters!.commentId = "wrong#key";
+  assert.equal((await handler(invalid)).statusCode, 400);
+  const first = await report();
+  assert.equal(first.statusCode, 202);
+  assert.deepEqual(JSON.parse(first.body!), { received: true });
+  failure = 2;
+  assert.deepEqual(await report(), first);
+  for (failure of [0, 1]) assert.equal((await report()).statusCode, 404);
+  authorActive = false;
+  assert.equal((await report()).statusCode, 404);
+  comment = { commentId: "xyz", profileId: "reader" };
+  assert.equal((await report()).statusCode, 404);
+  comment = undefined;
+  assert.equal((await report()).statusCode, 404);
+  assert.equal(writes, 4);
 });

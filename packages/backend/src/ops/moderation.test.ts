@@ -24,16 +24,28 @@ const published = {
   caption: "hello\n\x1b[31mworld\u202e",
   media: [{ processedKey: "private-media" }]
 };
+const comment = {
+  commentId: "01980000-0000-7000-8000-000000000001",
+  profileId: "replyAuthor",
+  body: "Untrusted\x1b[0m\u202e reply",
+  createdAt: "2026-10-21T00:00:00.000Z"
+};
 
 // The CLI is never called against AWS in these tests.
 function fixture(options: {
   post?: Partial<typeof published> | null;
+  comment?: Partial<typeof comment> | null;
   conflict?: boolean;
   more?: boolean;
 } = {}) {
   const printed: string[] = [];
   const writes: TransactWriteCommand[] = [];
   const queries: QueryCommand[] = [];
+  const record = options.comment === undefined ? report : {
+    ...report,
+    commentId: comment.commentId,
+    SK: "POST#post_1#COMMENT#" + comment.commentId + "#USER#privateReporter"
+  };
   const db = {
     async send(command: unknown) {
       if (command instanceof QueryCommand) {
@@ -43,13 +55,18 @@ function fixture(options: {
         assert.equal(command.input.ConsistentRead, true);
         assert.equal(command.input.ExpressionAttributeValues?.[":open"], report.PK);
         return {
-          Items: [report],
+          Items: [record],
           LastEvaluatedKey: options.more && queries.length === 1
             ? { PK: report.PK, SK: report.SK } : undefined
         };
       }
       if (command instanceof GetCommand) {
         assert.equal(command.input.TableName, env.POSTS_TABLE_NAME);
+        if (command.input.Key?.SK === "COMMENT#" + comment.commentId) {
+          assert.equal(command.input.Key.PK, "POST#post_1");
+          assert.equal(command.input.ConsistentRead, true);
+          return { Item: options.comment && { ...comment, ...options.comment } };
+        }
         assert.deepEqual(command.input.Key, { PK: "POST#post_1", SK: "METADATA" });
         assert.equal(command.input.ConsistentRead, true);
         assert.doesNotMatch(command.input.ProjectionExpression!, /media/i);
@@ -156,4 +173,56 @@ test("a stale report or post aborts the transaction without a false success or a
   await assert.rejects(run(["resolve"], "1", "case-43", "resolve post_1"), /Stale decision/);
   assert.equal(writes.length, 1);
   assert.doesNotMatch(printed.join(" "), /Decision recorded/);
+});
+
+test("removing one comment checks the reviewed text, decrements once and withdraws its notification", async () => {
+  const { run, printed, writes } = fixture({ comment });
+  await run([]);
+  assert.doesNotMatch(printed.join(" "), /Untrusted|privateReporter/);
+  await run(["remove-comment"], "1", "case-47", "remove-comment " + comment.commentId);
+  assert.match(printed.join(" "), /Untrusted/);
+  assert.doesNotMatch(printed.join(" "), /privateReporter|replyAuthor|hello|\x1b|\u202e/);
+  assert.equal(writes.length, 1);
+  const actions = writes[0].input.TransactItems!;
+  assert.equal(actions.length, 5);
+  const [close, archive, count, target, notification] = actions;
+  assert.equal(close.Delete?.ExpressionAttributeValues?.[":comment"], comment.commentId);
+  assert.equal(archive.Put?.Item?.commentId, comment.commentId);
+  assert.equal(archive.Put?.Item?.decision, "remove-comment");
+  assert.doesNotMatch(JSON.stringify(archive), /Untrusted|replyAuthor|privateReporter/);
+  assert.equal(count.Update?.UpdateExpression, "ADD commentCount :delta");
+  assert.match(count.Update!.ConditionExpression!, /#version = :version AND commentCount >= :one/);
+  assert.equal(count.Update?.ExpressionAttributeValues?.[":delta"], -1);
+  assert.equal(count.Update?.ExpressionAttributeValues?.[":status"], "READY");
+  assert.equal(target.Delete?.Key?.SK, "COMMENT#" + comment.commentId);
+  assert.equal(target.Delete?.ExpressionAttributeValues?.[":text"], comment.body);
+  assert.equal(target.Delete?.ExpressionAttributeValues?.[":author"], comment.profileId);
+  assert.deepEqual(notification.Delete?.Key, { PK: "PROFILE#p_owner", SK: "ACTIVITY#" + comment.commentId });
+  assert.match(notification.Delete!.ConditionExpression!, /attribute_not_exists\(PK\) OR/);
+  assert.equal(notification.Delete?.ExpressionAttributeValues?.[":post"], report.postId);
+  assert.ok(actions.every(item => (item.Delete ?? item.Put ?? item.Update)?.TableName === env.POSTS_TABLE_NAME));
+});
+
+test("wrong target types, stale comments, inactive posts and incorrect confirmations never remove content", async () => {
+  const wrong = fixture();
+  await wrong.run(["remove-comment"], "1");
+  assert.equal(wrong.writes.length, 0);
+  const reply = fixture({ comment });
+  await reply.run(["hide-post"], "1");
+  await reply.run(["remove-comment"], "1", "case", "remove-comment post_1");
+  assert.equal(reply.writes.length, 0);
+  const hidden = fixture({ comment, post: { status: "HIDDEN" } });
+  await hidden.run(["remove-comment"], "1");
+  assert.equal(hidden.writes.length, 0);
+  const missing = fixture({ comment: null });
+  await missing.run(["remove-comment"], "1");
+  assert.equal(missing.writes.length, 0);
+  await missing.run(["resolve"], "1", "case", "resolve " + comment.commentId);
+  const actions = missing.writes[0].input.TransactItems!;
+  assert.equal(actions.length, 4);
+  assert.equal(actions[3].ConditionCheck?.ConditionExpression, "attribute_not_exists(PK)");
+  assert.ok(!actions.some(item => item.Update));
+  const self = fixture({ comment: { profileId: report.profileId } });
+  await self.run(["remove-comment"], "1", "case", "remove-comment " + comment.commentId);
+  assert.equal(self.writes[0].input.TransactItems!.length, 4);
 });
