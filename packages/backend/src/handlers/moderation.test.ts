@@ -6,6 +6,7 @@ import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
+import { conflictMarker } from "../lib/moderation-queue.js";
 import { reportKey } from "../lib/reports.js";
 import { handler } from "./moderation.js";
 
@@ -80,6 +81,7 @@ function services(t: TestContext) {
       case "PROFILE#team": return { Item: account };
       case "PROFILE#owner": return { Item: { profileId: "owner", username: "river" } };
       case "MODERATION#OPEN": return { Item: state.report };
+      case "MODERATION#CLOSED": return { Item: state.archive.find(item => item.SK === cmd.input.Key?.SK) };
       case "POST#one": return { Item: state.target };
       default: throw new Error("unexpected key");
     }
@@ -220,4 +222,33 @@ test("web decisions log the actor internally but never return identity or copy c
   assert.deepEqual((await call(getDecisions, 200)).decisions, [decision]);
   state.target.status = "DELETED";
   assert.deepEqual((await call(getDecisions, 200)).decisions, [{ ...decision, unavailable: true }]);
+});
+
+test("case lookup is metadata only and returns the same empty response for missing and ineligible cases", async t => {
+  const state = services(t);
+  const { reviewToken } = await call(review, 200, await selectReport());
+  const { decision } = await call(decide, 200, hide(reviewToken));
+  state.target.status = "HIDDEN";
+  state.target.version++;
+  const lookupCaseId = decision.caseId;
+  await call(review, 400, { lookupCaseId, includeMedia: true });
+  await call(review, 400, { lookupCaseId: "one" });
+  assert.deepEqual(await call(review, 200, { lookupCaseId }), { decisions: [decision] });
+  state.archive[0].reportConflict = conflictMarker(lookupCaseId, account.userId);
+  assert.deepEqual(await call(review, 200, { lookupCaseId }), { decisions: [] });
+  state.archive.length = 0;
+  assert.deepEqual(await call(review, 200, { lookupCaseId }), { decisions: [] });
+  assert.equal(state.sign, 0);
+});
+
+test("a withdrawn preview allows dismissal without exposing the remaining post or its author", async t => {
+  const state = services(t);
+  state.report.target = "preview";
+  state.target.publicPreview = "";
+  const result = await call(review, 200, await selectReport());
+  assert.equal(result.status, "MISSING");
+  assert.deepEqual(result.actions, ["resolve"]);
+  assert.doesNotMatch(JSON.stringify(result), /caption|publicPreview|author|visibility/);
+  await call(decide, 409, { ...hide(result.reviewToken), action: "clear-preview" });
+  assert.equal(state.writes.length, 0);
 });

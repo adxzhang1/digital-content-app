@@ -1,9 +1,12 @@
+import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { readTarget, webTarget, type Reviewed } from "./moderation.js";
 import { reviewAssets, signReviewMedia } from "./moderation-media.js";
-import { action, currentReport, hiddenCase, selection, subject, token } from "./moderation-queue.js";
+import {
+  action, caseKey, currentReport, eligibleDecisions, hiddenCase, selection, subject, token
+} from "./moderation-queue.js";
 import type { Moderator } from "./moderator.js";
 import { visibilityOf } from "./post-visibility.js";
 import { getProfileById } from "./profiles.js";
@@ -11,6 +14,18 @@ import { publicPreviewOf } from "./public-preview.js";
 import { readReference, reference, revision, StaleReview } from "./review-reference.js";
 
 const caseId = z.uuidv7();
+export const caseLookup = z.strictObject({ lookupCaseId: caseId });
+
+// An appeal reference locates the same metadata the reviewer could see in
+// history. Opening the content still requires a separate, eligible review.
+export async function findCase(table: string, mod: Moderator, id: string) {
+  const { Item } = await documentClient.send(new GetCommand({
+    TableName: table, Key: caseKey(id), ConsistentRead: true
+  }));
+  const decisions = Item?.caseId === id ? await eligibleDecisions(table, mod, [Item]) : [];
+  return { decisions };
+}
+
 const media = { includeMedia: z.boolean().optional() };
 export const reviewRequest = z.union([
   z.strictObject({ reportToken: token, ...media }),
@@ -47,7 +62,8 @@ export async function loadReview(
     reason: entry.row.reason, reportedAt: entry.row.reportedAt
   };
   const profiles = requireEnv("PROFILES_TABLE_NAME");
-  const visibleState = post?.status === (entry.kind === "restore" ? "HIDDEN" : "READY");
+  const visibleState = post?.status === (entry.kind === "restore" ? "HIDDEN" : "READY") &&
+    (row.target !== "preview" || Boolean(publicPreviewOf(post)));
   const creator = visibleState && (!row.commentId || comment)
     ? await getProfileById(profiles, row.profileId) : undefined;
   const author = creator && comment && comment.profileId !== row.profileId

@@ -5,7 +5,7 @@ import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { decisionRequest, decide } from "../lib/moderation-decision.js";
 import { historyQuery, inboxQuery, listDecisions, listReports } from "../lib/moderation-queue.js";
-import { inspect, reviewRequest } from "../lib/moderation-review.js";
+import { caseLookup, findCase, inspect, reviewRequest } from "../lib/moderation-review.js";
 import { requireModerator } from "../lib/moderator.js";
 import { StaleReview } from "../lib/review-reference.js";
 
@@ -31,6 +31,8 @@ export async function handler(event: APIGatewayProxyEventV2) {
     let body: unknown;
     try { body = parseJsonBody(event); } catch { return invalid(); }
     if (event.routeKey === "POST /moderation/review") {
+      const lookup = caseLookup.safeParse(body);
+      if (lookup.success) return json(200, await findCase(table, mod, lookup.data.lookupCaseId));
       const input = reviewRequest.safeParse(body);
       return input.success ? json(200, await inspect(table, mod, input.data)) : invalid();
     }

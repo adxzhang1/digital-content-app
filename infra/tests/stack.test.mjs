@@ -295,10 +295,11 @@ test("moderation signs media and grants each transaction item only its own key r
     ["PROFILES", "GetItem", ["PROFILE#*"]],
     ["PROFILES", "ConditionCheckItem", ["PROFILE#*"]],
     ["POSTS", "GetItem", ["POST#*", "MODERATION#OPEN", "MODERATION#CLOSED"]],
+    ["POSTS", "BatchGetItem", ["POST#*"]],
     ["POSTS", "Query", ["MODERATION#OPEN", "MODERATION#CLOSED"]],
     ["POSTS", "ConditionCheckItem", ["POST#*"]],
     ["POSTS", "DeleteItem", ["MODERATION#OPEN", "POST#*", "PROFILE#*"]],
-    ["POSTS", "PutItem", ["MODERATION#CLOSED"]],
+    ["POSTS", "PutItem", ["MODERATION#CLOSED", "PROFILE#*"]],
     ["POSTS", "UpdateItem", ["POST#*", "MODERATION#CLOSED"]]
   ];
   assert.equal(grants.length, expected.length + media.length);
@@ -309,7 +310,7 @@ test("moderation signs media and grants each transaction item only its own key r
     assert.ok(grant, table + " " + operation);
     assert.equal(grant.Effect, "Allow");
     assert.deepEqual(grant.Resource, { "Fn::GetAtt": [id, "Arn"] });
-    const transaction = !["GetItem", "Query"].includes(operation);
+    const transaction = !["GetItem", "BatchGetItem", "Query"].includes(operation);
     assert.deepEqual(grant.Condition, {
       "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
       Null: { "dynamodb:LeadingKeys": "false" },
