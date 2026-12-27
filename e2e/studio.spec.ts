@@ -14,6 +14,7 @@ async function services(page: Page, baseURL?: string) {
     uploaded: 0,
     failUpload: false,
     failSubmit: false,
+    alreadySubmitted: false,
     failLibrary: false,
     submissions: [] as string[],
     edits: [] as { caption?: string; publicPreview?: string }[],
@@ -86,6 +87,9 @@ async function services(page: Page, baseURL?: string) {
         state.visibility = request.postDataJSON().visibility;
         state.caption = request.postDataJSON().caption;
         state.publicPreview = request.postDataJSON().publicPreview ?? "";
+        if (state.alreadySubmitted) return send({
+          code: "INVALID_RESERVATION", message: "Upload details changed, expired or have already been submitted.",
+        }, 409);
         return send({ post: { postId, status: "PROCESSING" } }, 201);
       case "/posts/post_test":
         return send({ post: { postId, status: state.visibility ? "READY" : "UPLOADING" } });
@@ -138,7 +142,7 @@ test("Studio drafts survive refresh and publish with the selected audience", asy
   await expect(dialog.getByRole("img").first()).toHaveAttribute("alt", "02.webp");
   await expect(dialog.getByRole("button", { name: "Public" })).toHaveAttribute("aria-pressed", "true");
   await dialog.getByRole("button", { name: "Publish" }).click();
-  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
   expect(state.uploaded).toBe(2);
   expect(state.visibility).toBe("PUBLIC");
   expect(JSON.parse(state.submissions[0])).not.toHaveProperty("publicPreview");
@@ -178,7 +182,7 @@ test("public previews are separate, reviewed, restored and editable without chan
   await expect(publicSection).toContainText("A look inside");
   expect(state.uploaded).toBe(0);
   await dialog.getByRole("button", { name: "Publish" }).click();
-  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
   expect(state.visibility).toBe("FOLLOWERS");
   expect(state.publicPreview).toBe("A look inside");
   expect(state.caption).toBe("Private studio notes");
@@ -407,7 +411,7 @@ test("a lost submit response can resume the same reservation without uploading t
   await page.getByText("Once only").click();
   state.failSubmit = false;
   await dialog.getByRole("button", { name: "Finish publishing" }).click();
-  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
   expect(state.uploaded).toBe(1);
   expect(state.visibility).toBe("MEMBERS");
   expect(state.publicPreview).toBe("Members get a closer look");
@@ -431,4 +435,67 @@ test("creators on shared devices can opt out of recovery before publishing", asy
   await page.reload();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await expect(page.getByText("No drafts yet")).toBeVisible();
+});
+
+test("without a saved draft, a dropped submission can be retried only in the current Studio session", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failSubmit = true;
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await dialog.getByRole("textbox").fill("Private retry text");
+  await dialog.getByRole("checkbox", { name: /recovery draft/ }).uncheck();
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByText(/hasn’t been published/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Finish publishing" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await expect(page.getByText("No drafts yet")).toBeVisible();
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  expect(storage).not.toContain("pending-post:");
+  expect(storage).not.toContain("Private retry text");
+  state.failSubmit = false;
+  await page.getByRole("button", { name: "Post status", exact: true }).click();
+  await dialog.getByRole("button", { name: "Finish publishing" }).click();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
+  expect(state.uploaded).toBe(1);
+  expect(state.submissions).toHaveLength(2);
+  expect(state.submissions[0]).toEqual(state.submissions[1]);
+  expect(state.caption).toBe("Private retry text");
+});
+
+test("a reservation already finalized in another tab is reconciled before allowing a new upload", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.alreadySubmitted = true;
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await expect(page.getByText("No drafts yet")).toBeVisible();
+  expect(state.uploaded).toBe(1);
+  expect(state.submissions).toHaveLength(1);
+});
+
+test("a confirmed deletion stays removed if the follow-up library request fails", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "Retired post";
+  await login(page);
+  await page.getByRole("button", { name: "Manage post" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  state.failLibrary = true;
+  const refresh = page.waitForResponse(response => response.url().endsWith("/profiles/tester/posts") && response.status() === 503);
+  await dialog.getByRole("button", { name: "Delete post", exact: true }).click();
+  await refresh;
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByText("Retired post")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Manage post" })).toHaveCount(0);
+  expect(state.deleted).toBe(true);
+  expect(state.permanent).toBe(false);
 });

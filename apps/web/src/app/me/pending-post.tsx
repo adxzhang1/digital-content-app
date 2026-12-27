@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { createPost, getPostStatus, insightsKey, MissingPostError } from "@/features/create-post/create-post-api";
+import { createPost, getPostStatus, insightsKey, MissingPostError, type Publication } from "@/features/create-post/create-post-api";
 import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
 import { Modal } from "../modal";
 import styles from "./create-post.module.css";
 
-export type PendingPost = { postId: string; draftId?: string; recovery?: boolean };
+export type PendingPost = { postId: string; draftId?: string; recovery?: boolean; retry?: Publication };
 
 export function readPending(profileId: string): PendingPost | null {
   try {
@@ -17,7 +17,7 @@ export function readPending(profileId: string): PendingPost | null {
     if (/^post_[a-zA-Z0-9_-]+$/.test(value)) return { postId: value };
     const pending = JSON.parse(value);
     if (typeof pending?.postId === "string" && /^post_[a-zA-Z0-9_-]+$/.test(pending.postId)) {
-      return pending;
+      return { postId: pending.postId, draftId: pending.draftId, recovery: pending.recovery };
     }
   } catch {
     // Storage can be disabled.
@@ -28,8 +28,11 @@ export function readPending(profileId: string): PendingPost | null {
 export function storePending(profileId: string, pending: PendingPost | null) {
   try {
     const key = "pending-post:" + profileId;
-    if (pending) sessionStorage.setItem(key, JSON.stringify(pending));
-    else sessionStorage.removeItem(key);
+    // The opt-out path is memory-only. Never serialize a caption, preview,
+    // or upload metadata into session storage, even on a shared device.
+    if (pending?.recovery) {
+      sessionStorage.setItem(key, JSON.stringify({ postId: pending.postId, draftId: pending.draftId, recovery: true }));
+    } else sessionStorage.removeItem(key);
   } catch {
     // Tracking still works until the tab is reloaded.
   }
@@ -77,7 +80,9 @@ export function PendingView({
   const resume = useMutation({
     networkMode: "always",
     mutationFn: async () => {
-      if (!draftId || !uploading) throw new Error("Check post status again.");
+      if (!uploading) throw new Error("Check post status again.");
+      if (pending.retry) return createPost(pending.retry);
+      if (!draftId) throw new Error("No recovery copy found.");
       const draft = await loadDraft(profileId, draftId);
       if (draft.submission?.postId !== postId) throw new Error("No recovery copy found.");
       // Use the same one-use reservation. Retrying must never create a new
@@ -160,7 +165,7 @@ export function PendingView({
           )}
           {!ready && !failed && (
             <>
-              {uploading && pending.recovery ? (
+              {uploading && (pending.recovery || pending.retry) ? (
                 <>
                   <p>Finish this post with the files you already uploaded.</p>
                   <button className={styles.primary} disabled={busy} onClick={() => resume.mutate()}>
@@ -169,7 +174,7 @@ export function PendingView({
                   {resume.isError && (
                     <p role="alert">
                       {resume.error instanceof TypeError ? "Check your connection and retry." : resume.error.message}
-                      {" "}If the upload expired, stop tracking and reopen your draft.
+                      {pending.recovery && " If the upload expired, stop tracking and reopen your draft."}
                     </p>
                   )}
                 </>
@@ -183,7 +188,8 @@ export function PendingView({
                 </button>
               )}
               <button disabled={busy} onClick={() => {
-                if (window.confirm("Stop tracking this post? It may still publish.")) {
+                if (window.confirm("Stop tracking this post? It may still publish." +
+                  (pending.retry ? " You’ll lose the option to retry this upload." : ""))) {
                   finish.mutate();
                 }
               }}>Stop tracking</button>

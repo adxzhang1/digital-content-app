@@ -29,6 +29,13 @@ export type Submission = {
   media: Omit<UploadMedia, "upload">[];
 };
 
+export type Publication = Submission & {
+  caption: string;
+  publicPreview?: string;
+  visibility: PublishAudience;
+  profileId: string;
+};
+
 // Only persist the reservation metadata, never S3 credentials or signed fields.
 export function submissionFor(postId: string, media: UploadMedia[]): Submission {
   return {
@@ -144,12 +151,7 @@ export async function createPost({
   media,
   postId,
   profileId,
-}: Submission & {
-  caption: string;
-  publicPreview?: string;
-  visibility: PublishAudience;
-  profileId: string;
-}) {
+}: Publication) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/posts`, {
     method: "POST",
@@ -173,7 +175,9 @@ export async function createPost({
   };
 
   if (!response.ok || !data.post) {
-    if (response.status >= 400 && response.status < 500) {
+    // A 409 can mean a second tab already finalized this reservation.
+    // Check its status before offering a fresh upload, just as for a timeout.
+    if (response.status >= 400 && response.status < 500 && ![408, 409].includes(response.status)) {
       throw new PostRejectedError(data.message ?? "Could not create post.");
     }
     throw new Error(data.message ?? "Could not create post.");

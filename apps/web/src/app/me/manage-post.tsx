@@ -9,6 +9,7 @@ import {
   deletePost, postDetailQueryKey, postsPageKey, profilePostsQueryKey, type PostsPage,
 } from "@/features/profile/profile-post-api";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
+import { revokePostAccess } from "@/features/profile/post-cache";
 import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
 import { KeyboardGuide } from "../keyboard-guide";
@@ -36,7 +37,14 @@ export function ManagePost({ username, post, onClose }: Props) {
         publicPreview: previewChanged ? preview.trim() : undefined,
       });
     },
-    onSuccess: updated => {
+    onSuccess: (updated, removed) => {
+      if (removed && account?.profileId === post.profileId) {
+        // A successful deletion is authoritative even if the next refresh
+        // fails. Remove cached media and links before returning to the list.
+        revokePostAccess(client, username, account.userId, { kind: "deleted", postId: post.postId });
+        client.removeQueries({ queryKey: postDetailQueryKey(username, post.postId), type: "inactive" });
+        client.removeQueries({ queryKey: insightsKey(post.profileId), type: "inactive" });
+      }
       // A removed preview is absent in the response. Replace it explicitly in
       // the owner's library so a failed refresh can't resurrect the old text.
       if (updated && account?.profileId === post.profileId) {

@@ -185,10 +185,18 @@ function Editor({
         await setSubmission(profileId, saved.id, { attach: submission });
         void client.invalidateQueries({ queryKey: draftsKey(profileId) });
       }
-      const pending = { postId: submission.postId, draftId: saved?.id ?? snapshot?.id, recovery: Boolean(saved) };
+      const publication = { ...submission, profileId, caption: caption.trim(), visibility, publicPreview };
+      const pending: PendingPost = {
+        postId: submission.postId,
+        draftId: saved?.id ?? snapshot?.id,
+        recovery: Boolean(saved),
+        // Without a local draft, retain only the unsigned finalization request
+        // in memory so a dropped response can still be reconciled in Studio.
+        retry: saved ? undefined : publication,
+      };
       storePending(profileId, pending);
       try {
-        await createPost({ ...submission, profileId, caption: caption.trim(), visibility, publicPreview });
+        await createPost(publication);
       } catch (error) {
         // An interrupted request may already have committed. Poll the exact
         // post ID before allowing a second upload unless rejection is certain.
@@ -335,7 +343,9 @@ function Editor({
                 <input type="checkbox" checked={recovery} onChange={event => setRecovery(event.target.checked)} />
                 Save a recovery draft before uploading
               </label>
-              <p>Posting as <strong>@{username}</strong>. Drafts stay on this device after sign-out. Studio removes the copy when it confirms your post is live.</p>
+              <p>Posting as <strong>@{username}</strong>. {recovery
+                ? "Drafts stay on this device after sign-out. Studio removes the copy when it confirms your post is live."
+                : "Keep Studio open until the post is live. Leaving or reloading can lose your changes."}</p>
             </div>
           )}
           <footer>
