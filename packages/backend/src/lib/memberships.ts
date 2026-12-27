@@ -3,6 +3,7 @@ import { PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "./dynamodb.js";
 import { billingMode, isMember, membershipKey, readBillingItem } from "./entitlements.js";
 import { requireEnv } from "./env.js";
+import type { Billing } from "./stripe-config.js";
 
 export type Membership = {
   provider: "stripe";
@@ -15,6 +16,7 @@ export type Membership = {
   accountId: string;
   priceId: string;
   attemptId: string;
+  checkoutTerms: Pick<Billing, "origin" | "platformFeePercent" | "automaticTax">;
   revision: string;
   status: string;
   sessionId?: string;
@@ -22,7 +24,8 @@ export type Membership = {
   currentPeriodEnd?: number;
   cancelAtPeriodEnd?: boolean;
   paymentVerified?: boolean;
-  lastEventId?: string;
+  accessIssue?: "refunded" | "disputed" | "paused";
+  recentEvents?: string[];
 };
 
 export function membershipSummary(item: Membership) {
@@ -32,6 +35,7 @@ export function membershipSummary(item: Membership) {
     displayName: item.displayName,
     status: item.status,
     active: isMember(item),
+    accessIssue: item.accessIssue,
     currentPeriodEnd: item.currentPeriodEnd ?? null,
     cancelAtPeriodEnd: item.cancelAtPeriodEnd ?? false
   };

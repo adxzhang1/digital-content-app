@@ -28,9 +28,10 @@ The example fee and tax settings are for sandbox exercises. Production requires 
 
 Subscribe to these platform events.
 
+- `checkout.session.completed`
 - `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused` and `customer.subscription.resumed`
-- `invoice.paid`, `invoice.payment_failed`, `invoice.voided` and `invoice.marked_uncollectible`
-- `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`
+- `invoice.paid`, `invoice_payment.paid`, `invoice.payment_failed`, `invoice.payment_action_required`, `invoice.voided` and `invoice.marked_uncollectible`
+- `charge.refunded`, `charge.dispute.created`, `charge.dispute.updated` and `charge.dispute.closed`
 
 All routes except the webhook require the Firebase authorizer and a completed profile. Connect and media upload grants additionally require a verified email in the current Firebase token.
 
@@ -45,11 +46,19 @@ All routes except the webhook require the Firebase authorizer and a completed pr
 
 Membership lists read at most 60 records per page. Continue with `?cursor=<nextCursor>` even if a page is empty after pending attempts are filtered out. On a Checkout return, pass `include=<profileId>` on each request to pin that membership to the first page.
 
-The SubscriptionsTable stores `USER#id / CUSTOMER#mode`, `PROFILE#id / CONNECT#mode` and `USER#id / MEMBERSHIP#mode#profileId` separately from free follows. Each purchase starts with a conditional reservation. The attempt ID is both the Stripe idempotency key suffix and a binding in subscription metadata. The API decides the price, payer, destination, fee and return URLs. Creator readiness is cached for at most one hour and checked with Stripe on each checkout.
+The SubscriptionsTable stores `USER#id / CUSTOMER#mode`, `PROFILE#id / CONNECT#mode` and `USER#id / MEMBERSHIP#mode#profileId` separately from free follows. Each purchase starts with a conditional reservation. The attempt ID is both the Stripe idempotency key suffix and a binding in Checkout and subscription metadata. The API decides the price, payer, destination, fee and return URLs. An uncertain request retries the original terms. A repeat visit reopens the existing session until Stripe confirms expiry. Creator readiness is cached for at most one hour and checked with Stripe on each checkout.
 
-Only a [signed webhook](https://docs.stripe.com/webhooks/signature) can activate a reservation. Reconciliation reads current Stripe data and checks the attempt, customer, recipient, price, subscription status and paid invoice. It requires a captured payment covering the current billing period. Full refunds and disputes invalidate the payment check. Every read rechecks mode, payment verification and expiry. A future cancellation shortens access to the earlier of cancellation and period end. Already-issued signed media links can remain valid until they expire.
+Only a [signed webhook](https://docs.stripe.com/webhooks/signature) can activate a reservation. Reconciliation reads current Stripe data and checks the attempt, customer, recipient, price, subscription status and paid invoice. Every read rechecks mode, payment verification and expiry. Already-issued signed media links can remain valid until they expire.
 
-Concurrent webhook writes use conditional revisions. A conflict returns 503 for Stripe to retry. Monitor Stripe deliveries and Lambda errors. Correct configuration failures and resend affected events from Stripe. Never fix a failing callback by issuing an entitlement manually. Refund handling and transfer reversals remain operator actions. Review disputes and cancel affected subscriptions if future renewal is inappropriate.
+| Situation | Access decision |
+| --- | --- |
+| Initial charge or renewal | Require a captured payment and invoice line covering the current subscription item and period. An old invoice cannot extend access. |
+| Failed renewal or paused collection | Deny access until Stripe confirms an active, paid period again. Use the portal to update payment details. |
+| Future cancellation | Keep access through the earlier of cancellation and paid period end. A canceled or expired subscription cannot reactivate via a stale event. |
+| Full refund | Withdraw current access. A partial refund alone leaves access unchanged. Refunds do not themselves stop future renewals. |
+| Dispute on the current charge | Withdraw access while pending or lost. Restore after Stripe confirms all disputes on that charge were won, prevented or closed warnings and the period is still paid. |
+
+Concurrent webhook writes use conditional revisions. A conflict returns 503 for Stripe to retry. Each membership remembers eight recent event IDs. Older deliveries trigger a fresh check of current Stripe state. Monitor Stripe deliveries and Lambda errors. Correct configuration failures and resend affected failed events from Stripe. Never fix a failing callback by issuing an entitlement manually. Refund handling and transfer reversals remain operator actions. Review disputes and cancel affected subscriptions if future renewal is inappropriate.
 
 ## Before live use
 

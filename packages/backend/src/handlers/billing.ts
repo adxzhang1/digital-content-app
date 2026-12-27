@@ -6,7 +6,7 @@ import { connectCreator, getCustomer, getSeller } from "../lib/billing-accounts.
 import { startCheckout } from "../lib/checkout.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { getMembership, listMemberships, membershipSummary } from "../lib/memberships.js";
-import { loadBilling, plan } from "../lib/stripe-config.js";
+import { type Billing, loadBilling, plan } from "../lib/stripe-config.js";
 
 const profileIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const target = z.object({ profileId: profileIdSchema }).strict();
@@ -17,6 +17,18 @@ const pageOptions = z.object({
 const invalidTarget = () => json(400, {
   code: "INVALID_CREATOR", message: "Choose a valid creator."
 });
+
+async function creatorReadiness(billing: Billing, profileId: string) {
+  try {
+    const seller = await getSeller(billing, profileId, "pending");
+    return !seller ? "unlinked" : seller.ready ? "ready" : "pending";
+  } catch (error) {
+    // A creator whose payout account is unavailable still needs to manage
+    // their purchases and cancel renewals as a viewer.
+    console.warn("Connect status unavailable", error instanceof Error ? error.name : "Unknown");
+    return "unavailable";
+  }
+}
 
 async function route(event: APIGatewayProxyEventV2) {
   const viewer = event.routeKey === "POST /billing/connect"
@@ -30,13 +42,11 @@ async function route(event: APIGatewayProxyEventV2) {
     if (!page.success) return json(400, {
       code: "INVALID_QUERY", message: "Invalid membership list options."
     });
-    const [customer, seller, list] = billing ? await Promise.all([
+    const [customer, creatorStatus, list] = billing ? await Promise.all([
       getCustomer(viewer.userId),
-      getSeller(billing, viewer.profileId, "pending"),
+      creatorReadiness(billing, viewer.profileId),
       listMemberships(viewer.userId, page.data)
-    ]) : [null, null, { memberships: [] }];
-    const creatorStatus = !billing ? "disabled" :
-      !seller ? "unlinked" : seller.ready ? "ready" : "pending";
+    ]) : [null, "disabled", { memberships: [] }];
     return json(200, {
       ...config,
       portalAvailable: !!customer,

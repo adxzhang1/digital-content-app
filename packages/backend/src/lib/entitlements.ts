@@ -37,6 +37,7 @@ export function isMember(record: Record<string, unknown> | undefined): boolean {
     record.subscriptionId.startsWith("sub_") &&
     record.status === "active" &&
     record.paymentVerified === true &&
+    record.accessIssue === undefined &&
     typeof record.currentPeriodEnd === "number" &&
     Number.isSafeInteger(record.currentPeriodEnd) &&
     record.currentPeriodEnd > Date.now() / 1000;

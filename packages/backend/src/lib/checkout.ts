@@ -12,30 +12,34 @@ const busy = () => json(409, {
 });
 
 async function openSession(billing: Billing, item: Membership) {
-  const { origin, stripe, automaticTax, platformFeePercent } = billing;
+  // Retry an ambiguous response with identical parameters even if the operator
+  // has since rotated a setting. Stripe rejects changed idempotent requests.
+  const { origin, automaticTax, platformFeePercent } = item.checkoutTerms;
+  const metadata = {
+    attemptId: item.attemptId,
+    userId: item.userId,
+    profileId: item.profileId
+  };
   const success = new URL("/me/subscriptions/", origin);
   success.searchParams.set("checkout", "success");
   success.searchParams.set("profileId", item.profileId);
-  const session = await stripe.checkout.sessions.create({
+  const session = await billing.stripe.checkout.sessions.create({
     mode: "subscription",
+    metadata,
     customer: item.customerId,
     line_items: [{ price: item.priceId, quantity: 1 }],
     allowed_payment_method_types: ["card"],
     automatic_tax: { enabled: automaticTax },
     customer_update: { address: "auto" },
     subscription_data: {
-      metadata: {
-        attemptId: item.attemptId,
-        userId: item.userId,
-        profileId: item.profileId
-      },
+      metadata,
       transfer_data: { destination: item.accountId },
       application_fee_percent: platformFeePercent
     },
     success_url: success.href,
     cancel_url: `${origin}/me/subscriptions/?checkout=cancel`
   }, { idempotencyKey: `membership:${item.attemptId}` });
-  if (!session.url) return busy();
+  if (!session.url || session.status !== "open") return busy();
   await saveMembership({ ...item, sessionId: session.id }, item);
   return json(200, { url: session.url });
 }
@@ -59,10 +63,13 @@ export async function startCheckout(billing: Billing, userId: string, profileId:
   // Reuse an abandoned session. A completed session may still be awaiting
   // its webhook, so only an expired session can be safely replaced.
   if (previous?.status === "pending") {
+    if (previous.accountId !== seller.accountId) return busy();
     if (!previous.sessionId) return openSession(billing, previous);
-    const { status, url } = await billing.stripe.checkout.sessions.retrieve(previous.sessionId);
-    if (status === "open" && url) return json(200, { url });
-    if (status !== "expired") return busy();
+    const session = await billing.stripe.checkout.sessions.retrieve(previous.sessionId);
+    if (session.customer !== previous.customerId ||
+        session.metadata?.attemptId !== previous.attemptId) return busy();
+    if (session.status === "open" && session.url) return json(200, { url: session.url });
+    if (session.status !== "expired") return busy();
   }
 
   const username = String(profile.username);
@@ -82,6 +89,11 @@ export async function startCheckout(billing: Billing, userId: string, profileId:
     customerId,
     accountId: seller.accountId,
     priceId,
+    checkoutTerms: {
+      origin: billing.origin,
+      automaticTax: billing.automaticTax,
+      platformFeePercent: billing.platformFeePercent
+    },
     status: "pending",
     attemptId: randomUUID()
   }, previous);

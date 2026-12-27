@@ -73,3 +73,16 @@ test("prices and period labels come from server amounts, dates and active flags"
   assert.equal(membershipLabel({ active: false, status: "canceled" }), "Ended");
   assert.equal(membershipLabel({ active: false, status: "active" }), "Inactive");
 });
+
+test("denied access never prompts a second purchase or indefinite confirmation", () => {
+  for (const [accessIssue, label] of [
+    ["disputed", "Payment disputed"],
+    ["refunded", "Payment refunded"],
+    ["paused", "Payments paused"],
+  ]) {
+    const membership = { profileId: "artist", status: "active", active: false, accessIssue };
+    assert.equal(checkoutStatus({ enabled: true, memberships: [membership] }, "artist"), "inactive");
+    assert.equal(membershipLabel(membership), label);
+    assert.equal(canJoin({ enabled: true, available: true, membership }), false);
+  }
+});

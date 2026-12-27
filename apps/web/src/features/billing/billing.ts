@@ -12,12 +12,13 @@ export type Membership = {
   displayName: string;
   active: boolean;
   status: string;
+  accessIssue?: "disputed" | "refunded" | "paused";
   currentPeriodEnd: number | null;
   cancelAtPeriodEnd: boolean;
 };
 
 export type MembershipsResponse = BillingConfig & {
-  creatorStatus: "disabled" | "unlinked" | "pending" | "ready";
+  creatorStatus: "disabled" | "unlinked" | "pending" | "ready" | "unavailable";
   platformFeePercent: number | null;
   memberships: Membership[];
   nextCursor?: string;
@@ -35,6 +36,7 @@ export function checkoutStatus(data: MembershipsResponse, profileId?: string) {
   }
   const match = data.memberships.find(item => item.profileId === profileId);
   if (match?.active) return "confirmed";
+  if (match?.accessIssue) return "inactive";
   if (!match || ["pending", "incomplete", "active"].includes(match.status)) {
     return "waiting";
   }
@@ -58,6 +60,9 @@ export function membershipLabel(membership: Membership) {
     }).format(membership.currentPeriodEnd * 1000);
     return (membership.cancelAtPeriodEnd ? "Ends " : "Renews ") + end;
   }
+  if (membership.accessIssue === "refunded") return "Payment refunded";
+  if (membership.accessIssue === "disputed") return "Payment disputed";
+  if (membership.accessIssue === "paused") return "Payments paused";
   switch (membership.status) {
     case "canceled":
     case "incomplete_expired":

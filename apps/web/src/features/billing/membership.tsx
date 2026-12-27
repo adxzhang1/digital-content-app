@@ -93,7 +93,7 @@ function BillingError({ retry }: { retry: () => void }) {
 
 export function CreatorBilling({ emailVerified }: { emailVerified: boolean }) {
   const { first: data, isError, refetch, creatorStatus } = useMemberships();
-  if (isError) return <BillingError retry={refetch} />;
+  if (isError || creatorStatus === "unavailable") return <BillingError retry={refetch} />;
   if (!data) return <p role="status">Checking payout status…</p>;
 
   const ready = creatorStatus === "ready";
@@ -233,6 +233,9 @@ export function Memberships({
   const records = new Map(query.data?.pages.flatMap(page =>
     page.memberships.map(item => [item.profileId, item] as const),
   ));
+  const reviewRenewals = Array.from(records.values()).some(item =>
+    item.accessIssue === "disputed" || item.accessIssue === "refunded"
+  );
   const status = checkoutStatus(data, target);
   return (
     <section className={styles.list} aria-label="Paid memberships">
@@ -281,6 +284,9 @@ export function Memberships({
         <button type="button" className={styles.trigger} disabled={isFetching} onClick={() => void query.fetchNextPage()}>
           {query.isFetchingNextPage ? "Loading…" : "Load more memberships"}
         </button>
+      )}
+      {reviewRenewals && data.portalAvailable && (
+        <p>After a refund or dispute, your subscription may still renew. Open Manage billing to review or cancel it.</p>
       )}
       {data.enabled && data.portalAvailable && (
         <StripeLink label="Manage billing" action="portal" />

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import { documentClient } from "../lib/dynamodb.js";
 import {
-  canSellMembership, hasMembership, isMember, membershipKey
+  canSellMembership, connectKey, hasMembership, isMember, membershipKey
 } from "../lib/entitlements.js";
 import { loadBilling } from "../lib/stripe-config.js";
 import { handler as billing } from "./billing.js";
@@ -15,6 +16,7 @@ const viewer = { firebaseUid: "firebase", userId: "viewer", profileId: "reader",
 const creator = { firebaseUid: "other", userId: "artist", profileId: "creator", emailVerified: true };
 const origin = "https://app.example.org";
 const periodEnd = Math.floor(Date.now() / 1000) + 86400;
+const dbKey = (row: Record<string, unknown>) => JSON.stringify([row.PK, row.SK]);
 
 function request(routeKey: string, payload = {}, user = viewer) {
   return {
@@ -51,16 +53,18 @@ async function setup(t: TestContext) {
         return { Item: { ...creator, username: "artist", displayName: "Artist" } };
       }
       assert.equal(command.input.ConsistentRead, true);
-      return { Item: records.get(command.input.Key!.SK) };
+      return { Item: records.get(dbKey(command.input.Key!)) };
     }
     if (command instanceof PutCommand) {
       const item = command.input.Item!;
       if (item.SK.startsWith("MEMBERSHIP#")) {
-        const previous = records.get(item.SK);
-        assert.equal(command.input.ExpressionAttributeValues?.[":previous"], previous?.revision);
+        const previous = records.get(dbKey(item));
+        if (command.input.ExpressionAttributeValues?.[":previous"] !== previous?.revision) {
+          throw new ConditionalCheckFailedException({ $metadata: {}, message: "Concurrent update" });
+        }
         assert.match(command.input.ConditionExpression!, previous ? /#rev/ : /attribute_not_exists/);
       }
-      records.set(item.SK, item);
+      records.set(dbKey(item), item);
       return {};
     }
     if (command instanceof QueryCommand) {
@@ -69,6 +73,7 @@ async function setup(t: TestContext) {
       assert.equal(command.input.Limit, 60);
       const after = command.input.ExclusiveStartKey?.SK ?? "";
       const rows = Array.from(records.values())
+        .filter(item => item.PK === command.input.ExpressionAttributeValues![":viewer"])
         .filter(item => String(item.SK).startsWith(prefix) && String(item.SK) > after);
       const Items = rows.slice(0, command.input.Limit);
       return {
@@ -78,22 +83,25 @@ async function setup(t: TestContext) {
     }
     assert.ok(command instanceof UpdateCommand);
     const { Key, ExpressionAttributeValues: values } = command.input;
-    const row = { ...records.get(Key!.SK), accountId: values![":account"] };
+    const row = { ...records.get(dbKey(Key!)), accountId: values![":account"] };
     if (":ready" in values!) {
       Object.assign(row, { ready: values![":ready"], readyUntil: values![":until"] });
     }
     if (":price" in values!) Object.assign(row, { priceId: values![":price"] });
-    records.set(Key!.SK, row);
+    records.set(dbKey(Key!), row);
     return {};
   });
   const config = await loadBilling();
   assert.ok(config);
   const { stripe } = config;
+  t.mock.method(stripe.getApiField("httpClient"), "makeRequest", () => {
+    assert.fail("A Stripe request escaped the local mocks.");
+  });
   t.mock.method(stripe.accounts, "retrieve", async (id: string) => ({
     id, payouts_enabled: true, charges_enabled: true, details_submitted: true,
     capabilities: { transfers: "active" }
   }));
-  return { records, stripe, secret: config.webhookSecret };
+  return { records, stripe, config };
 }
 
 test("disabled endpoints require login and cannot contact Stripe or grant access", async () => {
@@ -120,7 +128,7 @@ test("only verified payments within the current paid period and mode unlock post
   for (const change of [
     { paymentVerified: false }, { currentPeriodEnd: 1 }, { currentPeriodEnd: Infinity },
     { status: "ACTIVE" }, { status: "past_due" }, { status: "trialing" },
-    { provider: "demo" }, { subscriptionId: "" }, { mode: "live" }
+    { provider: "demo" }, { subscriptionId: "" }, { mode: "live" }, { accessIssue: "disputed" }
   ]) assert.equal(isMember({ ...valid, ...change }), false);
   process.env.STRIPE_MODE = "live";
   assert.equal(isMember(valid), false);
@@ -154,7 +162,7 @@ test("membership history bounds abandoned attempts and pins the returning purcha
   for (let i = 0; i < 62; i++) {
     const profileId = `creator${String(i).padStart(2, "0")}`;
     const key = membershipKey(viewer.userId, profileId);
-    records.set(key.SK, {
+    records.set(dbKey(key), {
       ...key, profileId, mode: "test", displayName: "Artist",
       subscriptionId: i < 60 ? undefined : "sub_" + i,
       status: i < 60 ? "pending" : "canceled"
@@ -178,7 +186,7 @@ test("membership history bounds abandoned attempts and pins the returning purcha
 
 test("Checkout reserves one server-priced attempt and reuses an open session", async t => {
   const { stripe, records } = await setup(t);
-  records.set("CONNECT#test", { accountId: "acct_1" });
+  records.set(dbKey(connectKey("creator")), { accountId: "acct_1" });
   const checkout = request("POST /billing/checkout", { profileId: "creator" });
   assert.equal((await billing(request("POST /billing/checkout", { profileId: "reader" }))).statusCode, 400);
   assert.equal((await billing(request("POST /billing/checkout", { profileId: "creator", amount: 1 }))).statusCode, 400);
@@ -186,7 +194,9 @@ test("Checkout reserves one server-priced attempt and reuses an open session", a
   const prices = t.mock.method(stripe.prices, "create", async () => ({ id: "price_1" }));
   const session = { url: "https://checkout.stripe.com/a", id: "cs_1", status: "open" };
   const sessions = t.mock.method(stripe.checkout.sessions, "create", async () => session);
-  t.mock.method(stripe.checkout.sessions, "retrieve", async () => session);
+  t.mock.method(stripe.checkout.sessions, "retrieve", async () => ({
+    ...session, customer: "cus_1", metadata: sessions.mock.calls[0].arguments[0]?.metadata
+  }));
   assert.equal((await billing(checkout)).statusCode, 200);
   assert.equal((await billing(checkout)).statusCode, 200);
   assert.equal(sessions.mock.callCount(), 1);
@@ -204,35 +214,109 @@ test("Checkout reserves one server-priced attempt and reuses an open session", a
   assert.equal(portal.mock.calls[0].arguments[0]?.customer, "cus_1");
 });
 
-test("signed webhooks reconcile latest payment, refund, cancellation and stale deliveries", async t => {
-  const { stripe, records, secret } = await setup(t);
-  const key = membershipKey(viewer.userId, "creator").SK;
-  const metadata = { userId: viewer.userId, profileId: "creator", attemptId: "attempt_1" };
-  records.set(key, {
-    ...metadata, accountId: "acct_1", customerId: "cus_1", priceId: "price_1",
-    mode: "test", provider: "stripe", status: "pending", revision: "first"
-  });
+const checkout = () => billing(request("POST /billing/checkout", { profileId: "creator" }));
+
+function checkoutMocks(t: TestContext, fixture: Awaited<ReturnType<typeof setup>>) {
+  const { stripe, records } = fixture;
+  records.set(dbKey(connectKey("creator")), { accountId: "acct_1", priceId: "price_1" });
+  t.mock.method(stripe.customers, "create", async () => ({ id: "cus_1" }));
+  const session = {
+    id: "cs_1", mode: "subscription", status: "open",
+    url: "https://checkout.stripe.com/pay/session", customer: "cus_1"
+  };
+  const sessions = t.mock.method(stripe.checkout.sessions, "create", async () => session);
+  t.mock.method(stripe.checkout.sessions, "retrieve", async () => ({
+    ...session, metadata: sessions.mock.calls[0].arguments[0]?.metadata
+  }));
+  return { session, sessions };
+}
+
+test("a timeout retries the same reserved terms, an expired session starts a new attempt", async t => {
+  const fixture = await setup(t);
+  const { sessions, session } = checkoutMocks(t, fixture);
+  t.mock.method(console, "error", () => {});
+  sessions.mock.mockImplementationOnce(async () => { throw new Error("Timeout"); });
+  assert.equal((await checkout()).statusCode, 503);
+  const original = fixture.config.platformFeePercent;
+  t.after(() => { fixture.config.platformFeePercent = original; });
+  fixture.config.platformFeePercent = 12;
+  assert.equal((await checkout()).statusCode, 200);
+  const [first, repeated] = sessions.mock.calls;
+  assert.deepEqual(repeated.arguments, first.arguments);
+  assert.equal(first.arguments[0]?.subscription_data?.application_fee_percent, original);
+  session.status = "expired";
+  sessions.mock.mockImplementationOnce(async () => ({ ...session, id: "cs_2", status: "open" }));
+  assert.equal((await checkout()).statusCode, 200);
+  const replacement = sessions.mock.calls[2].arguments;
+  assert.notEqual(replacement[1]?.idempotencyKey, first.arguments[1]?.idempotencyKey);
+  assert.equal(replacement[0]?.subscription_data?.application_fee_percent, 12);
+  assert.equal(await hasMembership(viewer.userId, "creator"), false);
+});
+
+test("a creator with a disconnected payout account can still manage their own purchases", async t => {
+  const fixture = await setup(t);
+  checkoutMocks(t, fixture);
+  assert.equal((await checkout()).statusCode, 200);
+  fixture.records.set(dbKey(connectKey(viewer.profileId)), { accountId: "acct_disabled" });
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(fixture.stripe.accounts, "retrieve", async () => { throw new Error("Unavailable"); });
+  const data = JSON.parse((await billing(request("GET /me/memberships"))).body!);
+  assert.equal(data.creatorStatus, "unavailable");
+  assert.equal(data.portalAvailable, true);
+  t.mock.method(fixture.stripe.billingPortal.sessions, "create", async () => ({
+    url: "https://billing.stripe.com/"
+  }));
+  assert.equal((await billing(request("POST /billing/portal"))).statusCode, 200);
+});
+
+// Start at the real authenticated Checkout handler. Use its generated metadata
+// in signed events and model Stripe's current state separately from snapshots.
+async function lifecycle(t: TestContext) {
+  const fixture = await setup(t);
+  const { stripe, records, config } = fixture;
+  const { sessions, session } = checkoutMocks(t, fixture);
+  assert.equal((await checkout()).statusCode, 200);
+  const parameters = sessions.mock.calls[0].arguments[0]!;
+  const metadata = parameters.subscription_data!.metadata!;
+  assert.deepEqual(metadata, parameters.metadata);
+  const period = { start: periodEnd - 2 * 86400, end: periodEnd };
+  const line = {
+    id: "si_1", price: { id: "price_1" }, quantity: 1,
+    current_period_start: period.start, current_period_end: period.end
+  };
+  const invoice = {
+    id: "in_1", customer: "cus_1", status: "paid", amount_paid: 500, currency: "usd",
+    parent: { subscription_details: { metadata, subscription: "sub_1" } },
+    lines: { data: [{
+      period,
+      parent: { subscription_item_details: { subscription_item: line.id } },
+      pricing: { price_details: { price: "price_1" } }
+    }] }
+  };
   const subscription = {
     id: "sub_1", metadata, customer: "cus_1", status: "active", livemode: false,
-    transfer_data: { destination: "acct_1" },
-    items: { data: [{ current_period_end: periodEnd, price: { id: "price_1" }, quantity: 1 }] },
-    latest_invoice: {
-      id: "in_1", status: "paid", amount_paid: 500, currency: "usd",
-      parent: { subscription_details: { metadata, subscription: "sub_1" } },
-      lines: { data: [{ period: { end: periodEnd } }] }
-    }
+    cancel_at: null as number | null, cancel_at_period_end: false,
+    transfer_data: { destination: "acct_1" }, items: { data: [line] }, latest_invoice: invoice
   };
   const retrieve = t.mock.method(stripe.subscriptions, "retrieve", async () => subscription);
-  const charge = { paid: true, captured: true, refunded: false, disputed: false };
+  const charge = {
+    id: "ch_1", payment_intent: "pi_1", paid: true, captured: true,
+    refunded: false, disputed: false
+  };
+  const dispute = { charge: charge.id, payment_intent: "pi_1", status: "under_review" };
+  t.mock.method(stripe.disputes, "list", async () => ({ data: [dispute], has_more: false }));
+  t.mock.method(stripe.invoices, "retrieve", async () => invoice);
   t.mock.method(stripe.invoicePayments, "list", async () => ({
     data: [{
-      amount_paid: 500, invoice: subscription.latest_invoice,
+      amount_paid: 500, invoice,
       payment: { payment_intent: { status: "succeeded", latest_charge: charge } }
     }]
   }));
   function signed(id: string, type = "customer.subscription.updated", object: unknown = subscription) {
     const payload = JSON.stringify({ id, type, livemode: false, data: { object } });
-    const signature = stripe.webhooks.generateTestHeaderString({ payload, secret });
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload, secret: config.webhookSecret
+    });
     return {
       ...request("POST /billing/webhook"),
       isBase64Encoded: true,
@@ -240,30 +324,111 @@ test("signed webhooks reconcile latest payment, refund, cancellation and stale d
       headers: { "stripe-signature": signature }
     };
   }
-  const original = signed("evt_initial", "invoice.paid", subscription.latest_invoice);
-  assert.equal((await webhook({ ...original, body: "tampered" })).statusCode, 400);
-  assert.equal(retrieve.mock.callCount(), 0);
-  assert.equal((await webhook(original)).statusCode, 200);
-  assert.equal(await hasMembership(viewer.userId, "creator"), true);
-  assert.equal((await webhook(original)).statusCode, 200);
-  assert.equal(retrieve.mock.callCount(), 1);
-  const offer = await billing(request("GET /billing/creators/{profileId}"));
-  assert.equal(JSON.parse(offer.body!).membership.active, true);
-  assert.doesNotMatch(offer.body!, /cus_1|acct_1|sub_1/);
+  const active = () => hasMembership(viewer.userId, "creator");
+  const summary = async () => {
+    const result = await billing(request("GET /me/memberships"));
+    assert.equal(result.statusCode, 200);
+    assert.doesNotMatch(result.body!, /cus_1|acct_1|sub_1|attemptId|checkoutTerms/);
+    return JSON.parse(result.body!).memberships[0];
+  };
+  const key = dbKey(membershipKey(viewer.userId, "creator"));
+  const completed = { ...session, metadata, status: "complete", subscription: subscription.id };
+  return {
+    signed, active, summary, completed, records, key, retrieve,
+    invoice, line, period, subscription, charge, dispute
+  };
+}
 
-  charge.refunded = true;
-  await webhook(signed("evt_refund", "charge.refunded", { payment_intent: "pi_1" }));
-  assert.equal(await hasMembership(viewer.userId, "creator"), false);
-  charge.refunded = false;
+test("Checkout and renewal events use current billing state and ignore duplicates", async t => {
+  const { signed, active, summary, completed, retrieve, invoice, line, period, subscription } =
+    await lifecycle(t);
+  const original = signed("evt_session", "checkout.session.completed", completed);
+  assert.equal((await webhook({ ...original, body: "tampered" })).statusCode, 400);
+  await webhook(signed("evt_unrelated", "checkout.session.completed", { ...completed, id: "other" }));
+  assert.equal(retrieve.mock.callCount(), 0);
+  assert.equal(await active(), false);
+  assert.equal((await webhook(original)).statusCode, 200);
+  assert.equal(await active(), true);
+  assert.equal(await hasMembership("other", "creator"), false);
+  assert.equal((await summary()).active, true);
+  await webhook(signed("evt_invoice", "invoice.paid", invoice));
+  await webhook(original);
+  assert.equal(retrieve.mock.callCount(), 2);
+
+  const delayed = signed("evt_late");
+  subscription.status = "past_due";
+  invoice.status = "open";
+  invoice.amount_paid = 0;
+  await webhook(signed("evt_failed", "invoice.payment_failed", invoice));
+  assert.equal(await active(), false);
+  assert.equal((await summary()).status, "past_due");
+  assert.equal((await checkout()).statusCode, 409);
+  await webhook(delayed);
+  assert.equal(await active(), false);
+
+  subscription.status = "active";
+  invoice.status = "paid";
+  invoice.amount_paid = 500;
+  line.current_period_end += 30 * 86400;
+  await webhook(signed("evt_stale_line"));
+  assert.equal(await active(), false);
+  period.end = line.current_period_end;
+  await webhook(signed("evt_payment", "invoice_payment.paid", { invoice: invoice.id }));
+  assert.equal(await active(), true);
+  assert.equal((await summary()).currentPeriodEnd, period.end);
+});
+
+test("a paid cancellation keeps access only through the shortened period and cannot be resurrected", async t => {
+  const { signed, active, summary, line, subscription } = await lifecycle(t);
+  subscription.cancel_at = periodEnd - 3600;
+  line.current_period_end = subscription.cancel_at;
+  await webhook(signed("evt_scheduled"));
+  assert.equal(await active(), true);
+  assert.equal((await summary()).cancelAtPeriodEnd, true);
+  assert.equal((await summary()).currentPeriodEnd, subscription.cancel_at);
   subscription.status = "canceled";
   await webhook(signed("evt_cancel", "customer.subscription.deleted"));
-  await webhook(original);
-  assert.equal(await hasMembership(viewer.userId, "creator"), false);
-  assert.equal(records.get(key)?.status, "canceled");
-
-  // A new reservation makes every event from the former subscription irrelevant.
-  records.set(key, { ...records.get(key), attemptId: "attempt_2", status: "pending" });
+  assert.equal(await active(), false);
   subscription.status = "active";
   await webhook(signed("evt_old"));
-  assert.equal(records.get(key)?.status, "pending");
+  assert.equal((await summary()).status, "canceled");
+  assert.equal((await checkout()).statusCode, 200);
+  await webhook(signed("evt_old_after_rejoin"));
+  assert.equal(await active(), false);
+});
+
+test("pending and lost disputes block access, a win restores it, full refunds revoke it", async t => {
+  const { signed, active, summary, dispute, charge } = await lifecycle(t);
+  await webhook(signed("evt_start"));
+  assert.equal(await active(), true);
+  charge.disputed = true;
+  await webhook(signed("evt_dispute", "charge.dispute.created", dispute));
+  assert.equal((await summary()).accessIssue, "disputed");
+  assert.equal(await active(), false);
+  dispute.status = "lost";
+  await webhook(signed("evt_lost", "charge.dispute.closed", dispute));
+  assert.equal(await active(), false);
+  dispute.status = "won";
+  await webhook(signed("evt_won", "charge.dispute.closed", dispute));
+  assert.equal(await active(), true);
+  assert.equal((await summary()).accessIssue, undefined);
+  charge.refunded = true;
+  await webhook(signed("evt_refund", "charge.refunded", charge));
+  assert.equal(await active(), false);
+  assert.equal((await summary()).accessIssue, "refunded");
+});
+
+test("a stale reconciliation cannot overwrite a concurrent revocation", async t => {
+  const { signed, active, records, key, retrieve, subscription } = await lifecycle(t);
+  t.mock.method(console, "error", () => {});
+  const stale = signed("evt_stale");
+  retrieve.mock.mockImplementationOnce(async () => {
+    const saved = records.get(key)!;
+    records.set(key, { ...saved, revision: "newer", status: "canceled" });
+    return subscription;
+  });
+  assert.equal((await webhook(stale)).statusCode, 503);
+  assert.equal((await webhook(stale)).statusCode, 200);
+  assert.equal(records.get(key)?.revision, "newer");
+  assert.equal(await active(), false);
 });
