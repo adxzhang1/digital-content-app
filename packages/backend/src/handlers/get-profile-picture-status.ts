@@ -41,6 +41,7 @@ export async function handler(
 
   const result = await documentClient.send(
     new GetCommand({
+      ConsistentRead: true,
       TableName: profilesTableName,
       Key: {
         PK: `PROFILE_IMAGE#${imageId}`,

@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type { SQSEvent } from "aws-lambda";
-import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import {
   AudioCodec,
   AudioDefaultSelection,
@@ -11,6 +12,7 @@ import {
   H264QualityTuningLevel,
   H264RateControlMode,
   HlsAudioTrackType,
+  InputRotate,
   InputTimecodeSource,
   OutputGroupType,
   ProbeCommand,
@@ -20,7 +22,10 @@ import {
   type Output
 } from "@aws-sdk/client-mediaconvert";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import sharp from "sharp";
+import { imageInput } from "../lib/image-input.js";
+import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
+import { publishPost } from "../lib/publish-post.js";
+import { maxImageBytes, maxVideoSeconds } from "../lib/upload-quota.js";
 import { savePreviewImage } from "../lib/preview-image.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
@@ -48,36 +53,36 @@ type VideoPostMedia = {
 
 type PostMedia = ImagePostMedia | VideoPostMedia;
 
-type S3Body = {
-  transformToByteArray(): Promise<Uint8Array>;
-};
-
-const streamToBuffer = async (stream: S3Body) =>
-  Buffer.from(await stream.transformToByteArray());
-
 const getS3Url = (key: string) => `s3://${mediaBucketName}/${key}`;
 
-const getVideoDimensions = async (originalKey: string) => {
+const inspectVideo = async (inputKey: string) => {
   const result = await mediaConvertClient.send(
     new ProbeCommand({
       InputFiles: [
         {
-          FileUrl: getS3Url(originalKey)
+          FileUrl: getS3Url(inputKey)
         }
       ]
     })
   );
-  const videoTrack = result.ProbeResults?.[0]?.Container?.Tracks?.find(
-    (track) => track.TrackType === TrackType.video
-  )?.VideoProperties;
-
-  if (!videoTrack?.Width || !videoTrack.Height) {
-    throw new Error("Could not determine video dimensions.");
+  const container = result.ProbeResults?.[0]?.Container;
+  const tracks = container?.Tracks ?? [];
+  const video = tracks.find(track => track.TrackType === TrackType.video);
+  const duration = container?.Duration ?? video?.Duration;
+  if (!duration || duration < 0 || duration > maxVideoSeconds ||
+      tracks.some(track => (track.Duration ?? 0) > maxVideoSeconds)) {
+    throw new Error("Video duration is unavailable or exceeds the three minute limit.");
   }
-
+  const properties = video?.VideoProperties;
+  if (!properties?.Width || !properties.Height || properties.Width * properties.Height > 9_000_000) {
+    throw new Error("Could not determine video dimensions or video exceeds 4K.");
+  }
+  const angle = properties.Rotation ?? properties.CodecMetadata?.Rotation ?? 0;
+  const portraitRotation = Math.abs(angle) % 180 === 90;
   return {
-    width: videoTrack.Width,
-    height: videoTrack.Height
+    width: portraitRotation ? properties.Height : properties.Width,
+    height: portraitRotation ? properties.Width : properties.Height,
+    withAudio: tracks.some(track => track.TrackType === TrackType.audio)
   };
 };
 
@@ -105,8 +110,10 @@ const getScaledDimensions = ({
 const createVideoOutput = ({
   bitrate,
   size,
-  nameModifier
+  nameModifier,
+  withAudio
 }: {
+  withAudio: boolean;
   bitrate: number;
   size: {
     Height?: number;
@@ -124,7 +131,9 @@ const createVideoOutput = ({
       Codec: VideoCodec.H_264,
       H264Settings: {
         CodecProfile: H264CodecProfile.HIGH,
-        FramerateControl: H264FramerateControl.INITIALIZE_FROM_SOURCE,
+        FramerateControl: H264FramerateControl.SPECIFIED,
+        FramerateNumerator: 30,
+        FramerateDenominator: 1,
         GopClosedCadence: 1,
         GopSize: 2,
         GopSizeUnits: H264GopSizeUnits.SECONDS,
@@ -138,9 +147,7 @@ const createVideoOutput = ({
     }
   },
   OutputSettings: {
-    HlsSettings: {
-      AudioRenditionSets: hlsAudioGroupId
-    }
+    HlsSettings: withAudio ? { AudioRenditionSets: hlsAudioGroupId } : {}
   }
 });
 
@@ -170,11 +177,12 @@ const createAudioOutput = (): Output => ({
   }
 });
 
-const createThumbnailOutput = (): Output => ({
+const createThumbnailOutput = (size: { Width?: number; Height?: number }): Output => ({
   ContainerSettings: {
     Container: ContainerType.RAW
   },
   VideoDescription: {
+    ...size,
     CodecSettings: {
       Codec: VideoCodec.FRAME_CAPTURE,
       FrameCaptureSettings: {
@@ -194,7 +202,17 @@ async function submitVideoJob(
 ) {
   const postId = String(post.postId);
   const profileId = String(post.profileId);
-  const sourceDimensions = await getVideoDimensions(item.originalKey);
+  // S3 POST grants can be reused until expiry. Probe and transcode exactly
+  // the same snapshot in a prefix the uploader cannot overwrite.
+  const dispatchId = randomUUID();
+  const inputKey = `posts/input-v2/${profileId}/${postId}/${dispatchId}.${item.originalKey.split(".").at(-1)}`;
+  await s3Client.send(new CopyObjectCommand({
+    Bucket: mediaBucketName,
+    Key: inputKey,
+    CopySource: `${mediaBucketName}/${item.originalKey.split("/").map(encodeURIComponent).join("/")}`
+  }));
+  const sourceDimensions = await inspectVideo(inputKey);
+  const { withAudio } = sourceDimensions;
   const rendition720 = getScaledDimensions({
     sourceHeight: sourceDimensions.height,
     sourceWidth: sourceDimensions.width,
@@ -212,6 +230,7 @@ async function submitVideoJob(
   const updatedMedia = [
     {
       ...item,
+      inputKey,
       width: sourceDimensions.width,
       height: sourceDimensions.height,
       hlsPrefix: hlsBaseKey,
@@ -231,14 +250,17 @@ async function submitVideoJob(
         SK: "METADATA"
       },
       UpdateExpression:
-        "SET #media = :media, updatedAt = :updatedAt, version = if_not_exists(version, :zero) + :one",
-      ConditionExpression: "#status = :processing",
+        "SET #media = :media, dispatchId = :dispatch, updatedAt = :updatedAt, " +
+        "version = if_not_exists(version, :zero) + :one",
+      ConditionExpression:
+        "#status = :processing AND attribute_not_exists(dispatchId) AND attribute_not_exists(mediaConvertJobId)",
       ExpressionAttributeNames: {
         "#media": "media",
         "#status": "status"
       },
       ExpressionAttributeValues: {
         ":media": updatedMedia,
+        ":dispatch": dispatchId,
         ":processing": "PROCESSING",
         ":updatedAt": new Date().toISOString(),
         ":zero": 0,
@@ -251,21 +273,20 @@ async function submitVideoJob(
     new CreateJobCommand({
       ClientRequestToken: postId,
       Role: mediaConvertRoleArn,
-      UserMetadata: {
-        postId
-      },
+      UserMetadata: { postId, dispatchId, bucket: mediaBucketName },
       Settings: {
         TimecodeConfig: {
           Source: TimecodeSource.ZEROBASED
         },
         Inputs: [
           {
-            AudioSelectors: {
+            AudioSelectors: withAudio ? {
               "Audio Selector 1": {
                 DefaultSelection: AudioDefaultSelection.DEFAULT
               }
-            },
-            FileInput: getS3Url(item.originalKey),
+            } : undefined,
+            VideoSelector: { Rotate: InputRotate.AUTO },
+            FileInput: getS3Url(inputKey),
             TimecodeSource: InputTimecodeSource.ZEROBASED
           }
         ],
@@ -283,15 +304,17 @@ async function submitVideoJob(
             Outputs: [
               createVideoOutput({
                 ...rendition720,
+                withAudio,
                 bitrate: 2_000_000,
                 nameModifier: "-720"
               }),
               createVideoOutput({
                 ...rendition480,
+                withAudio,
                 bitrate: 1_200_000,
                 nameModifier: "-480"
               }),
-              createAudioOutput()
+              ...(withAudio ? [createAudioOutput()] : [])
             ]
           },
           {
@@ -302,32 +325,26 @@ async function submitVideoJob(
                 Destination: getS3Url(thumbnailBaseKey)
               }
             },
-            Outputs: [createThumbnailOutput()]
+            Outputs: [createThumbnailOutput(rendition720.size)]
           }
         ]
       }
     })
   );
 
-  if (job.Job?.Id) {
-    await documentClient.send(
-      new UpdateCommand({
-        TableName: postsTableName,
-        Key: {
-          PK: `POST#${postId}`,
-          SK: "METADATA"
-        },
-        UpdateExpression:
-          "SET mediaConvertJobId = :jobId, updatedAt = :updatedAt, version = if_not_exists(version, :zero) + :one",
-        ConditionExpression: "attribute_exists(PK)",
-        ExpressionAttributeValues: {
-          ":jobId": job.Job.Id,
-          ":updatedAt": new Date().toISOString(),
-          ":zero": 0,
-          ":one": 1
-        }
-      })
-    );
+  if (!job.Job?.Id) throw new Error("MediaConvert did not return a job ID.");
+  // EventBridge can complete the matching dispatch even if the optional job
+  // ID write fails. Never submit a second paid job to repair this metadata.
+  try {
+    await documentClient.send(new UpdateCommand({
+      TableName: postsTableName,
+      Key: { PK: `POST#${postId}`, SK: "METADATA" },
+      UpdateExpression: "SET mediaConvertJobId = :jobId",
+      ConditionExpression: "dispatchId = :dispatch",
+      ExpressionAttributeValues: { ":jobId": job.Job.Id, ":dispatch": dispatchId }
+    }));
+  } catch {
+    console.warn("Unable to record MediaConvert job ID", { postId, jobId: job.Job.Id });
   }
 }
 
@@ -335,85 +352,48 @@ async function processImages(
   post: Record<string, unknown>,
   media: ImagePostMedia[]
 ) {
-  const postId = String(post.postId);
-  const profileId = String(post.profileId);
-  const processedMedia = await Promise.all(
-    media.map(async (item, index) => {
-      const original = await s3Client.send(
-        new GetObjectCommand({
-          Bucket: mediaBucketName,
-          Key: item.originalKey
-        })
-      );
-      if (!original.Body) {
-        throw new Error(`Original media ${item.originalKey} is empty.`);
-      }
+  const processedMedia = [];
+  const prefix = `posts/processed/${post.profileId}/${post.postId}`;
+  for (const item of media) {
+    const original = await s3Client.send(new GetObjectCommand({
+      Bucket: mediaBucketName,
+      Key: item.originalKey
+    }));
+    if (!original.Body || (original.ContentLength ?? 0) > maxImageBytes) {
+      throw new Error("Invalid image size.");
+    }
 
-      const input = await streamToBuffer(original.Body);
-      const processed = await sharp(input)
-        .rotate()
-        .resize({
-          width: 1080,
-          withoutEnlargement: true
-        })
-        .jpeg({ quality: 85 })
-        .toBuffer({ resolveWithObject: true });
-      const processedKey = `posts/processed/${profileId}/${postId}/${item.position}-${item.mediaId}.jpg`;
+    const { source } = await imageInput(await original.Body.transformToByteArray());
+    const processed = await source
+      .rotate()
+      .resize({ width: 1080, height: 1920, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer({ resolveWithObject: true });
+    const processedKey = `${prefix}/${item.position}-${item.mediaId}.jpg`;
+    await s3Client.send(new PutObjectCommand({
+      Bucket: mediaBucketName,
+      Key: processedKey,
+      Body: processed.data,
+      ContentType: "image/jpeg"
+    }));
 
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: mediaBucketName,
-          Key: processedKey,
-          Body: processed.data,
-          ContentType: "image/jpeg"
-        })
-      );
-
-      const previewImage = index === 0
+    processedMedia.push({
+      ...item,
+      processedKey,
+      previewImage: item.position === 0
         ? await savePreviewImage(mediaBucketName, processedKey, processed.data)
-        : undefined;
-
-      return {
-        ...item,
-        processedKey,
-        previewImage,
-        width: processed.info.width,
-        height: processed.info.height
-      };
-    })
-  );
-
-  await documentClient.send(
-    new UpdateCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      },
-      UpdateExpression:
-        "SET #media = :media, #status = :ready, updatedAt = :updatedAt, version = if_not_exists(version, :zero) + :one, GSI1PK = :profilePk, GSI1SK = :postSk",
-      ConditionExpression: "#status = :processing",
-      ExpressionAttributeNames: {
-        "#media": "media",
-        "#status": "status"
-      },
-      ExpressionAttributeValues: {
-        ":media": processedMedia,
-        ":processing": "PROCESSING",
-        ":ready": "READY",
-        ":updatedAt": new Date().toISOString(),
-        ":zero": 0,
-        ":one": 1,
-        ":profilePk": `PROFILE#${profileId}`,
-        ":postSk": `POST#${String(post.createdAt)}#${postId}`
-      }
-    })
-  );
+        : undefined,
+      width: processed.info.width,
+      height: processed.info.height
+    });
+  }
+  await publishPost(postsTableName, post, processedMedia);
 }
 
-async function processPost(postId: string) {
+async function processPost(postId: string, attempt: number) {
   const result = await documentClient.send(
     new GetCommand({
+      ConsistentRead: true,
       TableName: postsTableName,
       Key: {
         PK: `POST#${postId}`,
@@ -424,11 +404,18 @@ async function processPost(postId: string) {
 
   const post = result.Item;
 
-  if (!post || post.status !== "PROCESSING") {
+  if (!post || post.status !== "PROCESSING" || post.mediaConvertJobId) {
     return;
   }
 
   try {
+    if (post.dispatchId) {
+      // The prior invocation could have timed out after claiming dispatch.
+      // EventBridge normally finishes this job independently. Avoid billing
+      // twice on redelivery and fail a stale claim if there is no completion.
+      if (Date.now() - Date.parse(post.updatedAt) < 25 * 60_000) return;
+      throw new Error("No confirmation from the video processor.");
+    }
     const media = (post.media as PostMedia[]).sort(
       (left, right) => left.position - right.position
     );
@@ -438,7 +425,9 @@ async function processPost(postId: string) {
       return;
     }
 
-    await processImages(post, media.filter((item) => item.type === "IMAGE"));
+    const images = media.filter((item) => item.type === "IMAGE");
+    if (!images.length || images.length !== media.length) throw new Error("Invalid post media.");
+    await processImages(post, images);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -447,6 +436,7 @@ async function processPost(postId: string) {
       return;
     }
 
+    if (shouldRetry(error, attempt)) throw error;
     try {
       await documentClient.send(
         new UpdateCommand({
@@ -488,10 +478,8 @@ async function processPost(postId: string) {
 }
 
 export async function handler(event: SQSEvent) {
-  await Promise.all(
-    event.Records.map(async (record) => {
-      const { postId } = JSON.parse(record.body) as { postId: string };
-      await processPost(postId);
-    })
-  );
+  return processMediaBatch(event, async (body, attempt) => {
+    const { postId } = JSON.parse(body) as { postId: string };
+    await processPost(postId, attempt);
+  });
 }

@@ -1,5 +1,6 @@
 import type { EventBridgeEvent } from "aws-lambda";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { publishPost } from "../lib/publish-post.js";
 import { savePreviewImage } from "../lib/preview-image.js";
 import { s3Client } from "../lib/s3.js";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
@@ -14,6 +15,8 @@ type MediaConvertJobDetail = {
   jobId?: string;
   userMetadata?: {
     postId?: string;
+    dispatchId?: string;
+    bucket?: string;
   };
   errorMessage?: string;
 };
@@ -35,11 +38,8 @@ async function getPost(postId: string) {
   return result.Item;
 }
 
-async function markPostReady(postId: string) {
-  const post = await getPost(postId);
-
-  if (post?.status !== "PROCESSING") return;
-
+async function markPostReady(post: Record<string, unknown>, postId: string) {
+  if (!Array.isArray(post.media)) return;
   const posterKey = post.media?.[0]?.thumbnailKey;
   if (typeof posterKey !== "string") return;
   const media = post.media;
@@ -58,34 +58,7 @@ async function markPostReady(postId: string) {
     console.warn("Could not create video preview image.", { postId, error });
   }
 
-  const now = new Date().toISOString();
-
-  await documentClient.send(
-    new UpdateCommand({
-      TableName: postsTableName,
-      Key: {
-        PK: `POST#${postId}`,
-        SK: "METADATA"
-      },
-      UpdateExpression:
-        "SET #media = :media, #status = :ready, updatedAt = :now, version = if_not_exists(version, :zero) + :one, GSI1PK = :profilePk, GSI1SK = :postSk",
-      ConditionExpression: "#status = :processing",
-      ExpressionAttributeNames: {
-        "#media": "media",
-        "#status": "status"
-      },
-      ExpressionAttributeValues: {
-        ":processing": "PROCESSING",
-        ":ready": "READY",
-        ":media": media,
-        ":now": now,
-        ":zero": 0,
-        ":one": 1,
-        ":profilePk": `PROFILE#${String(post.profileId)}`,
-        ":postSk": `POST#${String(post.createdAt)}#${postId}`
-      }
-    })
-  );
+  await publishPost(postsTableName, { ...post, postId }, media);
 }
 
 async function markPostFailed({
@@ -127,13 +100,18 @@ export async function handler(
 ) {
   const postId = getPostId(event.detail);
 
-  if (!postId) {
+  const bucket = event.detail.userMetadata?.bucket;
+  if (!postId || (bucket && bucket !== mediaBucketName)) {
     return;
   }
 
   try {
+    const post = await getPost(postId);
+    if (post?.status !== "PROCESSING" || !post.media?.[0]?.thumbnailKey) return;
+    if (post.mediaConvertJobId && post.mediaConvertJobId !== event.detail.jobId) return;
+    if (post.dispatchId && post.dispatchId !== event.detail.userMetadata?.dispatchId) return;
     if (event.detail.status === "COMPLETE") {
-      await markPostReady(postId);
+      await markPostReady(post, postId);
       return;
     }
 

@@ -10,7 +10,9 @@ import {
   TransactWriteCommand,
   UpdateCommand
 } from "@aws-sdk/lib-dynamodb";
-import sharp from "sharp";
+import { imageInput } from "../lib/image-input.js";
+import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
+import { maxImageBytes } from "../lib/upload-quota.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { s3Client } from "../lib/s3.js";
@@ -27,13 +29,6 @@ type ProfilePicture = {
   processedKey?: string;
   thumbnail?: { key: string; width: number; height: number };
 };
-
-type S3Body = {
-  transformToByteArray(): Promise<Uint8Array>;
-};
-
-const streamToBuffer = async (stream: S3Body) =>
-  Buffer.from(await stream.transformToByteArray());
 
 const getProfilePictureKeys = (image: unknown) => {
   if (!image || typeof image !== "object") {
@@ -61,6 +56,7 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
   try {
     const result = await documentClient.send(
       new GetCommand({
+        ConsistentRead: true,
         TableName: profilesTableName,
         Key: {
           PK: `PROFILE_IMAGE#${previousImageId}`,
@@ -101,9 +97,10 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
   }
 }
 
-async function processProfilePicture(profileId: string, imageId: string) {
+async function processProfilePicture(profileId: string, imageId: string, attempt: number) {
   const result = await documentClient.send(
     new GetCommand({
+      ConsistentRead: true,
       TableName: profilesTableName,
       Key: {
         PK: `PROFILE_IMAGE#${imageId}`,
@@ -129,12 +126,12 @@ async function processProfilePicture(profileId: string, imageId: string) {
       })
     );
 
-    if (!original.Body) {
-      throw new Error(`Original profile picture ${image.originalKey} is empty.`);
+    if (!original.Body || (original.ContentLength ?? 0) > maxImageBytes) {
+      throw new Error("Invalid profile picture size.");
     }
 
-    const source = sharp(await streamToBuffer(original.Body));
-    const { width, height } = await source.metadata();
+    const { source, info } = await imageInput(await original.Body.transformToByteArray());
+    const { width, height } = info;
     const size = Math.min(width, height, 320);
     const saveSquare = async (edge: number, quality: number) => {
       const data = await source.clone()
@@ -167,6 +164,7 @@ async function processProfilePicture(profileId: string, imageId: string) {
 
     const profileResult = await documentClient.send(
       new GetCommand({
+        ConsistentRead: true,
         TableName: profilesTableName,
         Key: {
           PK: `PROFILE#${profileId}`,
@@ -176,75 +174,64 @@ async function processProfilePicture(profileId: string, imageId: string) {
     );
     const previousImageId = profileResult.Item?.imageId;
 
-    try {
-      await documentClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Update: {
-                TableName: profilesTableName,
-                Key: {
-                  PK: `PROFILE_IMAGE#${imageId}`,
-                  SK: "METADATA"
-                },
-                ConditionExpression: "#status = :processing",
-                UpdateExpression:
-                  [
-                    "SET #status = :ready,",
-                    "processedKey = :processedKey,",
-                    "#thumbnail = :thumbnail,",
-                    "width = :width,",
-                    "height = :height,",
-                    "updatedAt = :updatedAt"
-                  ].join(" "),
-                ExpressionAttributeNames: {
-                  "#thumbnail": "thumbnail",
-                  "#status": "status"
-                },
-                ExpressionAttributeValues: {
-                  ":processing": "PROCESSING",
-                  ":ready": "READY",
-                  ":processedKey": main.key,
-                  ":thumbnail": thumbnail,
-                  ":width": main.width,
-                  ":height": main.height,
-                  ":updatedAt": updatedAt
-                }
-              }
-            },
-            {
-              Update: {
-                TableName: profilesTableName,
-                Key: {
-                  PK: `PROFILE#${profileId}`,
-                  SK: "METADATA"
-                },
-                ConditionExpression: "attribute_exists(PK)",
-                UpdateExpression:
-                  "SET imageId = :imageId, #image = :image, updatedAt = :updatedAt",
-                ExpressionAttributeNames: {
-                  "#image": "image"
-                },
-                ExpressionAttributeValues: {
-                  ":imageId": imageId,
-                  ":image": profilePicture,
-                  ":updatedAt": updatedAt
-                }
+    await documentClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: profilesTableName,
+              Key: {
+                PK: `PROFILE_IMAGE#${imageId}`,
+                SK: "METADATA"
+              },
+              ConditionExpression: "#status = :processing",
+              UpdateExpression:
+                [
+                  "SET #status = :ready,",
+                  "processedKey = :processedKey,",
+                  "#thumbnail = :thumbnail,",
+                  "width = :width,",
+                  "height = :height,",
+                  "updatedAt = :updatedAt"
+                ].join(" "),
+              ExpressionAttributeNames: {
+                "#thumbnail": "thumbnail",
+                "#status": "status"
+              },
+              ExpressionAttributeValues: {
+                ":processing": "PROCESSING",
+                ":ready": "READY",
+                ":processedKey": main.key,
+                ":thumbnail": thumbnail,
+                ":width": main.width,
+                ":height": main.height,
+                ":updatedAt": updatedAt
               }
             }
-          ]
-        })
-      );
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.name === "TransactionCanceledException"
-      ) {
-        return;
-      }
-
-      throw error;
-    }
+          },
+          {
+            Update: {
+              TableName: profilesTableName,
+              Key: {
+                PK: `PROFILE#${profileId}`,
+                SK: "METADATA"
+              },
+              ConditionExpression: "attribute_exists(PK)",
+              UpdateExpression:
+                "SET imageId = :imageId, #image = :image, updatedAt = :updatedAt",
+              ExpressionAttributeNames: {
+                "#image": "image"
+              },
+              ExpressionAttributeValues: {
+                ":imageId": imageId,
+                ":image": profilePicture,
+                ":updatedAt": updatedAt
+              }
+            }
+          }
+        ]
+      })
+    );
 
     if (previousImageId !== imageId) {
       await deletePreviousProfilePicture(previousImageId);
@@ -257,6 +244,7 @@ async function processProfilePicture(profileId: string, imageId: string) {
       return;
     }
 
+    if (shouldRetry(error, attempt)) throw error;
     const updatedAt = new Date().toISOString();
 
     try {
@@ -303,13 +291,8 @@ async function processProfilePicture(profileId: string, imageId: string) {
 }
 
 export async function handler(event: SQSEvent) {
-  await Promise.all(
-    event.Records.map(async (record) => {
-      const { profileId, imageId } = JSON.parse(record.body) as {
-        profileId: string;
-        imageId: string;
-      };
-      await processProfilePicture(profileId, imageId);
-    })
-  );
+  return processMediaBatch(event, async (body, attempt) => {
+    const { profileId, imageId } = JSON.parse(body) as { profileId: string; imageId: string };
+    await processProfilePicture(profileId, imageId, attempt);
+  });
 }

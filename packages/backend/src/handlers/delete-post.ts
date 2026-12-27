@@ -26,6 +26,7 @@ type PostMedia = {
   gridPreview?: { key?: unknown }; // Earlier uploads
   hlsPrefix?: unknown;
   originalKey?: unknown;
+  inputKey?: unknown;
   playlistKey?: unknown;
   processedKey?: unknown;
   thumbnailKey?: unknown;
@@ -43,6 +44,7 @@ const getPostMediaKeys = (media: unknown) => {
       (media as PostMedia[])
         .flatMap((item) => [
           item.originalKey,
+          item.inputKey,
           item.processedKey,
           item.playlistKey,
           item.thumbnailKey,
@@ -107,17 +109,14 @@ async function deleteMediaObjects(media: unknown) {
     return;
   }
 
-  await s3Client.send(
-    new DeleteObjectsCommand({
+  const keys = [...mediaKeys];
+  for (let i = 0; i < keys.length; i += 1000) {
+    const result = await s3Client.send(new DeleteObjectsCommand({
       Bucket: mediaBucketName,
-      Delete: {
-        Objects: [...mediaKeys].map((key) => ({
-          Key: key
-        })),
-        Quiet: true
-      }
-    })
-  );
+      Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true }
+    }));
+    if (result.Errors?.length) throw new Error("Failed to remove all media.");
+  }
 }
 
 async function cancelMediaConvertJob(jobId: unknown) {
@@ -177,7 +176,7 @@ async function softDeletePost(postId: string, profileId: string) {
       },
       ConditionExpression: "profileId = :profileId AND #status <> :deleted",
       UpdateExpression:
-        "SET #status = :deleted, deletedAt = :now, updatedAt = :now, version = if_not_exists(version, :zero) + :one REMOVE GSI1PK, GSI1SK",
+        "SET #status = :deleted, deletedAt = :now, updatedAt = :now, version = if_not_exists(version, :zero) + :one REMOVE GSI1PK, GSI1SK, GSI2PK, GSI2SK",
       ExpressionAttributeNames: {
         "#status": "status"
       },
@@ -245,6 +244,7 @@ export async function handler(
 
   const result = await documentClient.send(
     new GetCommand({
+      ConsistentRead: true,
       TableName: postsTableName,
       Key: {
         PK: `POST#${postId}`,
