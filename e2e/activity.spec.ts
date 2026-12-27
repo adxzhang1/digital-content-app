@@ -3,6 +3,9 @@ import { cors, login, mockIdentity, viewer } from "./mock-identity";
 import type { ActivityEvent, ModerationEvent } from "../apps/web/src/features/activity/activity-api";
 
 test.use({ timezoneId: "UTC", viewport: { width: 390, height: 844 } });
+const noticesPath = "/activity/?notices=1";
+const noticesSignIn = "/auth/?next=%2Factivity%2F%3Fnotices%3D1";
+const noticeCursor = "0193ee1b-036f-7f97-895f-6d1279c17535";
 
 function activity(index: number, kind: "FOLLOW" | "LIKE" | "COMMENT", daysAgo = 0) {
   const names = ["Noah Cruz", "Mia Reyes", "Ren Aoki", "Ari Drew", "Sofia Rossi"];
@@ -46,9 +49,12 @@ async function mockServices(page: Page, baseURL: string | undefined) {
   const state = {
     events: [activity(1, "FOLLOW"), activity(2, "COMMENT"), activity(3, "LIKE", 1)] as ActivityEvent[],
     older: [activity(4, "COMMENT", 1)] as ActivityEvent[],
+    recentNotices: [] as ModerationEvent[],
+    olderNotices: [] as ModerationEvent[],
     cursors: [] as (string | null)[],
     notices: [] as (string | null)[],
     deny: "" as "" | "GET" | "PUT",
+    denyReadStatus: 403,
     marks: [] as unknown[],
     throughId: "",
     readFailure: false,
@@ -70,13 +76,17 @@ async function mockServices(page: Page, baseURL: string | undefined) {
     if (url.pathname === "/me/activity" && request.method() === "GET") {
       const cursor = url.searchParams.get("cursor");
       state.cursors.push(cursor);
-      state.notices.push(url.searchParams.get("notices"));
-      if (state.deny === "GET") return send({}, 403);
+      const scope = url.searchParams.get("notices");
+      state.notices.push(scope);
+      if (state.deny === "GET") return send({}, state.denyReadStatus);
       if (state.getFailure) return send({}, 500);
-      const events = (cursor ? state.older : state.events).map(event => ({
+      const [recent, older, next] = scope === "only"
+        ? [state.recentNotices, state.olderNotices, noticeCursor] as const
+        : [state.events, state.older, "older"] as const;
+      const events = (cursor ? older : recent).map(event => ({
         ...event, read: event.read || event.id <= state.throughId,
       }));
-      return send({ events, nextCursor: !cursor && state.older.length ? "older" : undefined });
+      return send({ events, nextCursor: !cursor && older.length ? next : undefined });
     }
     if (url.pathname === "/me/activity/read" && request.method() === "PUT") {
       const payload = request.postDataJSON();
@@ -96,6 +106,9 @@ test("guests see a return link without fetching private activity", async ({ page
   await page.goto("/activity/");
   await expect(page.getByRole("main").getByRole("link", { name: "Sign in" }))
     .toHaveAttribute("href", "/auth/?next=%2Factivity%2F");
+  await page.goto(noticesPath);
+  await expect(page.getByRole("main").getByRole("link", { name: "Sign in" }))
+    .toHaveAttribute("href", noticesSignIn);
   expect(api.cursors).toEqual([]);
   expect(api.marks).toEqual([]);
 });
@@ -115,6 +128,7 @@ test("activity groups by local day and links actors and posts to the right profi
   await expect(page.getByRole("img", { name: "Unread" })).toHaveCount(2);
   await page.getByRole("button", { name: "Comments" }).click();
   await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Mark all as read" })).toHaveCount(0);
   await page.getByRole("button", { name: "Load older activity" }).click();
   await expect(page.getByRole("listitem")).toHaveCount(2);
   await page.getByRole("button", { name: "All", exact: true }).click();
@@ -175,8 +189,11 @@ test("signing out clears the private inbox on a shared device", async ({ page, b
   const api = await mockServices(page, baseURL);
   const hidden = notice("hide-post");
   api.events.unshift(hidden);
+  api.recentNotices = [hidden];
   await login(page, "/activity/");
   await expect(page.getByText("Mia Reyes")).toBeVisible();
+  await page.getByRole("button", { name: "Notices" }).click();
+  await expect(page).toHaveURL(noticesPath);
   await page.getByText("Case details").click();
   await expect(page.getByText(hidden.caseId)).toBeVisible();
   const loaded = api.cursors.length;
@@ -184,7 +201,7 @@ test("signing out clears the private inbox on a shared device", async ({ page, b
   await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/");
   await page.goBack();
-  await expect(page).toHaveURL("/activity/");
+  await expect(page).toHaveURL(noticesPath);
   const inbox = page.getByRole("main");
   await expect(inbox.getByRole("link", { name: "Sign in" })).toBeVisible();
   await expect(inbox.getByText("Mia Reyes")).toHaveCount(0);
@@ -192,12 +209,13 @@ test("signing out clears the private inbox on a shared device", async ({ page, b
   expect(api.cursors.length).toBe(loaded);
 });
 
-test("private notices paginate with social activity and use a separate read watermark and appeal reference",
+test("Notices pages independently, keeps the All history and never acknowledges hidden social activity",
   async ({ page, baseURL }) => {
     const api = await mockServices(page, baseURL);
     const hidden = notice("hide-post");
     api.events.unshift(hidden);
-    api.older.push(notice("remove-comment"), notice("clear-preview"));
+    api.recentNotices = [hidden];
+    api.olderNotices = [notice("remove-comment"), notice("clear-preview")];
     const copies: string[] = [];
     await page.exposeFunction("recordCopy", (text: string) => copies.push(text));
     await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
@@ -209,16 +227,28 @@ test("private notices paginate with social activity and use a separate read wate
     await expect(card.getByText(hidden.caseId)).not.toBeVisible();
     await expect(card.getByRole("img", { name: "Unread" })).toBeVisible();
     await expect(page.getByText("Mia Reyes")).toBeVisible();
-    await page.getByRole("button", { name: "Notices" }).click();
-    await expect(page.getByText("Mia Reyes")).toHaveCount(0);
     await page.getByRole("button", { name: "Load older activity" }).click();
+    await expect(page.getByText("Sofia Rossi")).toBeVisible();
+    await page.getByRole("button", { name: "Notices" }).click();
+    await expect(page).toHaveURL(noticesPath);
+    await expect(page.getByText("Mia Reyes")).toHaveCount(0);
+    await page.getByRole("button", { name: "Load older notices" }).click();
     await expect(page.getByRole("heading", { name: "Comment removed" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Preview cleared" })).toBeVisible();
-    expect(api.cursors).toEqual([null, "older"]);
-    expect(api.notices).toEqual(["1", "1"]);
+    expect(api.cursors).toEqual([null, "older", null, noticeCursor]);
+    expect(api.notices).toEqual(["1", "1", "only", "only"]);
+    await expect(page.getByRole("button", { name: "Mark all as read" })).toHaveCount(0);
+    expect(api.marks).toEqual([]);
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await expect(page).toHaveURL("/activity/");
+    await expect(page.getByText("Sofia Rossi")).toBeVisible();
     await page.getByRole("button", { name: "Mark all as read" }).click();
     await expect(card.getByRole("img", { name: "Unread" })).toHaveCount(0);
     expect(api.marks).toEqual([{ throughId: hidden.id }]);
+    await page.getByRole("button", { name: "Notices" }).click();
+    await expect(page.getByRole("heading", { name: "Preview cleared" })).toBeVisible();
+    await expect(card.getByRole("img", { name: "Unread" })).toHaveCount(0);
+    expect(api.notices).toEqual(["1", "1", "only", "only"]);
     await card.getByText("Case details").click();
     await expect(card.getByText(hidden.postId)).toBeVisible();
     await expect(card.getByText(hidden.caseId)).toBeVisible();
@@ -235,6 +265,66 @@ test("private notices paginate with social activity and use a separate read wate
     await expect(page).toHaveURL("/help/?category=APPEAL");
     await expect(page.getByRole("textbox")).toHaveValue("");
   });
+
+test("a direct notice link fetches no social history, retries only the failed page and refreshes page one", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  api.recentNotices = [notice("hide-post")];
+  api.olderNotices = [notice("remove-comment")];
+  await login(page, noticesPath);
+  await expect(page.getByRole("button", { name: "Notices", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Post hidden" })).toBeVisible();
+  expect(api.notices).toEqual(["only"]);
+  api.getFailure = true;
+  await page.getByRole("button", { name: "Load older notices" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn’t load older notices.");
+  api.getFailure = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Comment removed" })).toBeVisible();
+  await expect(page.getByText("Showing notices from the last 60 days.")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh notices" }).click();
+  await expect(page.getByRole("button", { name: "Load older notices" })).toBeEnabled();
+  expect(api.notices).toEqual(["only", "only", "only", "only"]);
+  expect(api.cursors).toEqual([null, noticeCursor, noticeCursor, null]);
+  expect(api.marks).toEqual([]);
+});
+
+test("an empty notices inbox links to appeal help and older decisions remain available in All", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  api.events.unshift(notice("hide-post"));
+  await login(page, noticesPath);
+  await expect(page.getByText(/No notices here.*60 days/)).toBeVisible();
+  const help = page.getByRole("link", { name: "Get help with an appeal" });
+  await expect(help).toHaveAttribute("href", "/help/?category=APPEAL");
+  await expect(help).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Post hidden" })).toBeVisible();
+  expect(api.notices).toEqual(["only", "1"]);
+  expect(api.marks).toEqual([]);
+});
+
+for (const status of [401, 403]) {
+  test(`a ${status} on the notice archive clears both inboxes and preserves the sign-in destination`, async ({ page, baseURL }) => {
+    const api = await mockServices(page, baseURL);
+    api.recentNotices = [notice("hide-post")];
+    api.olderNotices = [notice("remove-comment")];
+    await login(page, "/activity/");
+    await expect(page.getByText("Mia Reyes")).toBeVisible();
+    await page.getByRole("button", { name: "Notices" }).click();
+    await page.getByText("Case details").click();
+    await expect(page.getByText(api.recentNotices[0].caseId)).toBeVisible();
+    api.deny = "GET";
+    api.denyReadStatus = status;
+    await page.getByRole("button", { name: "Load older notices" }).click();
+    await expect(page.getByText(/verify access to your activity/)).toBeVisible();
+    await expect(page.getByText(api.recentNotices[0].caseId)).toHaveCount(0);
+    await expect(page.getByText("Mia Reyes")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Filter activity" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Sign out and sign in again" }).click();
+    await expect(page).toHaveURL(noticesSignIn);
+    expect(api.notices).toEqual(["1", "only", "only"]);
+    expect(api.marks).toEqual([]);
+  });
+}
 
 test("restorations link the original decision and blocked clipboard access offers manual copying", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);

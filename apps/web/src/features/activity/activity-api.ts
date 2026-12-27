@@ -37,6 +37,7 @@ export type ActivityPage = {
   events: ActivityEvent[];
   nextCursor?: string;
 };
+export type ActivityScope = "all" | "notices";
 
 const endpoint = publicConfig.apiBaseUrl + "/me/activity";
 
@@ -64,8 +65,10 @@ async function request(user: User, suffix: string, options: RequestInit) {
   return response;
 }
 
-export async function getActivity(user: User, cursor: string | undefined, signal: AbortSignal): Promise<ActivityPage> {
-  const search = new URLSearchParams({ notices: "1" });
+export async function getActivity(
+  user: User, scope: ActivityScope, cursor: string | undefined, signal: AbortSignal,
+): Promise<ActivityPage> {
+  const search = new URLSearchParams({ notices: scope === "notices" ? "only" : "1" });
   if (cursor) search.set("cursor", cursor);
   const response = await request(user, "?" + search, { signal });
   if (!response.ok) throw new Error("Couldn’t load activity.");

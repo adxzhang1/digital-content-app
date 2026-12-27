@@ -238,6 +238,16 @@
   color: var(--text-muted);
 }
 
+.appeal {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
 .success {
   color: var(--success);
   padding: 0;

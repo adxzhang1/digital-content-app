@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   ArrowRight, ArrowUpRight, CheckCheck, ChevronRight, Heart, LoaderCircle, MessageCircle,
@@ -8,11 +8,12 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CopyLink } from "@/app/copy-link";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import community from "@/features/community/page.module.css";
 import { signOutCurrentUser } from "@/lib/auth-client";
 import { firebaseAuth } from "@/lib/firebase";
@@ -37,6 +38,7 @@ const filters = {
   COMMENT: "Comments",
 } as const;
 type Filter = keyof typeof filters;
+const activityPath = (notices: boolean) => notices ? "/activity/?notices=1" : "/activity/";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const monthDay = new Intl.DateTimeFormat("en", { month: "long", day: "numeric" });
@@ -67,7 +69,7 @@ function Portrait({ event }: { event: SocialEvent }) {
     <span className={styles.portrait} aria-hidden>
       {actor.image?.url && !failed
         ? <Image src={actor.image.url} alt="" width={50} height={50} unoptimized onError={() => setFailed(true)} />
-        : Array.from(actor.displayName || actor.username)[0]?.toUpperCase()}
+        : avatarInitial(actor.displayName, actor.username)}
       <span className={styles.badge} data-kind={kind}>
         <Icon size={13} strokeWidth={2.5} fill={kind === "LIKE" ? "currentColor" : "none"} />
       </span>
@@ -115,24 +117,25 @@ function ActivityRow({ event, owner }: { event: ActivityEvent; owner: string }) 
   );
 }
 
-function Loading() {
+function Loading({ notices = false }: { notices?: boolean }) {
   return (
     <div className={styles.loading} role="status">
-      <LoaderCircle className={styles.spin} size={20} aria-hidden /> Loading activity…
+      <LoaderCircle className={styles.spin} size={20} aria-hidden /> {notices ? "Loading notices…" : "Loading activity…"}
     </div>
   );
 }
 
-function Empty({ username }: { username?: string }) {
+function Empty({ username, notices = false }: { username?: string; notices?: boolean }) {
   const { session } = useAuth();
   return (
     <section className={community.invitation}>
       <Letter />
       <div>
-        <h2>{username ? "No activity yet" : "See who’s following your work"}</h2>
+        <h2>{username ? "No activity yet" : notices ? "View your notices" : "See who’s following your work"}</h2>
         <p>{username
           ? "Share your profile or publish a post. New followers, likes and comments will appear here."
-          : "Sign in to see new followers, likes and comments on your posts."}</p>
+          : notices ? "Sign in to see your private moderation notices."
+            : "Sign in to see new followers, likes and comments on your posts."}</p>
         <div className={community.actions}>
           {username ? (
             <>
@@ -140,7 +143,7 @@ function Empty({ username }: { username?: string }) {
               <CopyLink label="Copy profile link" path={`/profiles/${encodeURIComponent(username)}/`} />
             </>
           ) : (
-            <Link href={signInLink("/activity/")}>
+            <Link href={signInLink(activityPath(notices))}>
               {session.status === "unauthenticated" ? "Sign in" : "Continue to account"}
               <ArrowRight size={17} aria-hidden />
             </Link>
@@ -151,7 +154,7 @@ function Empty({ username }: { username?: string }) {
   );
 }
 
-function AccessLost({ user }: { user: User }) {
+function AccessLost({ user, notices }: { user: User; notices: boolean }) {
   const router = useRouter();
   const [state, setState] = useState<"idle" | "pending" | "failed">("idle");
   async function signInAgain() {
@@ -159,7 +162,7 @@ function AccessLost({ user }: { user: User }) {
     setState("pending");
     try {
       await signOutCurrentUser();
-      router.replace(signInLink("/activity/"));
+      router.replace(signInLink(activityPath(notices)));
     } catch {
       setState("failed");
     }
@@ -178,10 +181,16 @@ function AccessLost({ user }: { user: User }) {
   );
 }
 
-function Inbox({ account, user }: { account: AppAccount; user: User }) {
-  const [filter, setFilter] = useState<Filter>("ALL");
-  const { query, mark, refresh, locked } = useActivity(account.userId, user);
-  if (locked) return <AccessLost user={user} />;
+function Inbox({ account, user, notices }: { account: AppAccount; user: User; notices: boolean }) {
+  const [localFilter, setLocalFilter] = useState<Exclude<Filter, "MODERATION">>("ALL");
+  const filter = notices ? "MODERATION" : localFilter;
+  const { query, mark, refresh, locked, canMark } = useActivity(account.userId, user, notices ? "notices" : "all");
+  if (locked) return <AccessLost user={user} notices={notices} />;
+  function select(next: Filter) {
+    if (next !== "MODERATION") setLocalFilter(next);
+    const nextNotices = next === "MODERATION";
+    if (notices !== nextNotices) window.history.replaceState(null, "", activityPath(nextNotices));
+  }
   const events = query.data?.pages.flatMap(page => page.events) ?? [];
   const unread = events.some(event => !event.read);
   const visible = events.filter(event =>
@@ -189,16 +198,20 @@ function Inbox({ account, user }: { account: AppAccount; user: User }) {
   const groups = groupByDay(visible);
   const busy = query.isFetching || mark.isPending;
   const hasActivity = events.length > 0 || query.hasNextPage;
+  const label = notices ? "notices" : "activity";
+  // A read watermark covers every older event in the whole inbox. Never
+  // send one from a view that hides other types of unread activity.
+  const bulkRead = filter === "ALL" || filter === "UNREAD";
 
   return (
     <>
       <header className={styles.header}>
         <h1>Activity</h1>
-        {unread && (
+        {bulkRead && unread && (
           <button
             type="button"
             className={styles.mark}
-            disabled={busy}
+            disabled={busy || !canMark}
             onClick={() => mark.mutate(events[0].id)}
           >
             <CheckCheck size={18} aria-hidden />
@@ -209,30 +222,31 @@ function Inbox({ account, user }: { account: AppAccount; user: User }) {
           type="button"
           className={styles.refresh}
           onClick={refresh}
-          aria-label="Refresh activity"
-          title="Refresh activity"
+          aria-label={"Refresh " + label}
+          title={"Refresh " + label}
           disabled={busy}
         >
           <RefreshCw size={18} className={query.isRefetching ? styles.spin : undefined} aria-hidden />
         </button>
       </header>
-      {query.isPending ? <Loading /> : hasActivity ? (
-        <div className={styles.filters} role="group" aria-label="Filter activity">
-          {(Object.keys(filters) as Filter[]).map(key => (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              {filters[key]}
-              {key === "UNREAD" && unread && <span className={styles.unread} aria-hidden />}
-            </button>
-          ))}
-        </div>
-      ) : !query.isError && <Empty username={account.username} />}
-      {mark.isError && <p role="alert" className={styles.error}>{mark.error.message}</p>}
-      {mark.isSuccess && <p role="status" className={styles.success}><CheckCheck size={18} aria-hidden /> Activity marked as read.</p>}
+      <div className={styles.filters} role="group" aria-label="Filter activity">
+        {(Object.keys(filters) as Filter[]).map(key => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={filter === key}
+            disabled={mark.isPending}
+            onClick={() => select(key)}
+          >
+            {filters[key]}
+            {key === "UNREAD" && unread && <span className={styles.unread} aria-hidden />}
+          </button>
+        ))}
+      </div>
+      {query.isPending && <Loading notices={notices} />}
+      {query.isSuccess && !hasActivity && !notices && <Empty username={account.username} />}
+      {bulkRead && mark.isError && <p role="alert" className={styles.error}>{mark.error.message}</p>}
+      {bulkRead && mark.isSuccess && <p role="status" className={styles.success}><CheckCheck size={18} aria-hidden /> Activity marked as read.</p>}
       {Array.from(groups, ([day, rows]) => (
         <section key={day} className={styles.day} aria-label={day}>
           <h2>{day}</h2>
@@ -241,7 +255,17 @@ function Inbox({ account, user }: { account: AppAccount; user: User }) {
           </ul>
         </section>
       ))}
-      {hasActivity && !visible.length && !query.isError && (
+      {notices && query.isSuccess && !visible.length && (
+        <div className={styles.noMatch} role="status">
+          {query.hasNextPage ? "Check older notices below." : (
+            <>
+              <p>No notices here. Activity is kept for 60 days. Some earlier notices may only appear in All.</p>
+              <Link className={styles.appeal} href="/help/?category=APPEAL">Get help with an appeal</Link>
+            </>
+          )}
+        </div>
+      )}
+      {!notices && hasActivity && !visible.length && !query.isError && (
         <p className={styles.noMatch} role="status">
           {query.hasNextPage ? "No matches in recent activity. Check older activity below."
             : filter === "UNREAD" ? "You’re all caught up."
@@ -250,7 +274,7 @@ function Inbox({ account, user }: { account: AppAccount; user: User }) {
       )}
       {query.isError ? (
         <div className={styles.error} role="alert">
-          {query.isFetchNextPageError ? "Couldn’t load older activity." : "Couldn’t load activity."}
+          {query.isFetchNextPageError ? "Couldn’t load older " + label + "." : "Couldn’t load " + label + "."}
           <button
             type="button"
             disabled={busy}
@@ -266,27 +290,35 @@ function Inbox({ account, user }: { account: AppAccount; user: User }) {
           disabled={busy}
           onClick={() => void query.fetchNextPage()}
         >
-          {query.isFetchingNextPage ? "Loading…" : "Load older activity"}
+          {query.isFetchingNextPage ? "Loading…" : "Load older " + label}
         </button>
       ) : visible.length > 0 && (
-        <p className={styles.retention}>Showing activity from the last 60 days.</p>
+        <p className={styles.retention}>Showing {label} from the last 60 days.</p>
       )}
     </>
   );
 }
 
-export function Activity() {
+function ActivityView() {
   const { session } = useAuth();
+  const notices = useSearchParams().get("notices") === "1";
+  if (session.status === "ready") {
+    return <Inbox key={session.account.userId} account={session.account} user={session.firebaseUser} notices={notices} />;
+  }
+  return (
+    <>
+      <h1>Activity</h1>
+      {isAuthSessionLoading(session) ? <Loading notices={notices} /> : <Empty notices={notices} />}
+    </>
+  );
+}
+
+export function Activity() {
   return (
     <main className={community.page}>
-      {session.status === "ready" ? (
-        <Inbox key={session.account.userId} account={session.account} user={session.firebaseUser} />
-      ) : (
-        <>
-          <h1>Activity</h1>
-          {isAuthSessionLoading(session) ? <Loading /> : <Empty />}
-        </>
-      )}
+      <Suspense fallback={<Loading />}>
+        <ActivityView />
+      </Suspense>
     </main>
   );
 }
