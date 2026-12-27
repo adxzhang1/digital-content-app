@@ -18,6 +18,7 @@
     "destroy": "npm run destroy --workspace=@digital-content/infra --"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2"
   },
