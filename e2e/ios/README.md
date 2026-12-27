@@ -14,7 +14,7 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh
 
 Set `ORBIT_BASE_URL` to override the default `http://127.0.0.1:3030/` with a trusted Orbit origin. Both tests use built-in Orbit Originals. The site can make normal guest reads from its configured API.
 
-The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It also rotates while editing an unsaved private note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume.
+The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It swipes to the second photo, checks Safari’s accessible photo position across rotation and an app switch, then swipes back to the first photo. It also rotates while editing an unsaved private note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume.
 
 ## Signed-in creator fixture
 

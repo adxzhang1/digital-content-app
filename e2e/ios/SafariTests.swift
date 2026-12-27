@@ -51,6 +51,37 @@ final class SafariTests: XCTestCase {
         }
     }
 
+    private func checkPhotoSelection() {
+        let post = safari.otherElements.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Post by Mia Reyes")
+        ).firstMatch
+        let gallery = post.otherElements["Photo set"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 5))
+
+        func check(_ number: Int, _ name: String) {
+            let position = post.staticTexts["Photo \(number) of 3"].firstMatch
+            XCTAssertTrue(position.waitForExistence(timeout: 5), name)
+            capture(name)
+        }
+        func swipe(from: CGFloat, to: CGFloat) {
+            // Start inside the carousel to avoid Safari's edge navigation.
+            let start = gallery.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+            let end = gallery.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5))
+            start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+
+        swipe(from: 0.8, to: 0.2)
+        check(2, "Second photo")
+        device.orientation = .landscapeLeft
+        check(2, "Second photo in landscape")
+        device.orientation = .portrait
+        check(2, "Second photo restored")
+        switchApps()
+        check(2, "Second photo after switching apps")
+        swipe(from: 0.2, to: 0.8)
+        check(1, "First photo restored")
+    }
+
     func testGallery() {
         openSafari()
         defer { device.orientation = .portrait }
@@ -64,6 +95,7 @@ final class SafariTests: XCTestCase {
         checkGallery("Restored")
         switchApps()
         checkGallery("After switching apps")
+        checkPhotoSelection()
 
         // Safari can obscure the composer if the portrait keyboard stays up in landscape.
         safari.buttons["Private notes"].tap()
