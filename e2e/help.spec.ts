@@ -291,3 +291,37 @@ test("a delayed send cannot restore messages after signing into a new session", 
   await expect(page.getByRole("textbox")).toHaveValue("New session draft");
   await expect(page.getByText("A private reply")).toHaveCount(0);
 });
+
+test("sign-in and private help fields stay above a landscape keyboard when one line fits", async ({ page, baseURL }) => {
+  await services(page, baseURL);
+  await page.setViewportSize({ width: 874, height: 402 });
+  await page.goto("/auth/?next=" + encodeURIComponent("/help/?category=SAFETY"));
+  async function checkField(name: RegExp) {
+    const field = page.getByRole("textbox", { name });
+    await field.click();
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, "height", { value: 114, configurable: true });
+      // iOS can report the page's own scroll correction in offsetTop.
+      Object.defineProperty(viewport, "offsetTop", { value: 121, configurable: true });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(() => field.evaluate(element => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return top >= 46 && bottom <= 114;
+    })).toBe(true);
+    await expect(field).toBeFocused();
+    await expect(page.getByText(/Rotate to portrait for more typing space/)).not.toBeVisible();
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Reflect.deleteProperty(viewport, "height");
+      Reflect.deleteProperty(viewport, "offsetTop");
+      viewport.dispatchEvent(new Event("resize"));
+    });
+  }
+  await checkField(/Email address/);
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await checkField(/Your message/);
+});

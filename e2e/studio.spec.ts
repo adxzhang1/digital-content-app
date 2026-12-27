@@ -217,6 +217,51 @@ test("the mobile create button works from Studio and preserves the sign-in desti
   await expect(editor).toBeVisible();
 });
 
+test("Studio keeps preview text when a landscape keyboard leaves no space to type", async ({ page, baseURL }) => {
+  await services(page, baseURL);
+  await login(page);
+  await page.getByRole("button", { name: "New post" }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("button", { name: "Add public preview" }).click();
+  const input = editor.getByRole("textbox", { name: "Public preview" });
+  const hint = editor.getByText(/Rotate to portrait for more typing space/);
+  await input.fill("The first stroke");
+  await page.setViewportSize({ width: 874, height: 292 });
+  await input.click();
+  // Headless Chrome does not open a software keyboard. Reproduce the small
+  // visual viewport left by Safari's keyboard and landscape tab bar.
+  async function keyboard(visibleHeight?: number) {
+    await page.evaluate(height => {
+      const viewport = window.visualViewport!;
+      if (height !== undefined) Object.defineProperty(viewport, "height", { value: height, configurable: true });
+      else Reflect.deleteProperty(viewport, "height");
+      viewport.dispatchEvent(new Event("resize"));
+    }, visibleHeight);
+  }
+  // A transient collapse while the keyboard opens must not steal focus.
+  await keyboard(0);
+  await keyboard(54);
+  await expect.poll(() => input.evaluate(field => field.getBoundingClientRect().bottom)).toBeLessThanOrEqual(54);
+  await expect(input).toBeFocused();
+  await expect(hint).not.toBeVisible();
+  await keyboard(24);
+  await expect(input).not.toBeFocused();
+  await keyboard();
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue("The first stroke");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(hint).not.toBeVisible();
+  await input.click();
+  await keyboard(320);
+  await input.press("End");
+  await input.pressSequentially(" today");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("The first stroke today");
+  await keyboard();
+  await editor.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("The first stroke today")).toBeVisible();
+});
+
 test("Studio filters, edits and confirms deletion of a published post", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   state.visibility = "FOLLOWERS";

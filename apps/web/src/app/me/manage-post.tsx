@@ -11,6 +11,7 @@ import {
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
 import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
+import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
 import styles from "./page.module.css";
 
@@ -96,6 +97,7 @@ export function ManagePost({ username, post, onClose }: Props) {
           event.preventDefault();
           if (dirty && !busy) mutation.mutate(false);
         }}>
+          <KeyboardGuide />
           <p className={styles.hint}>{audiences[post.visibility ?? "SIGNED_IN"]} · {new Date(post.createdAt).toLocaleDateString()}</p>
           <label>
             Caption

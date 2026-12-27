@@ -1,0 +1,24 @@
+.hint:not([hidden]) {
+  position: sticky;
+  z-index: 1;
+  top: calc(var(--masthead) + 4px);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: .88rem;
+  font-weight: 550;
+  line-height: 1.4;
+  box-shadow: 0 2px 8px #241d321c;
+}
+dialog .hint:not([hidden]) { top: 0; }
+.scrollRoom { padding-block: var(--typing-insets); }
+body:has(.hideNavigation) > header { visibility: hidden; }
+dialog[open].alignTop { inset-block: var(--typing-top) auto; margin-block: 0; }
+:is(input, textarea).compact:focus {
+  max-height: var(--typing-height);
+  min-height: 0;
+  line-height: 1.25;
+  padding-block: 2px;
+  overflow-y: auto;
+}

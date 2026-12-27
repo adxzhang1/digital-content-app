@@ -3,6 +3,7 @@ import type { User } from "firebase/auth";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
+import { KeyboardGuide } from "@/app/keyboard-guide";
 import {
   ownsSupportSession, SupportAccessError, supportKey, topics, updateCase,
   type Category, type Submission, type SupportCase,
@@ -136,6 +137,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         <>
           {item?.status !== "OPEN" && (
             <div className={styles.write}>
+              <KeyboardGuide />
               {!!item && !active && (
                 <p className={styles.warning}>
                   Sending a new request will replace the previous {item.status === "CLOSED" ? "conversation" : "withdrawn request"}.

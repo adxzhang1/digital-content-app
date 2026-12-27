@@ -13,6 +13,7 @@ import {
 } from "@/features/create-post/studio";
 import { Modal } from "../modal";
 import { MediaPicker } from "./media-picker";
+import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
 import { PendingView, storePending, type PendingPost } from "./pending-post";
 import styles from "./create-post.module.css";
@@ -264,6 +265,7 @@ function Editor({
     <Modal title={draft ? "Edit draft" : "New post"} onClose={close}>
       <div className={styles.composer}>
         <form ref={form} onSubmit={event => { event.preventDefault(); void publish(); }}>
+          <KeyboardGuide />
           <fieldset disabled={busy}>
             <MediaPicker
               files={files}

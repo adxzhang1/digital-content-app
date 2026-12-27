@@ -8,6 +8,7 @@ import {
   type Profile,
 } from "@/features/profile/profile-api";
 import { Modal } from "../../modal";
+import { KeyboardGuide } from "../../keyboard-guide";
 import styles from "../page.module.css";
 
 type EditProfileFormProps = {
@@ -62,6 +63,7 @@ export function EditProfileForm({
   return (
     <Modal title="Edit profile" onClose={close}>
       <form className={styles.form} onSubmit={handleSubmit}>
+        <KeyboardGuide />
         <label>
           Display name
           <input

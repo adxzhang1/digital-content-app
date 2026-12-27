@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { authDestination } from "@/features/auth/flow";
 import { signOutCurrentUser } from "@/lib/auth-client";
+import { KeyboardGuide } from "../keyboard-guide";
 import { CreateAccountForm } from "./create-account-form";
 import styles from "./page.module.css";
 import { SignInForm } from "./sign-in-form";
@@ -37,6 +38,7 @@ export function AuthFlow() {
 
   return (
     <div className={styles.flow}>
+      <KeyboardGuide />
       {isAuthSessionLoading(session) || session.status === "ready" ? (
         <p role="status">Checking your account…</p>
       ) : session.status === "error" ? (
