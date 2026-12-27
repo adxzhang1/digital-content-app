@@ -1,3 +1,4 @@
+import { visibilityOf } from "./post-visibility.js";
 import { manifestQuery } from "./hls-playback.js";
 import {
   getSignedCloudFrontUrl,
@@ -156,6 +157,9 @@ export const toPostResponse = async (
   postId: String(post.postId),
   profileId: String(post.profileId),
   caption: String(post.caption ?? ""),
+  locked: false,
+  visibility: visibilityOf(post),
+  commentCount: Number(post.commentCount ?? 0),
   status: String(post.status ?? "READY"),
   media: await toMediaResponse(post.media, signingConfig),
   mediaCount: Array.isArray(post.media) ? post.media.length : 0,

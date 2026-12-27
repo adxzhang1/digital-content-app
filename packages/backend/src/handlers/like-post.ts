@@ -3,6 +3,7 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { canViewPost } from "../lib/post-access.js";
 import { reactionKeys, readViewerPost } from "../lib/post-reactions.js";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
@@ -66,6 +67,17 @@ export async function handler(
   const add = event.requestContext.http.method !== "DELETE";
   const { metadata, reaction } = reactionKeys(postId, viewer.userId);
   const TableName = postsTableName;
+  const before = await readViewerPost(TableName, postId, viewer.userId);
+  if (!before.post || before.post.profileId !== profileId || before.post.status !== "READY") {
+    return json(404, { code: "POST_NOT_FOUND", message: "Post not found." });
+  }
+  if (!await canViewPost(viewer, before.post)) {
+    return json(403, { code: "POST_LOCKED", message: "You cannot react to a locked post." });
+  }
+  if (before.liked === add) {
+    const likeCount = Number(before.post.likeCount ?? 0);
+    return json(200, { postId, liked: add, likeCount, likes: formatCount(likeCount) });
+  }
   try {
     await documentClient.send(new TransactWriteCommand({
       TransactItems: [
