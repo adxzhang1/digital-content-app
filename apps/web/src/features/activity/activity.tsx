@@ -1,19 +1,24 @@
 "use client";
 
 import { useState } from "react";
+import type { User } from "firebase/auth";
 import {
   ArrowRight, ArrowUpRight, CheckCheck, ChevronRight, Heart, LoaderCircle, MessageCircle,
   Plus, RefreshCw, UserRoundPlus,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CopyLink } from "@/app/copy-link";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";
 import community from "@/features/community/page.module.css";
-import type { ActivityEvent } from "./activity-api";
+import { signOutCurrentUser } from "@/lib/auth-client";
+import { firebaseAuth } from "@/lib/firebase";
+import type { ActivityEvent, SocialEvent } from "./activity-api";
 import { Letter } from "./letter";
+import { ModerationNotice } from "./moderation-notice";
 import { useActivity } from "./use-activity";
 import styles from "./activity.module.css";
 
@@ -26,6 +31,7 @@ const eventTypes = {
 const filters = {
   ALL: "All",
   UNREAD: "Unread",
+  MODERATION: "Notices",
   FOLLOW: "Follows",
   LIKE: "Likes",
   COMMENT: "Comments",
@@ -53,7 +59,7 @@ function groupByDay(events: ActivityEvent[]) {
   return days;
 }
 
-function Portrait({ event }: { event: ActivityEvent }) {
+function Portrait({ event }: { event: SocialEvent }) {
   const [failed, setFailed] = useState(false);
   const { actor, kind } = event;
   const Icon = eventTypes[kind].icon;
@@ -70,6 +76,13 @@ function Portrait({ event }: { event: ActivityEvent }) {
 }
 
 function ActivityRow({ event, owner }: { event: ActivityEvent; owner: string }) {
+  if (event.kind === "MODERATION") {
+    return (
+      <li className={styles.row}>
+        <ModerationNotice event={event} time={clock.format(new Date(event.createdAt))} />
+      </li>
+    );
+  }
   const { actor, createdAt, kind, postId, read } = event;
   const timestamp = new Date(createdAt);
   const post = kind !== "FOLLOW" && postId;
@@ -138,9 +151,37 @@ function Empty({ username }: { username?: string }) {
   );
 }
 
-function Inbox({ account }: { account: AppAccount }) {
+function AccessLost({ user }: { user: User }) {
+  const router = useRouter();
+  const [state, setState] = useState<"idle" | "pending" | "failed">("idle");
+  async function signInAgain() {
+    if (firebaseAuth.currentUser !== user) return;
+    setState("pending");
+    try {
+      await signOutCurrentUser();
+      router.replace(signInLink("/activity/"));
+    } catch {
+      setState("failed");
+    }
+  }
+  return (
+    <>
+      <h1>Activity</h1>
+      <div role="alert" className={styles.error}>
+        <p>{state === "failed" ? "Couldn’t sign out. Check your connection and try again."
+          : "We couldn’t verify access to your activity. Sign in again to continue."}</p>
+        <button type="button" onClick={signInAgain} disabled={state === "pending"}>
+          {state === "pending" ? "Signing out…" : "Sign out and sign in again"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Inbox({ account, user }: { account: AppAccount; user: User }) {
   const [filter, setFilter] = useState<Filter>("ALL");
-  const { query, mark, refresh } = useActivity(account.userId);
+  const { query, mark, refresh, locked } = useActivity(account.userId, user);
+  if (locked) return <AccessLost user={user} />;
   const events = query.data?.pages.flatMap(page => page.events) ?? [];
   const unread = events.some(event => !event.read);
   const visible = events.filter(event =>
@@ -235,10 +276,12 @@ function Inbox({ account }: { account: AppAccount }) {
 }
 
 export function Activity() {
-  const { session, account } = useAuth();
+  const { session } = useAuth();
   return (
     <main className={community.page}>
-      {account ? <Inbox key={account.userId} account={account} /> : (
+      {session.status === "ready" ? (
+        <Inbox key={session.account.userId} account={session.account} user={session.firebaseUser} />
+      ) : (
         <>
           <h1>Activity</h1>
           {isAuthSessionLoading(session) ? <Loading /> : <Empty />}

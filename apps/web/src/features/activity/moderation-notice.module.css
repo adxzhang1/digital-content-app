@@ -1,0 +1,128 @@
+.card {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: clamp(16px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+
+.header,
+.when,
+.heading,
+.details summary,
+.actions,
+.actions > * {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.header {
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.when {
+  margin-left: auto;
+  font-size: .8125rem;
+  color: var(--text-muted);
+  font-weight: 450;
+  white-space: nowrap;
+}
+
+.heading {
+  gap: 8px 12px;
+  margin: 14px 0 8px;
+  flex-wrap: wrap;
+}
+
+.heading h3 {
+  font: 550 clamp(1.375rem, 2.25vw, 1.625rem)/1.12 var(--font-display);
+  letter-spacing: -.035em;
+}
+
+.reason {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: .75rem;
+  font-weight: 550;
+}
+
+.card p {
+  color: var(--text-muted);
+  font-size: .9rem;
+  line-height: 1.5;
+  max-width: 64ch;
+}
+
+.details summary {
+  width: fit-content;
+  min-height: 44px;
+  font-size: .8125rem;
+  font-weight: 600;
+  list-style: none;
+}
+
+.details summary::-webkit-details-marker { display: none; }
+.details[open] svg { transform: rotate(180deg); }
+.details:last-child { margin-bottom: -10px; }
+
+.details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 18px;
+  border-top: 1px solid var(--border);
+  padding: 14px 0;
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+
+.details dt { color: var(--text-muted); }
+.details dd {
+  font-family: ui-monospace, monospace;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.actions {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.actions > * {
+  justify-content: center;
+  padding-inline: 16px;
+  min-height: 44px;
+  font-size: .875rem;
+  font-weight: 600;
+  border-radius: 99px;
+  color: var(--accent);
+  background: var(--button-muted);
+  border: 1px solid transparent;
+}
+
+.actions button {
+  color: var(--foreground);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.actions + p { margin-top: 10px; }
+
+@media (max-width: 520px) {
+  .actions > * { flex: 1 1 auto; padding-inline: 10px; font-size: .8125rem; }
+  .details dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .details dd + dt { margin-top: 8px; }
+  .when { font-size: .75rem; }
+  .card p { font-size: .875rem; }
+}
+
+@media (hover: hover) {
+  .actions > *:hover { border-color: var(--accent); }
+  .details summary:hover { color: var(--accent); }
+}

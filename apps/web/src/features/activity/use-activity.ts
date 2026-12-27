@@ -1,15 +1,35 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { getActivity, markRead, type ActivityPage } from "./activity-api";
+import type { User } from "firebase/auth";
+import { useState } from "react";
+import { firebaseAuth } from "@/lib/firebase";
+import { ActivityAccessError, getActivity, markRead, type ActivityPage } from "./activity-api";
 
-export function useActivity(userId: string) {
+export function useActivity(userId: string, user: User) {
   const client = useQueryClient();
   const queryKey = ["activity", userId];
+  const [locked, setLocked] = useState(false);
+
+  async function withAccess<T>(request: Promise<T>, signal?: AbortSignal) {
+    try {
+      return await request;
+    } catch (error) {
+      // Never keep private notices on screen after access is revoked, or
+      // let a delayed response clear a new sign-in's inbox.
+      if (error instanceof ActivityAccessError && !signal?.aborted && firebaseAuth.currentUser === user) {
+        setLocked(true);
+        client.removeQueries({ queryKey, exact: true });
+      }
+      throw error;
+    }
+  }
+
   const query = useInfiniteQuery({
     queryKey,
+    enabled: !locked,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => getActivity(pageParam, signal),
+    queryFn: ({ pageParam, signal }) => withAccess(getActivity(user, pageParam, signal), signal),
     getNextPageParam: page => page.nextCursor,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -18,8 +38,10 @@ export function useActivity(userId: string) {
   });
 
   const mark = useMutation({
-    mutationFn: markRead,
+    mutationFn: (throughId: string) => withAccess(markRead(user, throughId)),
+    gcTime: 0,
     onSuccess: throughId => {
+      if (firebaseAuth.currentUser !== user) return;
       // Acknowledge only events at or before the server's UUIDv7 watermark.
       // Activity arriving during the request must stay unread.
       client.setQueryData<InfiniteData<ActivityPage>>(queryKey, previous => previous && ({
@@ -45,5 +67,5 @@ export function useActivity(userId: string) {
     void query.refetch();
   }
 
-  return { query, mark, refresh };
+  return { query, mark, refresh, locked };
 }

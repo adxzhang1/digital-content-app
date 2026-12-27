@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
+import type { ActivityEvent, ModerationEvent } from "../apps/web/src/features/activity/activity-api";
 
 test.use({ timezoneId: "UTC", viewport: { width: 390, height: 844 } });
 
@@ -24,12 +25,30 @@ function activity(index: number, kind: "FOLLOW" | "LIKE" | "COMMENT", daysAgo = 
   };
 }
 
+function notice(action: ModerationEvent["action"]): ModerationEvent {
+  const suffix = { "hide-post": "a", "restore-post": "8", "remove-comment": "4", "clear-preview": "3" }[action];
+  return {
+    id: `0193ee1b-036f-7f97-895f-6d1279c1753${suffix}`,
+    caseId: `0193eeda-036f-7048-82ab-4f927c129ab${suffix}`,
+    kind: "MODERATION",
+    action,
+    rationale: action === "restore-post" ? "appeal" : "rights",
+    postId: `0193eb78-1175-7953-859c-57312804213${suffix}`,
+    commentId: action === "remove-comment" ? "0193eb89-45fb-7953-859c-57312804213c" : undefined,
+    sourceCaseId: action === "restore-post" ? "0193ec00-4abe-7f88-a1c2-123456abcdef" : undefined,
+    createdAt: activity(0, "LIKE", action === "hide-post" ? 0 : 1).createdAt,
+    read: action !== "hide-post",
+  };
+}
+
 async function mockServices(page: Page, baseURL: string | undefined) {
   const origin = new URL(baseURL!).origin;
   const state = {
-    events: [activity(1, "FOLLOW"), activity(2, "COMMENT"), activity(3, "LIKE", 1)],
-    older: [activity(4, "COMMENT", 1)],
+    events: [activity(1, "FOLLOW"), activity(2, "COMMENT"), activity(3, "LIKE", 1)] as ActivityEvent[],
+    older: [activity(4, "COMMENT", 1)] as ActivityEvent[],
     cursors: [] as (string | null)[],
+    notices: [] as (string | null)[],
+    deny: "" as "" | "GET" | "PUT",
     marks: [] as unknown[],
     throughId: "",
     readFailure: false,
@@ -47,9 +66,12 @@ async function mockServices(page: Page, baseURL: string | undefined) {
     if (request.method() === "OPTIONS") return send({});
     if (!request.headers().authorization?.startsWith("Bearer ")) return send({}, 401);
     if (url.pathname === "/me") return send({ status: "ready", user: viewer });
+    if (url.pathname === "/me/support" && request.method() === "GET") return send({ cases: [] });
     if (url.pathname === "/me/activity" && request.method() === "GET") {
       const cursor = url.searchParams.get("cursor");
       state.cursors.push(cursor);
+      state.notices.push(url.searchParams.get("notices"));
+      if (state.deny === "GET") return send({}, 403);
       if (state.getFailure) return send({}, 500);
       const events = (cursor ? state.older : state.events).map(event => ({
         ...event, read: event.read || event.id <= state.throughId,
@@ -59,6 +81,7 @@ async function mockServices(page: Page, baseURL: string | undefined) {
     if (url.pathname === "/me/activity/read" && request.method() === "PUT") {
       const payload = request.postDataJSON();
       state.marks.push(payload);
+      if (state.deny === "PUT") return send({}, 401);
       if (state.readFailure) return send({}, 404);
       state.throughId = payload.throughId;
       return send({ throughId: state.throughId });
@@ -150,8 +173,12 @@ test("withdrawn events, empty history and API errors offer explicit next steps",
 
 test("signing out clears the private inbox on a shared device", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);
+  const hidden = notice("hide-post");
+  api.events.unshift(hidden);
   await login(page, "/activity/");
   await expect(page.getByText("Mia Reyes")).toBeVisible();
+  await page.getByText("Case details").click();
+  await expect(page.getByText(hidden.caseId)).toBeVisible();
   const loaded = api.cursors.length;
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
@@ -161,5 +188,125 @@ test("signing out clears the private inbox on a shared device", async ({ page, b
   const inbox = page.getByRole("main");
   await expect(inbox.getByRole("link", { name: "Sign in" })).toBeVisible();
   await expect(inbox.getByText("Mia Reyes")).toHaveCount(0);
+  await expect(inbox.getByText(hidden.caseId)).toHaveCount(0);
   expect(api.cursors.length).toBe(loaded);
+});
+
+test("private notices paginate with social activity and use a separate read watermark and appeal reference",
+  async ({ page, baseURL }) => {
+    const api = await mockServices(page, baseURL);
+    const hidden = notice("hide-post");
+    api.events.unshift(hidden);
+    api.older.push(notice("remove-comment"), notice("clear-preview"));
+    const copies: string[] = [];
+    await page.exposeFunction("recordCopy", (text: string) => copies.push(text));
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: Reflect.get(window, "recordCopy") },
+    }));
+    await login(page, "/activity/");
+    const card = page.getByRole("article").filter({ hasText: "Post hidden" });
+    await expect(card.getByText("Rights violation")).toBeVisible();
+    await expect(card.getByText(hidden.caseId)).not.toBeVisible();
+    await expect(card.getByRole("img", { name: "Unread" })).toBeVisible();
+    await expect(page.getByText("Mia Reyes")).toBeVisible();
+    await page.getByRole("button", { name: "Notices" }).click();
+    await expect(page.getByText("Mia Reyes")).toHaveCount(0);
+    await page.getByRole("button", { name: "Load older activity" }).click();
+    await expect(page.getByRole("heading", { name: "Comment removed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Preview cleared" })).toBeVisible();
+    expect(api.cursors).toEqual([null, "older"]);
+    expect(api.notices).toEqual(["1", "1"]);
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await expect(card.getByRole("img", { name: "Unread" })).toHaveCount(0);
+    expect(api.marks).toEqual([{ throughId: hidden.id }]);
+    await card.getByText("Case details").click();
+    await expect(card.getByText(hidden.postId)).toBeVisible();
+    await expect(card.getByText(hidden.caseId)).toBeVisible();
+    await card.getByRole("button", { name: "Copy case ID" }).click();
+    await expect(card.getByText("Case ID copied")).toBeVisible();
+    expect(copies).toEqual([hidden.caseId]);
+    const appeal = card.getByRole("link", { name: "Appeal decision" });
+    await expect(appeal).toHaveAttribute("href", "/help/?category=APPEAL");
+    const destinations = await page.evaluate(() => JSON.stringify([
+      location.href, localStorage, sessionStorage, Array.from(document.links, link => link.href),
+    ]));
+    for (const id of [hidden.caseId, hidden.id, hidden.postId]) expect(destinations).not.toContain(id);
+    await appeal.click();
+    await expect(page).toHaveURL("/help/?category=APPEAL");
+    await expect(page.getByRole("textbox")).toHaveValue("");
+  });
+
+test("restorations link the original decision and blocked clipboard access offers manual copying", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const restored = notice("restore-post");
+  const comment = notice("remove-comment");
+  api.events = [restored, comment];
+  api.older = [];
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await login(page, "/activity/");
+  await expect(page.getByRole("button", { name: "Comments" })).toBeInViewport({ ratio: 1 });
+  const restoredCard = page.getByRole("article").filter({ hasText: "Post restored" });
+  await expect(restoredCard.getByText("Appeal accepted")).toBeVisible();
+  await expect(restoredCard.getByRole("link")).toHaveCount(0);
+  await restoredCard.getByText("Case details").click();
+  await expect(restoredCard.getByText(restored.sourceCaseId!)).toBeVisible();
+  await page.getByRole("button", { name: "Copy case ID" }).click();
+  await expect(page.getByText(/copy it manually/)).toBeVisible();
+  await expect(page.getByText(comment.caseId)).toBeVisible();
+  await expect(page.getByText(comment.commentId!)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(api.marks).toEqual([]);
+});
+
+for (const denied of ["GET", "PUT"] as const) {
+  test(`a denied ${denied} removes private notices and requests sign-in`, async ({ page, baseURL }) => {
+    const api = await mockServices(page, baseURL);
+    const hidden = notice("hide-post");
+    api.events = [hidden];
+    await login(page, "/activity/");
+    await page.getByText("Case details").click();
+    await expect(page.getByText(hidden.caseId)).toBeVisible();
+    api.deny = denied;
+    await page.getByRole("button", { name: denied === "GET" ? "Refresh activity" : "Mark all as read" }).click();
+    await expect(page.getByText(/verify access to your activity/)).toBeVisible();
+    await expect(page.getByText(hidden.caseId)).toHaveCount(0);
+    await expect(page.getByText("Post hidden")).toHaveCount(0);
+    await page.getByRole("button", { name: "Sign out and sign in again" }).click();
+    await expect(page).toHaveURL("/auth/?next=%2Factivity%2F");
+  });
+}
+
+test("a late read confirmation cannot mark a new sign-in’s notices as read", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const hidden = notice("hide-post");
+  api.events = [hidden];
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/me/activity/read", async route => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    await pending;
+    await route.fulfill({ headers: cors, json: { throughId: hidden.id } });
+  });
+  await login(page, "/activity/");
+  const started = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/me/activity/read"));
+  await page.getByRole("button", { name: "Mark all as read" }).click();
+  const request = await started;
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/");
+  // Keep the same browser document and return to the same account.
+  await more.click();
+  await page.getByRole("dialog").getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Sign in" }).click();
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const unread = page.getByRole("img", { name: "Unread" });
+  await expect(unread).toBeVisible();
+  release();
+  await (await request.response())?.finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(unread).toBeVisible();
 });
