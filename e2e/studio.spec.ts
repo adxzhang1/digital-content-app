@@ -258,9 +258,15 @@ test("interrupted uploads keep a recovery draft with caption, files and audience
   await expect(editor.getByRole("img")).toHaveAttribute("alt", "01.webp");
   await expect(editor.getByRole("button", { name: "Followers" })).toHaveAttribute("aria-pressed", "true");
   await editor.getByRole("textbox").fill("Recovered in landscape");
+  // Reproduce the offset left by a portrait keyboard after caption entry.
+  await editor.evaluate(dialog => { dialog.scrollTop = 120; });
+  const close = editor.getByRole("button", { name: "Close edit draft" });
+  await expect(close).not.toBeInViewport();
   await page.setViewportSize({ width: 844, height: 390 });
-  await expect(editor.getByRole("textbox")).toBeInViewport();
-  await editor.getByRole("button", { name: "Close edit draft" }).click();
+  await expect(editor.getByRole("heading", { name: "Edit draft" })).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await expect(editor.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+  await close.click();
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Recovered in landscape")).toBeVisible();
 });
