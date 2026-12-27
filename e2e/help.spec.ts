@@ -1,0 +1,202 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import type { Category, Submission, SupportCase } from "../apps/web/src/features/support/support-api";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+function conversation(category: Category, status: SupportCase["status"]): SupportCase {
+  const now = new Date().toISOString();
+  return {
+    category, status, id: randomUUID(), revision: randomUUID(),
+    createdAt: now, updatedAt: now, expiresAt: Math.floor(Date.now() / 1000) + 90 * 86400,
+    messages: [
+      { author: "YOU", body: "A private question", createdAt: now },
+      { author: "SUPPORT", body: "A private reply", createdAt: now },
+    ],
+  };
+}
+
+async function services(page: Page, baseURL?: string) {
+  const origin = new URL(baseURL!).origin;
+  const state = {
+    cases: [] as SupportCase[],
+    submissions: [] as Submission[],
+    withdrawals: [] as string[],
+    failPost: 0,
+    reads: 0,
+  };
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin) return route.continue();
+    const send = (json: unknown, status = 200) => route.fulfill({ json, status, headers: cors });
+    if (request.method() === "OPTIONS") return send({});
+    if (["identitytoolkit.googleapis.com", "securetoken.googleapis.com"].includes(url.hostname)) {
+      return mockIdentity(route);
+    }
+    if (url.pathname === "/me") return send({ status: "ready", user: viewer });
+    if (url.pathname === "/me/memberships") return send({ enabled: false, memberships: [] });
+    if (url.pathname === "/profiles/tester") return send({ profile: { ...viewer, counts: { posts: 0, likes: "0" } } });
+    if (url.pathname === "/profiles/tester/posts") return send({ posts: [] });
+    if (!url.pathname.startsWith("/me/support")) return route.abort();
+    if (!request.headers().authorization?.startsWith("Bearer ")) return send({}, 401);
+    if (request.method() === "GET") {
+      state.reads++;
+      return send({ cases: state.cases });
+    }
+    let updated: SupportCase;
+    if (request.method() === "POST") {
+      const input: Submission = request.postDataJSON();
+      state.submissions.push(input);
+      if (state.failPost === -1) return route.abort();
+      if (state.failPost) return send({ message: "Send failed" }, state.failPost);
+      const previous = state.cases.find(item => item.category === input.category);
+      if (input.revision !== previous?.revision) return send({}, 409);
+      updated = conversation(input.category, "OPEN");
+      updated.messages = [
+        ...(previous?.status === "REPLIED" ? previous.messages : []),
+        { author: "YOU", body: input.message, createdAt: updated.createdAt },
+      ];
+    } else if (request.method() === "DELETE") {
+      const previous = state.cases.find(item => item.category === url.pathname.split("/").at(-1));
+      if (!previous || previous.revision !== url.searchParams.get("revision")) return send({}, 409);
+      state.withdrawals.push(previous.revision);
+      updated = { ...previous, status: "WITHDRAWN", messages: [], revision: randomUUID() };
+    } else return route.abort();
+    state.cases = [updated, ...state.cases.filter(item => item.category !== updated.category)];
+    return send({ case: updated });
+  });
+  return state;
+}
+
+test("guests see guidance and sign in to explicitly request a closure review", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await page.goto("/help/?category=CLOSURE");
+  await page.getByText("Where do I manage payments?").click();
+  await expect(page.getByRole("link", { name: "Memberships", exact: true })).toHaveAttribute("href", "/me/subscriptions/");
+  await page.getByText("How do I report a post or comment?").click();
+  await expect(page.getByText(/flag next to a comment/)).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  expect(state.reads).toBe(0);
+  await page.getByRole("link", { name: "Sign in for support" }).click();
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL("/help/?category=CLOSURE");
+  const send = page.getByRole("button", { name: "Request a review" });
+  await page.getByRole("textbox").fill("  Please review my account.  ");
+  await expect(send).toBeDisabled();
+  await page.getByRole("checkbox", { name: /review my account closure/ }).check();
+  await expect(send).toBeEnabled();
+  expect(state.submissions).toHaveLength(0);
+  await send.click();
+  await expect(page.getByText("Message sent for manual review.")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  expect(state.submissions).toEqual([{
+    category: "CLOSURE", message: "Please review my account.", requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  }]);
+  expect(state.reads).toBe(1);
+});
+
+test("Studio account settings link to a review request without submitting it", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await login(page);
+  await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByRole("link", { name: "Request account closure" }).click();
+  await expect(page).toHaveURL("/help/?category=CLOSURE");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  expect(state.submissions).toHaveLength(0);
+});
+
+test("a reply can be followed up and withdrawn only after confirmation", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const original = conversation("SAFETY", "REPLIED");
+  state.cases = [original];
+  await login(page, "/help/");
+  await page.getByRole("button", { name: /Safety and privacy.*Reply received/ }).click();
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await page.getByRole("textbox").fill("Thank you");
+  await page.getByRole("button", { name: "Send follow-up" }).click();
+  await expect(page.getByText("Thank you")).toBeVisible();
+  expect(state.submissions[0].revision).toBe(original.revision);
+  const nextRevision = state.cases[0].revision;
+  await page.getByRole("button", { name: "Withdraw request" }).click();
+  await page.getByRole("button", { name: "Keep request" }).click();
+  expect(state.withdrawals).toHaveLength(0);
+  await page.getByRole("button", { name: "Withdraw request" }).click();
+  await page.getByRole("button", { name: "Confirm withdrawal" }).click();
+  await expect(page.getByText("Request withdrawn. Messages cleared.")).toBeVisible();
+  expect(state.withdrawals).toEqual([nextRevision]);
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+  await expect(page.getByText(/replace the previous withdrawn request/)).toBeVisible();
+});
+
+test("refreshing a stale conversation preserves text and retries use the same request ID", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.cases = [conversation("APPEAL", "CLOSED")];
+  await login(page, "/help/");
+  await page.getByRole("button", { name: /Moderation appeal/ }).click();
+  await expect(page.getByText(/replace the previous conversation/)).toBeVisible();
+  const message = page.getByRole("textbox");
+  await expect(message).toHaveAttribute("maxlength", "1200");
+  await message.fill("A different decision");
+  state.cases = [conversation("APPEAL", "CLOSED")];
+  const send = page.getByRole("button", { name: "Send request" });
+  await send.click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("This request has changed.");
+  await page.getByRole("button", { name: "Refresh requests" }).click();
+  await expect(message).toHaveValue("A different decision");
+  state.failPost = 429;
+  await send.click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Wait a minute");
+  state.failPost = -1;
+  await send.click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn’t confirm the change.");
+  state.failPost = 0;
+  await send.click();
+  await expect(page.getByText("Message sent for manual review.")).toBeVisible();
+  expect(state.submissions).toHaveLength(4);
+  expect(state.submissions[0].requestId).not.toEqual(state.submissions[1].requestId);
+  expect(state.submissions[1]).toEqual(state.submissions[2]);
+  expect(state.submissions[2]).toEqual(state.submissions[3]);
+});
+
+test("private messages and unsent text disappear on sign-out", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.cases = [conversation("ACCOUNT", "REPLIED")];
+  await login(page, "/help/");
+  await page.getByRole("button", { name: /Account access/ }).click();
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await page.getByRole("textbox").fill("Sensitive unsent question");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/");
+  await page.goto("/help/");
+  await expect(page.getByRole("link", { name: "Sign in for support" })).toBeVisible();
+  await expect(page.getByText("A private reply")).toHaveCount(0);
+  expect(state.reads).toBe(1);
+  expect(await page.evaluate(() => /Sensitive unsent question|A private reply/.test(
+    JSON.stringify([localStorage, sessionStorage]),
+  ))).toBe(false);
+});
+
+test("refresh reconciles a lost response without sending a duplicate follow-up", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failPost = -1;
+  await login(page, "/help/");
+  await page.getByRole("button", { name: "Billing and memberships" }).click();
+  await expect(page).toHaveURL("/help/?category=BILLING");
+  await page.getByRole("textbox").fill("A private question");
+  await page.getByRole("button", { name: "Send request" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn’t confirm");
+  // The write succeeded even though its response was lost. Support has now replied.
+  state.cases = [conversation("BILLING", "REPLIED")];
+  await page.getByRole("button", { name: "Refresh requests" }).click();
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Send follow-up" })).toBeDisabled();
+  await page.getByRole("button", { name: "All requests" }).click();
+  await expect(page).toHaveURL("/help/");
+  expect(state.submissions).toHaveLength(1);
+});

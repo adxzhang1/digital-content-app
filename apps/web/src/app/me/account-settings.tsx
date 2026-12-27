@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, LogOut } from "lucide-react";
+import { KeyRound, LogOut, UserRoundMinus } from "lucide-react";
+import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authMessage } from "@/features/auth/flow";
 import { requestPasswordReset, signOutCurrentUser } from "@/lib/auth-client";
@@ -50,6 +51,9 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
             <KeyRound size={18} aria-hidden="true" /> Email me a password reset link
           </button>
         )}
+        <Link href="/help/?category=CLOSURE" onClick={onClose}>
+          <UserRoundMinus size={18} aria-hidden /> Request account closure
+        </Link>
         <button className={styles.logout} disabled={pending} onClick={() => void perform("logout")}>
           <LogOut size={18} aria-hidden="true" /> Sign out
         </button>

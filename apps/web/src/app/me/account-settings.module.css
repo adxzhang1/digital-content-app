@@ -18,7 +18,7 @@
   font-size: .9rem;
   line-height: 1.55;
 }
-.account button {
+.account button, .account a {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -41,5 +41,5 @@
 .account .logout, .account [role="alert"] { color: var(--danger); }
 .account button:disabled { opacity: .55; }
 @media (hover: hover) {
-  .account button:enabled:hover { border-color: currentColor; }
+  .account button:enabled:hover, .account a:hover { border-color: currentColor; }
 }
