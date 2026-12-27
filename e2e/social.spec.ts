@@ -186,8 +186,13 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
 
 test("member can react, manage comments, report a post and review saved items", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);
+  // The reporter sees the full post even though there is also a public preview.
+  const unlocked = { ...post, visibility: "MEMBERS", locked: false, publicPreview: "Trail diary" };
+  await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: [unlocked] } }));
+  await page.route("**/profiles/trails/posts/post_record", route => route.fulfill({ headers: cors, json: { post: unlocked } }));
   await login(page, "/");
   const actions = page.getByRole("article", { name: "Post by The Trails" });
+  await expect(actions).toContainText(post.caption);
   await actions.getByRole("button", { name: "Like post" }).tap();
   await actions.getByRole("button", { name: "Save post" }).tap();
   await actions.getByRole("button", { name: "Comments" }).tap();
@@ -203,7 +208,9 @@ test("member can react, manage comments, report a post and review saved items", 
   await actions.getByRole("button", { name: "More options" }).tap();
   await dialog.getByRole("button", { name: "Report post" }).tap();
   await dialog.getByLabel("Spam or scams").check();
+  const submission = page.waitForRequest(req => req.url().endsWith("/posts/post_record/reports") && req.method() === "POST");
   await dialog.getByRole("button", { name: "Submit report" }).tap();
+  expect((await submission).postDataJSON()).toEqual({ reason: "spam", target: "post" });
   await expect(dialog.getByText("Report received")).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).tap();
   expect(state).toMatchObject({ saved: true, liked: true, comment: "", reported: "spam" });
@@ -446,7 +453,7 @@ for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
     await dialog.getByLabel("Unsafe or inappropriate content").check();
     const submission = page.waitForRequest(req => req.url().endsWith("/posts/post_record/reports") && req.method() === "POST");
     await dialog.getByRole("button", { name: "Submit report" }).tap();
-    expect((await submission).postDataJSON()).toEqual({ reason: "unsafe" });
+    expect((await submission).postDataJSON()).toEqual({ reason: "unsafe", target: "preview" });
     await expect(dialog.getByText("Report received")).toBeVisible();
     expect(state.socialRequests).toBe(1);
     expect(state.reported).toBe("unsafe");

@@ -133,15 +133,22 @@ export async function changeComment(
   return json(change.add ? 201 : 200, { commentId });
 }
 
-// Keep the first reason per target and reporter. Neither kind of report
-// stores a copy of the content. Repeated submissions return the same ack.
-function openReport(viewer: OnboardedUser, post: Record<string, unknown>, reason: string, commentId?: string) {
+type PostTarget = "post" | "preview";
+type ReportTarget = { target: PostTarget; commentId?: never } | { target: "comment"; commentId: string };
+
+// A post and its preview share a key. Preserve the first target and reason
+// from this reporter, without copying the text or media into the queue.
+function openReport(
+  viewer: OnboardedUser, post: Record<string, unknown>, reason: string,
+  { target, commentId }: ReportTarget
+) {
   return {
     TableName,
     Item: {
       ...reportKey(String(post.postId), viewer.userId, commentId),
       postId: post.postId,
       profileId: post.profileId,
+      target,
       ...(commentId && { commentId }),
       reporterId: viewer.userId,
       reason,
@@ -168,25 +175,29 @@ async function submitReport(command: TransactWriteCommand, missing: ReturnType<t
 export async function reportPost(
   viewer: OnboardedUser,
   post: Record<string, unknown>,
-  reason: string
+  reason: string,
+  requestedTarget?: PostTarget
 ) {
   const missing = json(404, { message: "Post unavailable." });
   const preview = publicPreviewOf(post);
-  if (!preview && !await canViewPost(viewer, post)) return missing;
-  // With a public line, no follower or payment lookup is needed. If the
-  // creator changes or removes it before commit, require a fresh review.
+  // Older clients omit the target. If a preview is visible, choose the
+  // narrower scope even when the reporter can also see the full post.
+  const target = requestedTarget ?? (preview ? "preview" : "post");
+  const allowed = target === "preview" ? Boolean(preview) : await canViewPost(viewer, post);
+  if (!allowed) return missing;
+  // If the audience or public line changes before commit, require a fresh review.
   return submitReport(new TransactWriteCommand({
     TransactItems: [
       { ConditionCheck: {
         TableName, Key: { PK: "POST#" + post.postId, SK: "METADATA" },
         ConditionExpression: "profileId = :owner AND #status = :ready" +
-          (preview ? " AND #visibility = :audience AND publicPreview = :preview" : ""),
-        ExpressionAttributeNames: {
-          "#status": "status", ...(preview && { "#visibility": "visibility" })
-        },
+          (post.visibility === undefined ? " AND attribute_not_exists(#visibility)" : " AND #visibility = :audience") +
+          (preview ? " AND publicPreview = :preview" : ""),
+        ExpressionAttributeNames: { "#status": "status", "#visibility": "visibility" },
         ExpressionAttributeValues: {
           ":owner": post.profileId, ":ready": "READY",
-          ...(preview && { ":audience": post.visibility, ":preview": post.publicPreview })
+          ...(post.visibility !== undefined && { ":audience": post.visibility }),
+          ...(preview && { ":preview": post.publicPreview })
         }
       } },
       { ConditionCheck: {
@@ -194,7 +205,7 @@ export async function reportPost(
         Key: { PK: "PROFILE#" + post.profileId, SK: "METADATA" },
         ...activeProfileCondition(String(post.profileId))
       } },
-      { Put: openReport(viewer, post, reason) }
+      { Put: openReport(viewer, post, reason, { target }) }
     ]
   }), missing);
 }
@@ -227,7 +238,7 @@ export async function reportComment(
         ConditionExpression: "commentId = :id AND profileId = :author",
         ExpressionAttributeValues: { ":id": commentId, ":author": Item.profileId }
       } },
-      { Put: openReport(viewer, post, reason, commentId) }
+      { Put: openReport(viewer, post, reason, { target: "comment", commentId }) }
     ]
   }), missing);
 }

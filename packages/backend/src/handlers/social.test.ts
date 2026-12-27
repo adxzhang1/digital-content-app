@@ -167,6 +167,7 @@ test("reports accept only known reasons and preserve the first report per user",
     assert.equal(report.Put?.Item?.PK, "MODERATION#OPEN");
     assert.equal(report.Put?.Item?.SK, "POST#abc#USER#viewer");
     assert.equal(report.Put?.Item?.reason, "spam");
+    assert.equal(report.Put?.Item?.target, "post");
     assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
     throw new TransactionCanceledException({
       $metadata: {}, message: "duplicate", CancellationReasons: [{}, {}, { Code: "ConditionalCheckFailed" }]
@@ -174,10 +175,57 @@ test("reports accept only known reasons and preserve the first report per user",
   });
   const route = "POST /posts/{postId}/reports";
   assert.equal((await handler(event(route, { reason: "unknown" }))).statusCode, 400);
+  for (const target of ["comment", "POST", "", null, { kind: "preview" }]) {
+    assert.equal((await handler(event(route, { reason: "spam", target }))).statusCode, 400);
+  }
+  assert.equal((await handler(event(route, { reason: "spam", target: "preview" }))).statusCode, 404);
   assert.equal((await handler(event(route, { reason: "spam" }))).statusCode, 202);
+  assert.equal((await handler(event(route, { reason: "spam", target: "post" }))).statusCode, 202);
 });
 
-test("a locked preview authorizes only a reason-only post report and never an activity event", async t => {
+test("post targets require real access even with a preview, and legacy clients default to the preview", async t => {
+  const route = "POST /posts/{postId}/reports";
+  let follows = false;
+  let checks = 0;
+  const targets: unknown[] = [];
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) {
+      assert.doesNotMatch(command.input.ProjectionExpression!, /caption|media/);
+      return { Item: { ...post, visibility: "FOLLOWERS", publicPreview: "Public line" } };
+    }
+    if (command instanceof BatchGetCommand) {
+      checks++;
+      const follow = { PK: "USER#viewer", SK: "SUBSCRIPTION#creator", status: "ACTIVE" };
+      assert.ok(command.input.RequestItems?.subscriptions.ConsistentRead);
+      return { Responses: { subscriptions: follows ? [follow] : [] } };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const [record, creatorCheck, report] = command.input.TransactItems!;
+    assert.equal(record.ConditionCheck?.ExpressionAttributeValues?.[":audience"], "FOLLOWERS");
+    assert.equal(creatorCheck.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
+    assert.equal(report.Put?.Item?.SK, "POST#abc#USER#viewer");
+    assert.equal(report.Put?.Item?.reporterId, "viewer");
+    assert.equal(report.Put?.Item?.profileId, "creator");
+    assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
+    assert.doesNotMatch(JSON.stringify(report.Put), /forged|Public line|viewerId|commentId/);
+    targets.push(report.Put?.Item?.target);
+    return {};
+  });
+  const send = (target?: string) => handler(event(route, {
+    reason: "rights", target, reporterId: "forged", viewerId: "forged", profileId: "creator",
+    viewer: { profileId: "creator" }, visibility: "PUBLIC", locked: false, caption: "forged"
+  }));
+  assert.equal((await send("post")).statusCode, 404);
+  assert.equal(targets.length, 0);
+  assert.equal((await send("preview")).statusCode, 202);
+  follows = true;
+  assert.equal((await send("post")).statusCode, 202);
+  assert.equal((await send()).statusCode, 202);
+  assert.equal(checks, 2);
+  assert.deepEqual(targets, ["preview", "post", "preview"]);
+});
+
+test("a locked preview authorizes only a preview report and never an activity event", async t => {
   const route = "POST /posts/{postId}/reports";
   let current = { ...post, visibility: "FOLLOWERS", publicPreview: "Visible headline" };
   let writes = 0;
@@ -207,6 +255,7 @@ test("a locked preview authorizes only a reason-only post report and never an ac
     assert.equal(owner.ConditionCheck?.ExpressionAttributeValues?.[":active"], "ACTIVE");
     assert.equal(report.Put?.Item?.SK, "POST#abc#USER#viewer");
     assert.equal(report.Put?.Item?.reason, "unsafe");
+    assert.equal(report.Put?.Item?.target, "preview");
     assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
     assert.doesNotMatch(JSON.stringify(report.Put), /headline|forged|commentId/);
     writes++;
@@ -221,6 +270,7 @@ test("a locked preview authorizes only a reason-only post report and never an ac
   }));
   for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
     current.visibility = visibility;
+    assert.equal((await handler(event(route, { reason: "unsafe", target: "post" }))).statusCode, 404);
     const accepted = await report();
     assert.equal(accepted.statusCode, 202);
     assert.deepEqual(JSON.parse(accepted.body!), { received: true });
@@ -269,6 +319,7 @@ test("comment reports bind the viewer and current target, with independent idemp
     assert.equal(report.Put?.Item?.PK, "MODERATION#OPEN");
     assert.equal(report.Put?.Item?.SK, "POST#abc#COMMENT#xyz#USER#viewer");
     assert.equal(report.Put?.Item?.commentId, "xyz");
+    assert.equal(report.Put?.Item?.target, "comment");
     assert.equal(report.Put?.Item?.reason, "harassment");
     assert.equal(report.Put?.ConditionExpression, "attribute_not_exists(PK)");
     assert.doesNotMatch(JSON.stringify(report.Put), /forged|author|private text/);
@@ -280,7 +331,7 @@ test("comment reports bind the viewer and current target, with independent idemp
     return {};
   });
   const report = () => handler(event(route, {
-    reason: "harassment", commentId: "forged", reporterId: "forged", body: "private text"
+    reason: "harassment", target: "post", commentId: "forged", reporterId: "forged", body: "private text"
   }));
   assert.equal((await handler(event(route, { reason: "nope" }))).statusCode, 400);
   const invalid = event(route, { reason: "spam" });

@@ -98,7 +98,11 @@ export function ReportContent({ postId, comment, preview, back }: {
   back?: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const report = useMutation({ mutationFn: () => socialApi.report(postId, reason, comment?.commentId) });
+  const report = useMutation({
+    mutationFn: () => comment
+      ? socialApi.reportComment(postId, reason, comment.commentId)
+      : socialApi.reportPost(postId, reason, preview ? "preview" : "post"),
+  });
   const returnToThread = back && (
     <button type="button" className={styles.row} disabled={report.isPending} onClick={back}>Back to comments</button>
   );

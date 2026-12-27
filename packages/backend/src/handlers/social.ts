@@ -18,6 +18,7 @@ const comment = z.object({
   requestId: z.uuidv4().optional()
 });
 const report = z.object({ reason: reportReason });
+const postReportInput = report.extend({ target: z.enum(["post", "preview"]).optional() });
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -81,15 +82,15 @@ export async function handler(
     if (post?.status !== "READY") return json(404, { message: "Post or comment unavailable." });
     return changeComment(viewer, post, { add: false, commentId });
   }
-  // A public preview only authorizes a reason-only report. Keep that path
+  // A public preview only authorizes reporting the preview. Keep that path
   // separate from all content, bookmark and comment access checks below.
   if (postReport) {
-    const parsed = report.safeParse(body);
-    if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
+    const parsed = postReportInput.safeParse(body);
+    if (!parsed.success) return json(400, { message: "Choose a valid report target and reason." });
     if (post?.status !== "READY" || post.postId !== postId || typeof post.profileId !== "string") {
       return json(404, { message: "Post unavailable." });
     }
-    return reportPost(viewer, post, parsed.data.reason);
+    return reportPost(viewer, post, parsed.data.reason, parsed.data.target);
   }
   if (!post || post.status !== "READY" || !(await canViewPost(viewer, post)) ||
       !await getProfileById(requireEnv("PROFILES_TABLE_NAME"), post.profileId)) {
