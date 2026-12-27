@@ -144,8 +144,21 @@ test("only verified payments within the current paid period and mode unlock post
     { status: "ACTIVE" }, { status: "past_due" }, { status: "trialing" },
     { provider: "demo" }, { subscriptionId: "" }, { mode: "live" }, { accessIssue: "disputed" }
   ]) assert.equal(isMember({ ...valid, ...change }), false);
+  const previousPeriod = {
+    subscriptionId: valid.subscriptionId, chargeId: "ch_1", paymentVerified: true,
+    currentPeriodStart: periodEnd - 172800, currentPeriodEnd: periodEnd
+  };
+  const prepaid = { ...valid, previousPeriod, currentPeriodStart: periodEnd, currentPeriodEnd: periodEnd + 86400 };
+  assert.equal(isMember(prepaid), true);
+  assert.equal(isMember({ ...prepaid, status: "past_due" }), false);
+  assert.equal(isMember({ ...prepaid, collectionPaused: true }), false);
+  for (const change of [
+    { subscriptionId: "sub_other" }, { chargeId: "" }, { paymentVerified: false },
+    { currentPeriodStart: NaN }, { currentPeriodEnd: periodEnd + 1 }, { accessIssue: "refunded" }
+  ]) assert.equal(isMember({ ...prepaid, previousPeriod: { ...previousPeriod, ...change } }), false);
   process.env.STRIPE_MODE = "live";
   assert.equal(isMember(valid), false);
+  assert.equal(isMember(prepaid), false);
 });
 
 test("Connect binds account links and readiness to the signed-in creator", async t => {
@@ -347,7 +360,7 @@ async function lifecycle(t: TestContext) {
   const summary = async () => {
     const result = await billing(request("GET /me/memberships"));
     assert.equal(result.statusCode, 200);
-    assert.doesNotMatch(result.body!, /cus_1|acct_1|sub_1|ch_1|pi_1|attemptId|checkoutTerms/);
+    assert.doesNotMatch(result.body!, /cus_1|acct_1|sub_1|ch_[12]|pi_[12]|attemptId|checkoutTerms|previousPeriod/);
     return JSON.parse(result.body!).memberships[0];
   };
   const key = dbKey(membershipKey(viewer.userId, "creator"));
@@ -568,6 +581,143 @@ test("a late or repeated refund only affects the charge in its own paid period",
   t.mock.timers.enable({ apis: ["Date"], now: (period.start + 1) * 1000 });
   assert.equal(await active(), true);
   t.mock.timers.tick(30 * 86400 * 1000);
+  assert.equal(await active(), false);
+});
+
+// Advance the live provider objects independently of signed event snapshots.
+// No extra webhook should be necessary when the prepaid month actually starts.
+async function adjacentPeriods(t: TestContext) {
+  const fixture = await lifecycle(t);
+  const { allocation, charge, invoice, intent, line, period, signed, subscription } = fixture;
+  t.mock.method(console, "error", () => {});
+  assert.equal((await webhook(signed("evt_first_paid"))).statusCode, 200);
+  const previous = structuredClone({ allocation, charge, subscription });
+  const nextPeriod = { start: period.end, end: period.end + 30 * 86400 };
+  invoice.id = "in_2";
+  Object.assign(period, nextPeriod);
+  intent.id = "pi_2";
+  Object.assign(charge, { id: "ch_2", payment_intent: intent.id });
+  const paid = signed("evt_prepaid", "invoice.paid", invoice);
+  const advance = () => {
+    line.current_period_start = nextPeriod.start;
+    line.current_period_end = nextPeriod.end;
+    return webhook(paid);
+  };
+  const boundary = () => t.mock.timers.enable({ apis: ["Date"], now: nextPeriod.start * 1000 });
+  return { ...fixture, previous, paid, advance, boundary };
+}
+
+test("an early renewal never interrupts paid access, even when invoice and item reads disagree", async t => {
+  const { signed, active, summary, period, advance, boundary, previous, retrieve, subscription } =
+    await adjacentPeriods(t);
+  // The invoice advances before the item.
+  assert.equal((await webhook(signed("evt_update_pending"))).statusCode, 503);
+  assert.equal(await active(), true);
+  assert.equal((await summary()).currentPeriodEnd, period.start);
+  // Next, the item advances but the old invoice is still expanded.
+  retrieve.mock.mockImplementationOnce(async () => ({
+    ...subscription, latest_invoice: previous.subscription.latest_invoice
+  }));
+  assert.equal((await advance()).statusCode, 503);
+  assert.equal(await active(), true);
+  assert.equal((await summary()).currentPeriodEnd, period.start);
+  assert.equal((await advance()).statusCode, 200);
+  assert.equal(await active(), true);
+  assert.equal((await summary()).currentPeriodEnd, period.end);
+  assert.equal((await summary()).active, true);
+  boundary();
+  assert.equal(await active(), true);
+  t.mock.timers.tick(30 * 86400 * 1000);
+  assert.equal(await active(), false);
+});
+
+test("refunding the prepaid charge preserves only the first paid period", async t => {
+  const { signed, active, summary, charge, period, advance, boundary, subscription, previous, retrieve } =
+    await adjacentPeriods(t);
+  const refund = signed("evt_refund_next", "charge.refunded", { ...charge, refunded: true });
+  // The refund event can beat the subscription's renewal. Do not consume
+  // this signal against the old payment even if the old invoice still loads.
+  retrieve.mock.mockImplementationOnce(async () => previous.subscription);
+  assert.equal((await webhook(refund)).statusCode, 503);
+  assert.equal(await active(), true);
+  assert.equal((await advance()).statusCode, 200);
+  assert.equal((await webhook(refund)).statusCode, 200);
+  Object.assign(subscription, { pause_collection: { behavior: "void" } });
+  assert.equal((await webhook(signed("evt_pause"))).statusCode, 200);
+  assert.equal(await active(), false);
+  assert.equal((await summary()).accessIssue, "paused");
+  Object.assign(subscription, { pause_collection: null });
+  assert.equal((await webhook(signed("evt_stale_charge"))).statusCode, 200);
+  assert.equal(await active(), true);
+  assert.equal((await summary()).accessIssue, undefined);
+  assert.equal((await summary()).currentPeriodEnd, period.start);
+  boundary();
+  assert.equal(await active(), false);
+  assert.equal((await summary()).accessIssue, "refunded");
+});
+
+test("a signed first-period refund revokes immediately despite a regressing read and preserves renewal", async t => {
+  const { signed, active, summary, previous, advance, boundary, payments, retrieve } = await adjacentPeriods(t);
+  assert.equal((await advance()).statusCode, 200);
+  const refund = signed("evt_old_refund", "charge.refunded", { ...previous.charge, refunded: true });
+  payments.mock.mockImplementationOnce(async () => ({ data: [previous.allocation] }));
+  retrieve.mock.mockImplementationOnce(async () => previous.subscription);
+  assert.equal((await webhook(refund)).statusCode, 503);
+  assert.equal(await active(), false);
+  payments.mock.mockImplementationOnce(async () => ({ data: [previous.allocation] }));
+  assert.equal((await webhook(refund)).statusCode, 200);
+  assert.equal((await summary()).accessIssue, "refunded");
+  assert.equal(await active(), false);
+  boundary();
+  assert.equal(await active(), true);
+  assert.equal((await summary()).accessIssue, undefined);
+});
+
+test("an earlier dispute stays isolated from a prepaid renewal and requires a verified win", async t => {
+  const { signed, active, summary, dispute, previous, advance, payments, disputes, boundary } =
+    await adjacentPeriods(t);
+  assert.equal((await advance()).statusCode, 200);
+  const send = (id: string, type: string) => {
+    payments.mock.mockImplementationOnce(async () => ({ data: [previous.allocation] }));
+    return webhook(signed(id, type, dispute));
+  };
+  assert.equal((await send("evt_open", "charge.dispute.created")).statusCode, 200);
+  assert.equal(await active(), false);
+  assert.equal((await summary()).accessIssue, "disputed");
+  assert.equal((await webhook(signed("evt_other_update"))).statusCode, 200);
+  assert.equal(await active(), false);
+  dispute.status = "won";
+  disputes.mock.mockImplementationOnce(async () => ({ data: [], has_more: false }));
+  assert.equal((await send("evt_won", "charge.dispute.closed")).statusCode, 503);
+  assert.equal(await active(), false);
+  assert.equal((await send("evt_won", "charge.dispute.closed")).statusCode, 200);
+  assert.equal(await active(), true);
+  boundary();
+  assert.equal(await active(), true);
+});
+
+test("a cancellation inside the first paid period caps both periods", async t => {
+  const { signed, active, summary, subscription, advance } = await adjacentPeriods(t);
+  assert.equal((await advance()).statusCode, 200);
+  subscription.cancel_at = periodEnd - 3600;
+  assert.equal((await webhook(signed("evt_scheduled"))).statusCode, 200);
+  assert.equal(await active(), true);
+  assert.equal((await summary()).currentPeriodEnd, subscription.cancel_at);
+  assert.equal((await summary()).cancelAtPeriodEnd, true);
+  t.mock.timers.enable({ apis: ["Date"], now: subscription.cancel_at * 1000 });
+  assert.equal(await active(), false);
+  t.mock.timers.tick(3600 * 1000);
+  assert.equal(await active(), false);
+});
+
+test("a terminal cancellation removes both paid periods despite later renewal events", async t => {
+  const { signed, active, subscription, advance, boundary } = await adjacentPeriods(t);
+  assert.equal((await advance()).statusCode, 200);
+  const deleted = signed("evt_deleted", "customer.subscription.deleted", { ...subscription, status: "canceled" });
+  assert.equal((await webhook(deleted)).statusCode, 200);
+  assert.equal(await active(), false);
+  assert.equal((await webhook(signed("evt_old_active"))).statusCode, 200);
+  boundary();
   assert.equal(await active(), false);
 });
 

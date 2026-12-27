@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "./dynamodb.js";
-import { billingMode, isMember, membershipKey, readBillingItem } from "./entitlements.js";
+import {
+  billingMode, isMember, membershipKey, previousPeriodAt, readBillingItem, type PreviousPeriod
+} from "./entitlements.js";
 import { requireEnv } from "./env.js";
 import type { Billing } from "./stripe-config.js";
 
@@ -25,20 +27,26 @@ export type Membership = {
   currentPeriodEnd?: number;
   cancelAtPeriodEnd?: boolean;
   paymentVerified?: boolean;
+  collectionPaused?: true;
+  chargeId?: string;
+  previousPeriod?: PreviousPeriod;
   accessIssue?: "refunded" | "disputed" | "paused";
   issueChargeId?: string;
   recentEvents?: string[];
 };
 
 export function membershipSummary(item: Membership) {
+  const previous = previousPeriodAt(item, Date.now() / 1000);
+  const prepaid = previous?.currentPeriodEnd === item.currentPeriodStart &&
+    item.paymentVerified && !item.accessIssue;
   return {
     profileId: item.profileId,
     username: item.username,
     displayName: item.displayName,
     status: item.status,
     active: isMember(item),
-    accessIssue: item.accessIssue,
-    currentPeriodEnd: item.currentPeriodEnd ?? null,
+    accessIssue: item.collectionPaused ? "paused" : previous ? previous.accessIssue : item.accessIssue,
+    currentPeriodEnd: previous && !prepaid ? previous.currentPeriodEnd : item.currentPeriodEnd ?? null,
     cancelAtPeriodEnd: item.cancelAtPeriodEnd ?? false
   };
 }

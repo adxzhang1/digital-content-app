@@ -38,26 +38,51 @@ export async function readBillingItem(Key: { PK: string; SK: string }) {
   return Item;
 }
 
+// A renewal can be confirmed before the current, independently paid period
+// expires. Keep one earlier period tied to its own captured charge.
+export type PreviousPeriod = {
+  subscriptionId: string;
+  chargeId: string;
+  currentPeriodStart: number;
+  currentPeriodEnd: number;
+  paymentVerified: boolean;
+  accessIssue?: "refunded" | "disputed";
+};
+
+export function previousPeriodAt(record: Record<string, unknown>, now: number) {
+  const previous = record.previousPeriod as PreviousPeriod | undefined;
+  if (record.status !== "active" || record.collectionPaused || record.accessIssue === "paused" ||
+      !previous || previous.subscriptionId !== record.subscriptionId ||
+      typeof previous.chargeId !== "string" || !previous.chargeId.startsWith("ch_") ||
+      typeof record.currentPeriodStart !== "number" || !Number.isSafeInteger(record.currentPeriodStart) ||
+      typeof record.currentPeriodEnd !== "number" || !Number.isSafeInteger(record.currentPeriodEnd) ||
+      !Number.isSafeInteger(previous.currentPeriodStart) || previous.currentPeriodStart <= 0 ||
+      !Number.isSafeInteger(previous.currentPeriodEnd) ||
+      previous.currentPeriodStart > now || previous.currentPeriodEnd <= now ||
+      previous.currentPeriodEnd > record.currentPeriodStart) return;
+  // A scheduled cancellation may fall inside this period and can be
+  // rescinded before it takes effect. Keep its original paid boundary.
+  const end = Math.min(previous.currentPeriodEnd, record.currentPeriodEnd);
+  if (end > now) return { ...previous, currentPeriodEnd: end };
+}
+
 /** Only a reconciled, paid subscription from this deployment grants access. */
 export function isMember(record: Record<string, unknown> | undefined): boolean {
   const mode = billingMode();
   const now = Date.now() / 1000;
-  return mode !== null &&
-    record?.mode === mode &&
-    record.provider === "stripe" &&
-    typeof record.subscriptionId === "string" &&
-    record.subscriptionId.startsWith("sub_") &&
-    record.status === "active" &&
-    record.paymentVerified === true &&
-    record.accessIssue === undefined &&
+  if (!mode || record?.mode !== mode || record.provider !== "stripe" ||
+      typeof record.subscriptionId !== "string" || !record.subscriptionId.startsWith("sub_") ||
+      record.status !== "active" || record.collectionPaused || record.accessIssue === "paused") return false;
+  const period = previousPeriodAt(record, now) ?? record;
+  return period.paymentVerified === true && period.accessIssue === undefined &&
     // Older verified records only stored the end of the period.
-    (record.currentPeriodStart === undefined ||
-      (typeof record.currentPeriodStart === "number" &&
-        Number.isSafeInteger(record.currentPeriodStart) &&
-        record.currentPeriodStart > 0 && record.currentPeriodStart <= now)) &&
-    typeof record.currentPeriodEnd === "number" &&
-    Number.isSafeInteger(record.currentPeriodEnd) &&
-    record.currentPeriodEnd > now;
+    (period.currentPeriodStart === undefined ||
+      (typeof period.currentPeriodStart === "number" &&
+        Number.isSafeInteger(period.currentPeriodStart) &&
+        period.currentPeriodStart > 0 && period.currentPeriodStart <= now)) &&
+    typeof period.currentPeriodEnd === "number" &&
+    Number.isSafeInteger(period.currentPeriodEnd) &&
+    period.currentPeriodEnd > now;
 }
 
 export async function hasMembership(userId: string, profileId: string) {

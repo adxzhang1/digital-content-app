@@ -62,12 +62,17 @@ Only a [signed webhook](https://docs.stripe.com/webhooks/signature) can activate
 | Situation | Access decision |
 | --- | --- |
 | Initial charge or renewal | Require a captured card payment allocated to the correct invoice, currency and buyer, with a line covering the subscription item and period. Access starts at the period boundary. An old invoice cannot extend access. |
+| Early renewal | Keep the earlier paid period until its original deadline or cancellation. Switch to the next payment at its own start time without another webhook. Refunds or disputes affect only the corresponding charge. |
 | Failed renewal or paused collection | Deny access until Stripe confirms an active, paid period again. Use the portal to update payment details. |
 | Future cancellation | Keep access through the earlier of cancellation and paid period end. A canceled or expired subscription cannot reactivate via a stale event. |
 | Full refund | Withdraw access for that charge. A later paid renewal has its own charge. A partial refund alone leaves access unchanged. Refunds do not themselves stop future renewals. |
 | Dispute on the current charge | Withdraw access while pending or lost. Restore after Stripe confirms all disputes on that charge were won, prevented or closed warnings and the period is still paid. |
 
 Concurrent webhook writes use conditional revisions. A conflict returns 503 for Stripe to retry. Each membership remembers eight recent event IDs. Older deliveries trigger a fresh check of current Stripe state. Monitor Stripe deliveries and Lambda errors. Correct configuration failures and resend affected failed events from Stripe. Never fix a failing callback by issuing an entitlement manually. Refund handling and transfer reversals remain operator actions. Review disputes and cancel affected subscriptions if future renewal is inappropriate.
+
+Each membership stores the latest subscription item dates and captured charge ID. If the next month has been confirmed in advance, the same row also holds at most one earlier period with its own charge ID. The access check evaluates the dates on every read. A gap between two periods stays locked. Cancellation and collection pauses apply across both periods. The API omits the internal charge identifiers and payment records. Older sandbox records without a captured charge ID can still grant their original period but cannot be carried into an early renewal. Replay a current signed payment event in the sandbox before testing rollover with an older subscription.
+
+For a signed full refund or dispute tied to a known charge, the handler conditionally holds that charge before retrieving the latest subscription. This denies access for the affected period even if the provider read fails. The event remains retryable until reconciliation finishes. A dispute win requires a fresh check of all disputes for that charge.
 
 When a paid invoice lacks a verifiable payment or a reported dispute cannot yet be confirmed, the handler saves a denial and returns 503. It leaves the event eligible for retry. If a renewal is ahead of the subscription read or an older period would replace a newer one, it preserves the stored period and requests redelivery. Invoices without Orbit purchase metadata are ignored. A charge with no invoice association may be unrelated, so the handler requests retries only during the first hour after the event. Investigate persistent lookup failures in Stripe. Until the invoice can be identified, an existing entitlement can survive to its recorded expiry.
 
