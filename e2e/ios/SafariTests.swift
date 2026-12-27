@@ -207,6 +207,7 @@ final class SafariTests: XCTestCase {
         caption.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
         caption.typeText(" again")
         safari.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         safari.buttons["Save draft"].tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertTrue(draft.label.contains("again"))
@@ -229,6 +230,56 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(safari.links["Browse posts"].waitForExistence(timeout: 5))
         XCTAssertFalse(saved.exists)
         capture("Signed out")
+    }
+
+    func testActivityNotices() {
+        fixtureLogin()
+        safari.links["Activity"].firstMatch.tap()
+        let like = safari.links["View post liked by @sunset"].firstMatch
+        let reference = safari.staticTexts["0193eeda-036f-7048-82ab-4f927c129aba"].firstMatch
+        XCTAssertTrue(like.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.staticTexts["Post hidden"].firstMatch.exists)
+        XCTAssertTrue(safari.staticTexts["Rights violation"].firstMatch.exists)
+        XCTAssertFalse(reference.exists)
+        capture("Mixed activity")
+
+        safari.switches["Notices"].firstMatch.tap()
+        XCTAssertTrue(like.waitForNonExistence(timeout: 5))
+        safari.buttons["Case details"].firstMatch.tap()
+        XCTAssertTrue(reference.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.staticTexts["0193eb78-1175-7953-859c-57312804213a"].firstMatch.exists)
+        let appeal = safari.links["Appeal decision"].firstMatch
+        reveal(appeal, above: moreMenu)
+        capture("Case details")
+        appeal.tap()
+        let title = safari.staticTexts["Moderation appeal"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertFalse(reference.exists)
+        let send = safari.buttons["Send request"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        capture("Appeal form")
+
+        // The collapsed address only shows the host. Inspect the actual destination
+        // without copying anything to the shared clipboard or submitting a request.
+        let bar = safari.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR identifier == %@", "Address", "TabBarItemTitle")
+        ).firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        let local = NSPredicate(format: "value CONTAINS %@", "127.0.0.1:")
+        let editor = safari.textViews.matching(local).firstMatch
+        let address = editor.waitForExistence(timeout: 3) ? editor : safari.textFields.matching(local).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        let url = address.value as? String
+        let expected = #"^(http://)?127\.0\.0\.1:[0-9]+/help/\?category=APPEAL$"#
+        XCTAssertNotNil(url?.range(of: expected, options: .regularExpression))
+        let close = safari.buttons["CancelBarItemButton"].firstMatch
+        (close.exists ? close : safari.buttons["Cancel"].firstMatch).tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        moreMenu.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
     }
 
     private func reveal(_ control: XCUIElement, above bar: XCUIElement) {
@@ -261,6 +312,7 @@ final class SafariTests: XCTestCase {
         capture("Private support")
         let message = safari.webViews.firstMatch.textViews.firstMatch
         reveal(message, above: menu)
+        XCTAssertTrue(message.wait(for: \.isHittable, toEqual: true, timeout: 5))
         message.tap()
         XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
         message.typeText("Unsent follow-up")

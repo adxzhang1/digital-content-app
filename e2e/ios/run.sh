@@ -53,6 +53,7 @@ if [[ -n "$mode" ]]; then
     fi
   else
     run_case creator testCreator "$(cat "$work/origin")/fixture"
+    run_case notices testActivityNotices "$(cat "$work/origin")/fixture"
   fi
 else
   run_case orbit-1 testGallery "${base%/}/?post=orbit-1"

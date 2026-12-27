@@ -28,6 +28,8 @@ The fixture builds a separate static export in a temporary directory and starts 
 
 The test saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a separate public preview survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone with the keyboard open in both the draft composer and a private support conversation. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears. The test does not send the follow-up or exercise real account verification, uploads, billing or cloud persistence.
 
+A second test signs in and opens Activity with a synthetic hidden-post notice alongside a like. It filters to Notices, opens Case details, follows Appeal decision and checks Safari’s address bar for the exact Help path and appeal category. It leaves the message blank and signs out without submitting an appeal.
+
 ## Moderator fixture
 
 ```sh

@@ -37,6 +37,13 @@ const subject = {
   postId: "post_other", commentId: "comment_other",
 };
 const reportToken = "fixture-report";
+const hiddenPostNotice = {
+  id: "0193ee1b-036f-7f97-895f-6d1279c1753a",
+  caseId: "0193eeda-036f-7048-82ab-4f927c129aba",
+  postId: "0193eb78-1175-7953-859c-57312804213a",
+  kind: "MODERATION", action: "hide-post", rationale: "rights",
+  read: false, createdAt: new Date(now - 60_000).toISOString(),
+};
 
 function moderation(request, path, json) {
   if (!moderator || request.headers.authorization !== "Bearer fixture-id") {
@@ -109,10 +116,16 @@ function handle(request, response) {
       asOf: new Date(now).toISOString(), partial: false,
       posts: [{ ...post, mediaType: "IMAGE", thumbnailUrl: post.thumbnail.url }],
     });
-    case "/api/me/activity": return json({ events: [{
-      id: "event", kind: "LIKE", postId: post.postId, read: false, createdAt: post.createdAt,
-      actor: { username: "sunset", profileId: "fixture-visitor", displayName: "Orbit Visitor" },
-    }] });
+    case "/api/me/activity": {
+      const notices = new URL(request.url, origin).searchParams.get("notices") === "1";
+      return json({ events: [
+        ...(!moderator && notices ? [hiddenPostNotice] : []),
+        {
+          id: "event", kind: "LIKE", postId: post.postId, read: false, createdAt: post.createdAt,
+          actor: { username: "sunset", profileId: "fixture-visitor", displayName: "Orbit Visitor" },
+        },
+      ] });
+    }
     case "/api/me/saved": return json({ saved: [{
       postId: "post_saved", username: "sunset", caption: "Saved landscape", thumbnail: "/editorial/05.webp",
     }] });
