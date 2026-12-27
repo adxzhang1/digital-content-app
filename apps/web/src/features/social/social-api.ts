@@ -57,8 +57,8 @@ export const socialApi = {
     request<{ saved: boolean }>(postPath(id) + "/saved", saved ? "PUT" : "DELETE"),
   comments: (id: string, cursor?: string, signal?: AbortSignal) =>
     request<CommentPage>(postPath(id) + "/comments" + page(cursor), "GET", undefined, signal),
-  comment: (id: string, body: string) =>
-    request(postPath(id) + "/comments", "POST", { body }),
+  comment: (id: string, body: string, requestId: string) =>
+    request(postPath(id) + "/comments", "POST", { body, requestId }),
   deleteComment: (id: string, commentId: string) =>
     request(postPath(id) + "/comments/" + encodeURIComponent(commentId), "DELETE"),
   report: (id: string, reason: string) =>

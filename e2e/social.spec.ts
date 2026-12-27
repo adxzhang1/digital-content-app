@@ -223,3 +223,32 @@ test("when the keyboard takes the entire screen, dismiss it and keep the draft",
   await expect(page.getByText("Rotate to portrait for more typing space.")).toHaveCount(0);
   await expect(input).toHaveValue("Still editing");
 });
+
+test("retrying a comment reuses its request ID until delivery is confirmed", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  const ids: string[] = [];
+  await page.route("**/posts/post_record/comments", route => {
+    if (route.request().method() === "POST") {
+      ids.push(route.request().postDataJSON().requestId);
+      if (ids.length === 1) return route.abort();
+    }
+    return route.fallback();
+  });
+  await login(page, "/");
+  await page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" }).tap();
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("textbox");
+  const send = dialog.getByRole("button", { name: "Post comment" });
+  await input.fill("I love this trail.");
+  await send.tap();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(input).toHaveValue("I love this trail.");
+  await send.tap();
+  await expect(dialog.getByText("I love this trail.")).toBeVisible();
+  expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(ids[1]).toBe(ids[0]);
+  await input.fill("A second thought");
+  await send.tap();
+  await expect(dialog.getByText("A second thought")).toBeVisible();
+  expect(ids[2]).not.toBe(ids[0]);
+});

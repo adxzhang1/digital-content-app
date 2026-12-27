@@ -12,6 +12,7 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
   const [confirm, setConfirm] = useState<string>();
   const local = postId.startsWith("orbit-");
   const feed = useRef<HTMLDivElement>(null);
+  const pending = useRef<{ body: string; id: string } | null>(null);
   const editorial = useEditorial(userId);
   const queryKey = commentsKey(userId, postId);
   const client = useQueryClient();
@@ -46,11 +47,16 @@ export function Comments({ postId, userId }: { postId: string; userId?: string }
     mutationFn: async (change: Change) => {
       if (local) return changeNote(change);
       if ("deleteId" in change) return socialApi.deleteComment(postId, change.deleteId);
-      return socialApi.comment(postId, change.body);
+      // A retry after a dropped response must not create a second comment.
+      if (pending.current?.body !== change.body) {
+        pending.current = { body: change.body, id: crypto.randomUUID() };
+      }
+      return socialApi.comment(postId, change.body, pending.current.id);
     },
     onSuccess: async (_, change) => {
       setConfirm(undefined);
       if ("body" in change) {
+        pending.current = null;
         setDraft("");
         feed.current?.scrollTo({ top: 0 });
       }
