@@ -33,7 +33,7 @@ export function Home() {
 
 function Timeline({ following, first }: { following: boolean; first: string | null }) {
   const { account } = useAuth();
-  const { posts, feed, waiting } = useFeed(following, first);
+  const { posts, feed, waiting } = useFeed({ following, firstId: first });
   const [selected, select] = useState<string | null>(first);
   const index = Math.max(0, posts.findIndex(post => post.postId === selected));
   const viewer = useRef<HTMLDivElement>(null);
@@ -74,22 +74,24 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
   }, [step]);
 
   const remaining = posts.length - index;
+  const prefetchedAt = useRef<string | undefined>(undefined);
+  const currentId = posts[index]?.postId;
   useEffect(() => {
-    if (!hasNextPage || isFetching || isError || !posts.length) return;
-    // Avoid unbounded reads if a page is empty or only contains duplicates.
-    const live = feed.data?.pages.at(-1)?.posts;
-    if (!live?.length) return;
-    const end = posts.findIndex(post => post.postId === live.at(-1)?.postId);
-    if (remaining <= 3 || (index > 0 && end >= index && end - index < 3)) {
+    if (!hasNextPage || isFetching || isError || !currentId) return;
+    // At most one automatic request per active post. Empty or duplicate
+    // pages must never set off a chain of background reads.
+    if (remaining <= 3 && prefetchedAt.current !== currentId) {
+      prefetchedAt.current = currentId;
       void fetchNextPage();
     }
-  }, [index, posts, remaining, hasNextPage, isFetching, isError, fetchNextPage, feed.data]);
+  }, [currentId, remaining, hasNextPage, isFetching, isError, fetchNextPage]);
 
   const noResults = !posts.length && !waiting;
   return (
     <>
       <section className={styles.stage} aria-label="Posts">
         <Tabs following={following} />
+        {waiting && !posts.length && <div className={styles.skeleton} role="status" aria-label="Loading posts" />}
         {posts.length > 0 && (
           <div className={styles.viewer} ref={viewer} onScroll={event => {
             const el = event.currentTarget;
@@ -97,7 +99,7 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
             if (posts[next] && next !== index) select(posts[next].postId);
           }}>
             {posts.map((post, i) => (
-              <div key={post.postId} className={styles.frame} inert={index !== i}>
+              <div key={post.postId} className={styles.frame} inert={index !== i} aria-hidden={index !== i}>
                 {Math.abs(i - index) <= 1 && <Post item={post} active={index === i} />}
               </div>
             ))}
@@ -106,8 +108,8 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
         {noResults && (
           <div className={styles.empty}>
             <UsersRound size={38} />
-            <h1>{isError ? "Couldn’t load posts" : "Your following feed"}</h1>
-            <p>{isError ? "Check your connection, then try again." : "Follow creators to see their latest posts here."}</p>
+            <h1>{isError ? "Couldn’t load posts" : following ? "Your following feed" : "More to explore"}</h1>
+            <p>{isError ? "Check your connection, then try again." : hasNextPage ? "Load the next page to see more posts." : "Follow creators to see their latest posts here."}</p>
             {!isError && <Link href="/explore/">Explore creators</Link>}
             {!account && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
           </div>

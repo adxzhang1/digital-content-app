@@ -41,3 +41,8 @@ test("an expired first response is replaced before rendering and retries are bou
   });
   assert.equal(calls, 2);
 });
+
+test("a device clock behind the server cannot overflow browser timers", () => {
+  const data = { media: [{ url: "https://cdn.test/p?Expires=4000000000" }] };
+  assert.equal(activePostRefreshOptions.refetchInterval({ state: { data } }), 2_147_483_647);
+});

@@ -15,7 +15,7 @@ async function fetchPage(following: boolean, signedIn: boolean, cursor: string, 
   if (following) url.searchParams.set("following", "true");
   if (cursor) url.searchParams.set("cursor", cursor);
   const response = await fetch(url, {
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
     cache: signedIn ? "no-store" : "default",
     headers: signedIn ? { authorization: "Bearer " + await getCurrentIdToken() } : undefined,
   });
@@ -25,7 +25,8 @@ async function fetchPage(following: boolean, signedIn: boolean, cursor: string, 
   return page;
 }
 
-export function useFeed(following = false, firstId?: string | null) {
+export function useFeed(options: { following?: boolean; firstId?: string | null; grid?: boolean } = {}) {
+  const { following = false, firstId, grid } = options;
   const { session, account } = useAuth();
   const local = useEditorial(account?.userId);
   const waiting = isAuthSessionLoading(session);
@@ -34,7 +35,8 @@ export function useFeed(following = false, firstId?: string | null) {
     enabled: !waiting && (!following || !!account),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => fetchPage(following, !!account, pageParam, signal),
-    getNextPageParam: page => page.nextCursor || undefined,
+    getNextPageParam: (page, _pages, _cursor, previous) =>
+      page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
     staleTime: 30_000,
   });
   const posts = useMemo(() => {
@@ -42,7 +44,12 @@ export function useFeed(following = false, firstId?: string | null) {
       ? originals.filter(item => local.collection[item.profileId]?.saved)
       : originals;
     const live = feed.data?.pages.flatMap(page => page.posts) ?? [];
-    return orderedFeed(live, extras, firstId);
-  }, [feed.data, firstId, following, local.collection]);
+    // A snap scroller preserves its current DOM target on insertion. Mount
+    // the timeline in final order, so an arriving live page opens at the top.
+    if ((waiting || feed.isLoading) && !firstId) return [];
+    // Avoid inserting later pages above a gallery that the viewer has
+    // started reading. Pinned share links still open immediately.
+    return orderedFeed(live, !grid && feed.hasNextPage ? extras.filter(p => p.postId === firstId) : extras, firstId);
+  }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, grid, local.collection]);
   return { feed, posts, waiting: waiting || feed.isLoading };
 }

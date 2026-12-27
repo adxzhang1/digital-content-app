@@ -56,6 +56,8 @@ export const activePostRefreshOptions = {
   refetchInterval({ state }: MediaQuery) {
     const delay = refreshDelay(state.data);
     // Bound retries if the server keeps returning stale links or the clock is ahead.
-    return delay === false ? false : Math.max(30_000, delay);
+    // Browser timers overflow at 2^31 ms. A device clock far behind the
+    // server must not turn an unusually distant expiry into a tight loop.
+    return delay === false ? false : Math.min(2_147_483_647, Math.max(30_000, delay));
   },
 };

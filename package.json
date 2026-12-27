@@ -13,6 +13,10 @@
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test:web && npm run test:backend",
+    "test:web": "node --test apps/web/tests/*.test.mjs",
+    "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts",
+    "test:e2e": "playwright test",
     "cdk": "npm run cdk --workspace=@digital-content/infra --",
     "deploy": "npm run deploy --workspace=@digital-content/infra --",
     "destroy": "npm run destroy --workspace=@digital-content/infra --"

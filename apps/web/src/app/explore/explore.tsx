@@ -65,7 +65,7 @@ const topics = [...new Set(collections.map(c => c.topic))];
 function Directory({ initial, focus, topic, people }: {
   initial: string; focus: boolean; topic: string; people: boolean;
 }) {
-  const { feed, posts } = useFeed();
+  const { feed, posts } = useFeed({ grid: true });
   const router = useRouter();
   const [search, setSearch] = useState(initial);
   const username = search.trim().toLowerCase().replace(/^@/, "");
