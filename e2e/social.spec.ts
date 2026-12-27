@@ -255,3 +255,50 @@ test("retrying a comment reuses its request ID until delivery is confirmed", asy
   await expect(dialog.getByText("A second thought")).toBeVisible();
   expect(ids[2]).not.toBe(ids[0]);
 });
+
+async function openMuted(page: Page) {
+  await page.getByRole("button", { name: "More", exact: true }).tap();
+  await page.getByRole("button", { name: "Muted creators" }).tap();
+  return page.getByRole("dialog", { name: "Muted creators" });
+}
+
+test("muting hides a creator in both home feeds and preserves deliberate visits and follows", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await page.goto("/");
+  const mia = page.getByRole("article", { name: "Post by Mia Reyes" });
+  await mia.getByRole("button", { name: "Follow", exact: true }).tap();
+  await mia.getByRole("button", { name: "More options" }).tap();
+  await page.getByRole("button", { name: /Mute @miareyes/ }).tap();
+  await expect(page.getByRole("article", { name: "Post by Nia James" })).toBeInViewport({ ratio: .98 });
+  await page.reload();
+  await expect(page.getByRole("article", { name: "Post by Nia James" })).toBeVisible();
+  await page.getByRole("link", { name: "Following", exact: true }).tap();
+  await expect(page.getByText(/These posts are muted/)).toBeVisible();
+  await page.goto("/?post=orbit-1");
+  await expect(mia.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/?orbit=sunset");
+  await expect(mia).toBeVisible();
+  const dialog = await openMuted(page);
+  await dialog.getByRole("button", { name: "Unmute @miareyes" }).tap();
+  await expect(dialog.getByText("No muted creators")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close muted creators" }).tap();
+  await page.goto("/?tab=following");
+  await expect(mia).toBeVisible();
+  expect(state.socialRequests).toBe(0);
+});
+
+test("muting an account post is isolated from the guest list and makes no report", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await login(page, "/");
+  const trails = page.getByRole("article", { name: "Post by The Trails" });
+  await trails.getByRole("button", { name: "More options" }).tap();
+  await page.getByRole("button", { name: /Mute @trails/ }).tap();
+  await expect(page.getByRole("article", { name: "Post by Mia Reyes" })).toBeVisible();
+  const dialog = await openMuted(page);
+  await expect(dialog.getByRole("button", { name: "Unmute @trails" })).toBeVisible();
+  await dialog.getByRole("button", { name: "More on Orbit" }).tap();
+  await page.getByRole("button", { name: "Sign out" }).tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect((await openMuted(page)).getByText("No muted creators")).toBeVisible();
+  expect(state.reported).toBe("");
+});

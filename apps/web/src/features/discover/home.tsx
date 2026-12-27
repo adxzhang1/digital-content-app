@@ -69,10 +69,12 @@ function OrbitFeed({ id }: { id: string }) {
 
 function Timeline({ following, first, orbit }: { following: boolean; first: string | null; orbit?: Orbit }) {
   const { account } = useAuth();
-  const { posts, feed, waiting } = useFeed({ following, firstId: first, orbit });
+  const { posts, feed, waiting, hidden } = useFeed({ following, firstId: first, orbit });
   const [open, setOpen] = useState(false);
-  const [selected, select] = useState<string | null>(first);
-  const index = Math.max(0, posts.findIndex(post => post.postId === selected));
+  const [selected, select] = useState({ id: first, at: 0 });
+  const found = posts.findIndex(post => post.postId === selected.id);
+  // If muting removes the current post, keep the reader near their place.
+  const index = found >= 0 ? found : Math.max(0, Math.min(selected.at, posts.length - 1));
   const viewer = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetching, fetchNextPage, isError } = feed;
 
@@ -81,11 +83,11 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
   const previousOrder = useRef<string[]>([]);
   useLayoutEffect(() => {
     const element = viewer.current;
-    if (element && selected && previousOrder.current.indexOf(selected) !== index) {
+    if (element && previousOrder.current[index] !== posts[index]?.postId) {
       element.scrollTop = element.clientHeight * index;
     }
     previousOrder.current = posts.map(post => post.postId);
-  }, [posts, index, selected]);
+  }, [posts, index]);
 
   // Safari can resize the scrollport before finishing a swipe or updating
   // the snap target. Re-anchor to the active post before interpreting any
@@ -171,7 +173,7 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
             const el = event.currentTarget;
             if (anchorOnResize(el)) return;
             const next = Math.round(el.scrollTop / frameHeight.current);
-            if (posts[next] && next !== index) select(posts[next].postId);
+            if (posts[next] && next !== index) select({ id: posts[next].postId, at: next });
           }}>
             {posts.map((post, i) => (
               <div key={post.postId} className={styles.frame} inert={index !== i} aria-hidden={index !== i}>
@@ -184,9 +186,9 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
           <div className={styles.empty}>
             <UsersRound size={38} />
             <h1>{isError ? "Couldn’t load posts" : following ? "Your following feed" : "More to explore"}</h1>
-            <p>{isError ? "Check your connection, then try again." : hasNextPage ? "Load the next page to see more posts." : orbit ? "New posts by these creators will appear here." : "Follow creators to see their latest posts here."}</p>
+            <p>{isError ? "Check your connection, then try again." : hasNextPage ? "Load the next page to see more posts." : hidden ? "These posts are muted. Open More and choose Muted creators to bring them back." : orbit ? "New posts by these creators will appear here." : "Follow creators to see their latest posts here."}</p>
             {!isError && <Link href="/explore/">Explore creators</Link>}
-            {!account && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
+            {!account && following && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
           </div>
         )}
         {(isError || (hasNextPage && (remaining <= 1 || !feed.data?.pages.at(-1)?.posts.length))) && (

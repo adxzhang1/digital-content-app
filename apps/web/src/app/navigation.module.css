@@ -75,3 +75,19 @@
   .logo { font-size: 25px; }
   .tools { margin: 0; }
 }
+.muted > button, .person button {
+  display: flex; gap: 7px; align-items: center;
+  background: none; color: var(--accent); font-size: 14px; font-weight: 580; border: 0;
+  padding-block: 10px;
+}
+.muted p { font-size: 14px; color: var(--text-muted); line-height: 1.55; margin: 5px 0 16px; }
+.muted [role=alert] { color: var(--danger); }
+.person {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  border-top: 1px solid var(--border); padding-block: 10px;
+}
+.person span { font-weight: 550; font-size: 14px; overflow-wrap: anywhere; }
+.person button { background: var(--button-muted); padding-inline: 14px; border-radius: 30px; }
+.none { padding: 30px 14px 8px; text-align: center; border-top: 1px solid var(--border); }
+.none svg { color: var(--accent); }
+.none strong { display: block; margin-top: 10px; font: 550 23px var(--font-display); letter-spacing: -.035em; }

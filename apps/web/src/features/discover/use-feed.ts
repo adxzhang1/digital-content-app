@@ -5,6 +5,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAuth, isAuthSessionLoading } from "@/features/auth/auth-provider";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import { useMutedCreators } from "@/features/social/muted-creators";
 import { useEditorial } from "@/features/social/editorial";
 import type { Orbit } from "@/features/orbits/orbit-api";
 import { orderedFeed, originals, type FeedPost } from "./catalog";
@@ -31,6 +32,7 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
   const { following = false, firstId, grid, orbit } = options;
   const { session, account } = useAuth();
   const local = useEditorial(account?.userId);
+  const { muted } = useMutedCreators(account?.userId);
   const waiting = isAuthSessionLoading(session);
   const live = orbit ? !!account && orbit.profileIds.some(id => !id.startsWith("orbit-")) : !following || !!account;
   const feed = useInfiniteQuery({
@@ -42,7 +44,7 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
       page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
     staleTime: 30_000,
   });
-  const posts = useMemo(() => {
+  const ordered = useMemo(() => {
     const extras = orbit
       ? originals.filter(post => orbit.profileIds.includes(post.profileId))
       : following ? originals.filter(item => local.collection[item.profileId]?.saved) : originals;
@@ -54,5 +56,11 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
     // started reading. Pinned share links still open immediately.
     return orderedFeed(live, !grid && feed.hasNextPage ? extras.filter(p => p.postId === firstId) : extras, firstId);
   }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, grid, local.collection, orbit]);
-  return { feed, posts, waiting: waiting || feed.isLoading };
+  // Spotlight and Following are recommendations. An explicit link or
+  // hand-picked collection can still open a muted creator's work.
+  const posts = useMemo(() => {
+    if (grid || orbit || !muted.size) return ordered;
+    return ordered.filter(post => post.postId === firstId || !muted.has(post.profileId));
+  }, [ordered, muted, firstId, grid, orbit]);
+  return { feed, posts, hidden: posts.length < ordered.length, waiting: waiting || feed.isLoading };
 }

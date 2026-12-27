@@ -5,11 +5,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Bell, Bookmark, CircleUserRound, Compass, Feather, House, Orbit,
-  Menu, type LucideIcon,
+  CircleHelp, Crown, LayoutDashboard, LogIn, LogOut, Menu, VolumeX, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { signOutCurrentUser } from "@/lib/auth-client";
+import { MutedCreators } from "./muted-creators";
 import { Modal } from "./modal";
 import styles from "./navigation.module.css";
 
@@ -35,15 +36,22 @@ function More({ close }: { close: () => void }) {
   const { account, firebaseUser } = useAuth();
   const router = useRouter();
   const [error, setError] = useState(false);
+  const [managing, manage] = useState(false);
+  if (managing) return (
+    <Modal onClose={close} title="Muted creators">
+      <MutedCreators back={() => manage(false)} />
+    </Modal>
+  );
   return (
     <Modal onClose={close} title="More on Orbit">
       <div className={styles.more}>
         <Link onClick={close} href="/activity/"><Bell size={20}/> Activity</Link>
         <Link onClick={close} href="/orbits/"><Orbit size={20}/> My orbits</Link>
-        <Link onClick={close} href="/me/">Creator Studio</Link>
-        <Link onClick={close} href="/me/subscriptions/">Following &amp; memberships</Link>
-        {account && <a href={`/profiles/${account.username}/`}>My public profile</a>}
-        <Link onClick={close} href="/about/">About Orbit &amp; community guidelines</Link>
+        <Link onClick={close} href="/me/"><LayoutDashboard size={20} /> Creator Studio</Link>
+        <Link onClick={close} href="/me/subscriptions/"><Crown size={20} /> Following &amp; memberships</Link>
+        {account && <a href={`/profiles/${account.username}/`}><CircleUserRound size={20} /> My public profile</a>}
+        <button type="button" onClick={() => manage(true)}><VolumeX size={20} /> Muted creators</button>
+        <Link onClick={close} href="/about/"><CircleHelp size={20} /> About Orbit &amp; community guidelines</Link>
         {firebaseUser ? (
           <button type="button" onClick={async () => {
             try {
@@ -52,8 +60,8 @@ function More({ close }: { close: () => void }) {
             } catch {
               setError(true);
             }
-          }}>Sign out</button>
-        ) : <Link onClick={close} href="/auth/">Sign in</Link>}
+          }}><LogOut size={20} /> Sign out</button>
+        ) : <Link onClick={close} href="/auth/"><LogIn size={20} /> Sign in</Link>}
         {error && <p role="alert">Couldn’t sign out. Check your connection.</p>}
       </div>
     </Modal>

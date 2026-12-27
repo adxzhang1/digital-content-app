@@ -125,6 +125,13 @@ export default function About() {
               one. Clearing site data removes drafts, guest orbits and Orbit
               Originals activity.
             </p>
+            <p>
+              Choose <strong>Mute</strong> in a post’s three-dot menu to hide
+              that creator from Spotlight and Following on this device. You
+              can still open their work directly. Muting keeps your current
+              follows and memberships. Open <strong>More</strong> and choose
+              <strong> Muted creators</strong> to undo it.
+            </p>
             <h3>Removing a post</h3>
             <p>
               Deleting a post in Creator Studio hides it from your profile and
