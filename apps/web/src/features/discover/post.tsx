@@ -96,10 +96,10 @@ export function Post({ item, active, next, step }: {
   const detail = useQuery({
     ...activePostRefreshOptions,
     ...detailOptions(item.profile.username, item.postId, account?.userId),
-    enabled: !editorial && active && !item.locked,
+    enabled: !editorial && active && (!item.locked || item.checkFollowerAccess === true),
     initialData: !editorial && !item.locked && delay !== false && delay > 0 ? item : undefined,
   });
-  const post = !editorial && !item.locked && detail.data
+  const post = !editorial && !item.locked && detail.data && !detail.data.checkFollowerAccess
     ? { ...item, ...detail.data }
     : item;
   // A cached page can outlive the CDN signatures in it. Never preload
@@ -123,7 +123,7 @@ export function Post({ item, active, next, step }: {
   return (
     <article className={styles.post} aria-label={"Post by " + item.profile.displayName}>
       <div className={styles.card}>
-        {post.locked ? <Locked post={post} /> : awaitingMedia ? (
+        {post.locked && !post.checkFollowerAccess ? <Locked post={post} /> : awaitingMedia || post.checkFollowerAccess ? (
           active && detail.isError && !detail.isFetching ? (
             <button type="button" className={mediaStyles.videoError} onClick={() => void detail.refetch()}>
               Retry loading media

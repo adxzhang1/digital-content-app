@@ -16,6 +16,9 @@ async function createFixture(page: Page, baseURL: string) {
     deleted: false,
     staleFeed: false,
     adjacent: false,
+    mixed: false,
+    member: true,
+    followerChecks: 0,
     expires: Math.floor(Date.now() / 1000) + 3600,
     listReads: 0,
     detailReads: 0,
@@ -31,13 +34,14 @@ async function createFixture(page: Page, baseURL: string) {
     }
     const send = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
     if (request.method() === "OPTIONS") return send({});
-    const locked = !viewerState.follows || !request.headers().authorization;
+    const locked = !(viewerState.mixed ? viewerState.member : viewerState.follows) || !request.headers().authorization;
     const media = {
       mediaId: "limited", position: 0, type: "IMAGE",
       url: origin + "/editorial/01.webp?private-preview=1&Expires=" + viewerState.expires,
     };
     const summary = {
-      profileId: "creator", postId: "invitation", visibility: "FOLLOWERS", createdAt: "2026-07-03T16:42:00Z",
+      profileId: "creator", postId: "invitation", visibility: viewerState.mixed ? "MEMBERS" : "FOLLOWERS",
+      createdAt: "2026-07-03T16:42:00Z",
       status: "READY", caption: locked ? "" : caption, likeCount: 8,
       mediaCount: 1, locked, thumbnail: locked ? null : media,
     };
@@ -69,7 +73,13 @@ async function createFixture(page: Page, baseURL: string) {
         return send({ posts: [
           { ...detail, profile },
           ...(viewerState.adjacent ? [{ ...detail, profile, postId: "neighbor" }] : []),
+          ...(viewerState.mixed ? [{ ...detail, profile, postId: "crew", visibility: "FOLLOWERS" }] : []),
         ] });
+      case "/profiles/mira/posts/crew":
+        viewerState.followerChecks++;
+        return viewerState.follows ? send({ post: {
+          ...detail, visibility: "FOLLOWERS", postId: "crew", caption: "Independent follow", media: [media], locked: false,
+        } }) : send({ code: "POST_LOCKED", profileId: profile.profileId, visibility: "FOLLOWERS" }, 403);
       case "/profiles/mira/posts/invitation":
       case "/public/profiles/mira/posts/invitation":
         viewerState.detailReads++;
@@ -148,6 +158,38 @@ test("sign-out and browser Back use the public view for the same creator", async
   await expect(privateImage(page)).toHaveCount(0);
   await expect(page.getByText(caption)).toHaveCount(0);
 });
+
+for (const follows of [true, false]) {
+  test(`member expiry hides follower previews until selected, independent follow ${follows}`, async ({ page, baseURL }) => {
+    const fixture = await createFixture(page, baseURL!);
+    await page.clock.install();
+    fixture.expires = Math.floor(Date.now() / 1000) + 95;
+    fixture.mixed = true;
+    fixture.follows = follows;
+    await login(page, "/");
+    await expect(privateImage(page)).toHaveCount(2);
+    fixture.member = false;
+    fixture.expires += 3600;
+    await page.clock.fastForward(40_000);
+    const card = page.getByRole("article");
+    await expect(card.getByRole("heading", { name: "Members only" })).toBeVisible();
+    await expect(privateImage(page)).toHaveCount(0);
+    await expect(page.getByText(caption)).toHaveCount(0);
+    await page.clock.fastForward(120_000);
+    expect(fixture.followerChecks).toBe(0);
+    await page.getByRole("button", { name: "Next post" }).click();
+    if (follows) {
+      await expect(card).toContainText("Independent follow");
+      await expect(privateImage(page)).toHaveCount(1);
+    } else {
+      await expect(card.getByRole("heading", { name: "Followers only" })).toBeVisible();
+      await expect(privateImage(page)).toHaveCount(0);
+    }
+    await page.clock.fastForward(120_000);
+    expect(fixture.followerChecks).toBe(1);
+    expect(fixture.detailReads).toBe(1);
+  });
+}
 
 for (const denied of [401, 403]) {
   test(`a ${denied} renewal drops the private feed and neighbors until a successful retry`, async ({ page, baseURL }) => {

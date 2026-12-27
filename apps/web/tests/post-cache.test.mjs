@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient, QueryObserver, isCancelledError } from "@tanstack/react-query";
 import {
-  denyViewerPosts, PostAccessDenied, postDetailQueryKey, postsPageKey, revokePostAccess,
+  denyViewerPosts, PostAccessDenied, postDetailQueryKey, postsPageKey, restoreFollowerPost, revokePostAccess,
 } from "../src/features/profile/post-cache.ts";
 import { postHeadline } from "../src/features/profile/profile-data.ts";
 
@@ -86,6 +86,52 @@ test("unfollow redacts only the viewer’s affected account, creator and audienc
   assert.deepEqual(client.getQueryData(["social", "bob", "saved"]), { pages: [] });
   assert.deepEqual(client.getQueryData(feedKey("bob")), data);
   assert.deepEqual(client.getQueryData(detailKey("bob")), post);
+});
+
+test("a membership lock redacts both grants until an independent follow is confirmed", () => {
+  const client = new QueryClient();
+  const members = { ...post, postId: "paid", visibility: "MEMBERS" };
+  const free = { ...post, postId: "public", visibility: "PUBLIC" };
+  const other = { ...post, postId: "unrelated", profileId: "elsewhere" };
+  const key = feedKey("alice");
+  const grid = postsPageKey("mira", "alice");
+  client.setQueryData(key, pages([members, post, free, other]));
+  client.setQueryData(grid, pages([{ ...post, thumbnail: post.media[0] }]));
+  client.setQueryData(detailKey("alice"), post);
+  revokePostAccess(client, "mira", "alice", {
+    kind: "locked", profileId: "creator", postId: "paid", visibility: "MEMBERS", publicPreview: "Paid",
+  });
+  const records = () => client.getQueryData(key).pages[0].posts;
+  const [locked, provisional, ...others] = records();
+  assert.equal(locked.publicPreview, "Paid");
+  assert.equal(locked.visibility, "MEMBERS");
+  assert.equal(locked.locked, true);
+  assert.equal(provisional.visibility, "FOLLOWERS");
+  assert.equal(provisional.checkFollowerAccess, true);
+  assert.equal(provisional.caption, "");
+  assert.deepEqual(provisional.media, []);
+  assert.deepEqual(others, [free, other]);
+  assert.equal(client.getQueryData(grid).pages[0].posts[0].thumbnail, null);
+  assert.equal(client.getQueryData(detailKey("alice")).locked, true);
+  assert.equal(client.getQueryState(detailKey("alice")).isInvalidated, true);
+  restoreFollowerPost(client, "mira", "alice", { ...post, caption: "New", media: [{ url: "renewed" }] });
+  assert.equal(records()[1].caption, "New");
+  assert.deepEqual(records()[1].media, [{ url: "renewed" }]);
+  assert.equal(records()[1].locked, false);
+  assert.deepEqual(records()[0], locked);
+});
+
+test("a followers lock rules out paid access and cannot be reversed by a late follower response", () => {
+  const client = new QueryClient();
+  const key = feedKey("alice");
+  client.setQueryData(key, pages([post, { ...post, postId: "paid", visibility: "MEMBERS" }]));
+  revokePostAccess(client, "mira", "alice", {
+    kind: "locked", profileId: "creator", postId: post.postId, visibility: "FOLLOWERS",
+  });
+  restoreFollowerPost(client, "mira", "alice", post);
+  const rows = client.getQueryData(key).pages[0].posts;
+  assert.deepEqual(rows.map(row => row.visibility), ["FOLLOWERS", "MEMBERS"]);
+  assert.ok(rows.every(row => row.locked && !row.checkFollowerAccess && !row.caption && !row.media.length));
 });
 
 test("an in-flight profile refresh cannot revive a rejected thumbnail", async () => {

@@ -52,12 +52,13 @@ export function PostFeedViewer({
   const activePost = posts[activeIndex];
   const activePostDetailQuery = useQuery({
     ...activePostRefreshOptions,
-    enabled: Boolean(activePost && !activePost.locked),
+    enabled: Boolean(activePost && (!activePost.locked || activePost.checkFollowerAccess)),
     ...(activePost
       ? detailOptions(activePost.username, activePost.postId, userId)
       : { queryKey: postDetailQueryRoot, queryFn: skipToken }),
   });
-  const activePostDetail = activePost?.locked || activePostDetailQuery.isError ? null : activePostDetailQuery.data;
+  const activePostDetail = activePost?.locked || activePostDetailQuery.data?.checkFollowerAccess ||
+    activePostDetailQuery.isError ? null : activePostDetailQuery.data;
 
   const prefetchedAt = useRef<string | undefined>(undefined);
   useEffect(() => {

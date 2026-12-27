@@ -8,6 +8,7 @@ import { postHeadline, type ProfilePostDetail, type ProfilePostSummary } from "@
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
 import { PostMedia } from "./post-media";
+import { MediaLoading } from "./post-media-image-layer";
 import styles from "./post-feed.module.css";
 
 export type DeleteMode = "soft" | "force";
@@ -127,7 +128,7 @@ export const PostFeedItem = memo(function PostFeedItem({
             <p role="alert">Couldn’t load this post.</p>
             <button type="button" onClick={retry}>Try again</button>
           </div>
-        ) : post.locked ? (
+        ) : post.checkFollowerAccess ? <MediaLoading /> : post.locked ? (
           isActive && <LockedPost post={post} username={username} />
         ) : (
           <PostMedia

@@ -4,7 +4,7 @@ import { publicConfig } from "@/lib/config";
 import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscription-api";
 import { fetchFreshMedia } from "./media-refresh";
 import { checkPostAccess, withPostAccess } from "./post-access";
-import { postDetailQueryKey, revokePostAccess, type PostsPage } from "./post-cache";
+import { postDetailQueryKey, restoreFollowerPost, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 export {
@@ -87,6 +87,8 @@ export function detailOptions(username: string, postId: string, userId?: string)
           } else if (userId && post.visibility === "MEMBERS") {
             void client.invalidateQueries({ queryKey: ["billing", "offer", userId, post.profileId] });
           }
+        } else if (userId && !signal.aborted && post.visibility === "FOLLOWERS") {
+          restoreFollowerPost(client, username, userId, post);
         }
         return post;
       } catch (error) {

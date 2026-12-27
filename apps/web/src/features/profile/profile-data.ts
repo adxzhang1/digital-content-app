@@ -57,6 +57,8 @@ export type ProfilePostSummary = {
   commentCount?: number;
   visibility?: PostVisibility;
   locked?: boolean;
+  // Local redaction after losing a paid grant. A separate follow may still apply.
+  checkFollowerAccess?: boolean;
 };
 
 export type ProfilePostDetail = Omit<ProfilePostSummary, "thumbnail"> & {
