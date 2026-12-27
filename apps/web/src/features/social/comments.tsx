@@ -2,6 +2,7 @@ import { skipToken, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQ
 import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import { useEditorial } from "./editorial";
 import { ReportContent, type CommentTarget } from "./post-options";
 import { commentsKey, socialApi, SocialRequestError, type Comment } from "./social-api";
@@ -112,7 +113,7 @@ export function Comments({ postId, userId, report, onReport }: {
         )}
         {comments.map(item => (
           <article className={styles.comment} key={item.commentId}>
-            <div className={styles.initial} aria-hidden>{item.displayName.slice(0, 1)}</div>
+            <div className={styles.initial} aria-hidden>{avatarInitial(item.displayName, item.username)}</div>
             <div>
               {item.username ? (
                 <a href={"/profiles/" + encodeURIComponent(item.username) + "/"}>@{item.username}</a>

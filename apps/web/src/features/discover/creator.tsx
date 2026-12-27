@@ -4,6 +4,7 @@ import Image from "next/image";
 import { Check, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import { observeThumbnail } from "@/features/profile/observe-thumbnail";
 import { useEditorial } from "@/features/social/editorial";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
@@ -16,7 +17,7 @@ export function Avatar({ creator, size = 44 }: { creator: Creator; size?: number
     <span className={styles.avatar} style={{ width: size, height: size }} aria-hidden>
       {creator.image?.url && !failed
         ? <Image alt="" src={creator.image.url} width={size} height={size} onError={() => setFailed(true)} />
-        : creator.displayName.slice(0, 1).toUpperCase()}
+        : avatarInitial(creator.displayName, creator.username)}
     </span>
   );
 }

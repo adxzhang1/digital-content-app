@@ -15,6 +15,7 @@ import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
 import { signInLink } from "@/features/auth/flow";
 import { CreatorBilling } from "@/features/billing/membership";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import { getProfile, type Profile, profileQueryKey } from "@/features/profile/profile-api";
 import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts";
 import { AccountSettings } from "./account-settings";
@@ -169,7 +170,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
             onClick={() => setPanel("photo")}>
             {profile?.image?.url
               ? <Image src={profile.image.url} width={82} height={82} alt="" />
-              : Array.from(displayName)[0]?.toUpperCase()}
+              : avatarInitial(displayName, username)}
             <span><Camera size={15} /></span>
           </button>
           <div className={styles.details}>

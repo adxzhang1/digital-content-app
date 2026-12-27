@@ -7,6 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { useAuth } from "@/features/auth/auth-provider";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import type { Profile } from "@/features/profile/profile-data";
 import { ProfileSubscriptionButton } from "./profile-subscription-button";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "./subscription-api";
@@ -25,7 +26,7 @@ function Avatar({ profile }: { profile: Profile }) {
           unoptimized
           onError={() => setFailed(true)}
         />
-      ) : Array.from(profile.displayName || profile.username)[0]?.toUpperCase()}
+      ) : avatarInitial(profile.displayName, profile.username)}
     </span>
   );
 }

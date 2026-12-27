@@ -6,6 +6,7 @@ import { Crown, Link2, Orbit as Planet, PencilLine } from "lucide-react";
 import { CopyLink } from "@/app/copy-link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import type { Profile, ProfilePostSummary } from "@/features/profile/profile-data";
 import { monthlyPrice } from "@/features/billing/billing";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
@@ -29,7 +30,7 @@ export function ProfileHeader({ profile, memberPost }: {
           {image?.url ? (
             <Image alt="" src={image.url} width={180} height={180} unoptimized />
           ) : (
-            <span>{displayName[0]?.toUpperCase() || username[0].toUpperCase()}</span>
+            <span>{avatarInitial(displayName, username)}</span>
           )}
         </div>
         <svg viewBox="0 0 58 58" fill="currentColor">
