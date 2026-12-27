@@ -3,6 +3,7 @@ import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscription-api";
 import { fetchFreshMedia } from "./media-refresh";
+import { checkPostAccess, withPostAccess } from "./post-access";
 import { postDetailQueryKey, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
@@ -37,6 +38,7 @@ export async function fetchProfilePostsPage(
 ): Promise<PostsPage> {
   const suffix = cursor ? `?${new URLSearchParams({ cursor })}` : "";
   const response = await requestPosts(username, suffix, authenticated, signal);
+  checkPostAccess(response);
   const data = await response.json() as PostsPage & { message?: string };
   if (!response.ok || !Array.isArray(data.posts)) {
     throw new Error(data.message ?? "Could not load posts.");
@@ -52,6 +54,7 @@ export async function fetchProfilePosts(username: string) {
 export async function fetchThumbnails(username: string, ids: string[], authenticated: boolean) {
   const params = new URLSearchParams({ thumbnailIds: ids.join(",") });
   const response = await requestPosts(username, `?${params}`, authenticated);
+  checkPostAccess(response);
   if (!response.ok) throw new Error("Could not renew previews.");
 
   const { thumbnails } = await response.json() as {
@@ -71,7 +74,8 @@ export function detailOptions(username: string, postId: string, userId?: string)
     queryKey: [...postDetailQueryKey(username, postId), userId ?? null],
     queryFn: async ({ client, signal }: QueryFunctionContext) => {
       try {
-        const post = await fetchFreshMedia(() => loadPostDetail(username, postId, Boolean(userId), signal));
+        const post = await withPostAccess(client, userId, signal, () =>
+          fetchFreshMedia(() => loadPostDetail(username, postId, Boolean(userId), signal)));
         if (post.locked && !signal.aborted) {
           revokePostAccess(client, username, userId, {
             kind: "locked", postId, profileId: post.profileId, visibility: post.visibility,
@@ -107,7 +111,7 @@ async function loadPostDetail(
 ): Promise<ProfilePostDetail> {
   const response = await requestPosts(username, `/${encodeURIComponent(postId)}`, authenticated, signal);
   if (response.status === 404) throw new PostUnavailable("This post is unavailable.");
-  const data = await response.json() as {
+  const data = await response.json().catch(() => null) as {
     post?: ProfilePostDetail;
     code?: string;
     message?: string;
@@ -115,8 +119,8 @@ async function loadPostDetail(
     publicPreview?: string;
     membershipPlan?: ProfilePostDetail["membershipPlan"];
     profileId?: string;
-  };
-  if (response.status === 403 && data.code === "POST_LOCKED" && data.profileId) {
+  } | null;
+  if (response.status === 403 && data?.code === "POST_LOCKED" && data.profileId) {
     // Returning a redacted value also replaces any previously cached media
     // when a viewer loses access while this post is open.
     return {
@@ -135,7 +139,8 @@ async function loadPostDetail(
       likeCount: 0,
     };
   }
-  if (!response.ok || !data.post) throw new Error("Could not load this post.");
+  checkPostAccess(response);
+  if (!response.ok || !data?.post) throw new Error("Could not load this post.");
 
   return data.post;
 }

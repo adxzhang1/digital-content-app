@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
 import { detailOptions } from "@/features/profile/profile-post-api";
+import { PostAccessDenied } from "@/features/profile/post-cache";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import {
   PostFeedViewer,
@@ -32,12 +33,13 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
     [query.data, username],
   );
   const listed = posts.some(post => post.postId === initialPostId);
+  const denied = query.error instanceof PostAccessDenied;
 
   // A shared URL may name a post older than the first page. Resolve that
   // single post directly rather than reading the creator's entire archive.
   const direct = useQuery({
     ...detailOptions(username, initialPostId, account?.userId),
-    enabled: !listed && !query.isPending,
+    enabled: !denied && !listed && !query.isPending,
   });
   const directPosts = useMemo<PostFeedPost[]>(() => direct.data
     ? [{ ...direct.data, username, thumbnail: null }]
@@ -63,13 +65,13 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
     return () => window.removeEventListener("keydown", onKey);
   }, [closeFeed]);
 
-  if (query.isPending || (!listed && direct.isPending)) return <ProfileLoading />;
+  if (query.isPending || (!denied && !listed && direct.isPending)) return <ProfileLoading />;
 
-  if (!listed && (!direct.data || direct.isError)) {
+  if (denied || (!listed && (!direct.data || direct.isError))) {
     return (
       <main className={styles.unavailable}>
-        <p role="alert">{direct.error?.message ?? "This post is unavailable."}</p>
-        <button onClick={() => void direct.refetch()}>Try again</button>
+        <p role="alert">{(denied ? query.error : direct.error)?.message ?? "This post is unavailable."}</p>
+        <button onClick={() => void (denied ? query : direct).refetch()}>Try again</button>
         <button onClick={closeFeed}>View profile</button>
       </main>
     );

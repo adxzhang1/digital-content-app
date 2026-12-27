@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { QueryClient } from "@tanstack/react-query";
-import { postDetailQueryKey, postsPageKey, revokePostAccess } from "../src/features/profile/post-cache.ts";
+import { QueryClient, QueryObserver, isCancelledError } from "@tanstack/react-query";
+import {
+  denyViewerPosts, PostAccessDenied, postDetailQueryKey, postsPageKey, revokePostAccess,
+} from "../src/features/profile/post-cache.ts";
 import { postHeadline } from "../src/features/profile/profile-data.ts";
 
 const post = {
@@ -11,6 +13,37 @@ const post = {
 const pages = posts => ({ pages: [{ posts }], pageParams: [undefined] });
 const feedKey = userId => ["feed", userId, false, "1", "revision"];
 const detailKey = userId => [...postDetailQueryKey("mira", post.postId), userId];
+
+test("a denied session drops its own private posts and cancels stale reads without replaying them", async () => {
+  const client = new QueryClient();
+  const activeKey = feedKey("alice");
+  for (const viewer of ["alice", "bob", null]) {
+    client.setQueryData(feedKey(viewer), pages([post]));
+    client.setQueryData(postsPageKey("mira", viewer), pages([post]));
+    client.setQueryData(detailKey(viewer), post);
+  }
+  const observer = new QueryObserver(client, { queryKey: activeKey, staleTime: Infinity });
+  const stop = observer.subscribe(() => {});
+  let resolve, calls = 0;
+  const read = client.fetchQuery({
+    queryKey: activeKey,
+    queryFn: () => new Promise(finish => { calls++; resolve = finish; }),
+  });
+  denyViewerPosts(client, "alice", new PostAccessDenied());
+  resolve(pages([post]));
+  await assert.rejects(read, isCancelledError);
+  assert.equal(calls, 1);
+  assert.ok(observer.getCurrentResult().error instanceof PostAccessDenied);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  assert.equal(client.getQueryData(postsPageKey("mira", "alice")), undefined);
+  assert.equal(client.getQueryData(detailKey("alice")), undefined);
+  for (const viewer of ["bob", null]) {
+    assert.deepEqual(client.getQueryData(feedKey(viewer)), pages([post]));
+    assert.deepEqual(client.getQueryData(postsPageKey("mira", viewer)), pages([post]));
+    assert.deepEqual(client.getQueryData(detailKey(viewer)), post);
+  }
+  stop();
+});
 
 test("locked headlines only use an explicit public preview, including on access loss", () => {
   const privatePost = { ...post, publicPreview: "A screen-printing tutorial" };

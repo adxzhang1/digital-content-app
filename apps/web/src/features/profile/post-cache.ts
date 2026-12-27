@@ -26,6 +26,32 @@ export const postsPageKey = (username: string, userId?: string) => [
   userId ?? null,
 ];
 
+export class PostAccessDenied extends Error {
+  constructor() {
+    super("Couldn’t verify your access to posts. Try again or sign in again.");
+  }
+}
+
+// A rejected session affects every previously authorized creator. Keep
+// mounted lists in an empty, retryable error state. Invalidation alone would
+// display stale media, and resetting active queries would immediately retry.
+export function denyViewerPosts(client: QueryClient, userId: string, error: PostAccessDenied) {
+  for (const query of client.getQueryCache().getAll()) {
+    const [root, key, , viewer] = query.queryKey;
+    if (!(root === "feed" && key === userId) &&
+        !((root === "profile-posts" || root === "post-detail") && viewer === userId)) continue;
+    if (!query.getObserversCount()) {
+      client.getQueryCache().remove(query);
+      continue;
+    }
+    void query.cancel({ silent: true });
+    query.setState({
+      data: undefined, dataUpdatedAt: 0, status: "error", error, errorUpdatedAt: Date.now(),
+      fetchStatus: "idle", fetchMeta: null,
+    });
+  }
+}
+
 type Post = ProfilePostSummary | ProfilePostDetail;
 type Timeline = InfiniteData<{ posts: Post[] }>;
 type Revocation =

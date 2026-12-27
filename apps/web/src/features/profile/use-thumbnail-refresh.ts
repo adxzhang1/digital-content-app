@@ -1,17 +1,23 @@
 import { useMemo } from "react";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
+import { firebaseAuth } from "@/lib/firebase";
 import { createThumbnailBatch, replaceThumbnails } from "./thumbnail-batch";
+import { withPostAccess } from "./post-access";
 import { fetchThumbnails, postsPageKey, type PostsPage } from "./profile-post-api";
 
 export function useThumbnailRefresh(username: string) {
   const client = useQueryClient();
-  const userId = useAuth().account?.userId;
+  const { account, firebaseUser } = useAuth();
+  const userId = account?.userId;
 
   return useMemo(() => {
     const key = postsPageKey(username, userId);
     return createThumbnailBatch(async (ids) => {
-      const urls = await fetchThumbnails(username, ids, Boolean(userId));
+      if (userId && firebaseAuth.currentUser !== firebaseUser) return new Map();
+      const urls = await withPostAccess(client, userId, undefined, () =>
+        fetchThumbnails(username, ids, Boolean(userId)));
+      if (userId && firebaseAuth.currentUser !== firebaseUser) return new Map();
       if (urls.size) {
         client.setQueryData<InfiniteData<PostsPage>>(key, (data) => data && ({
           ...data,
@@ -23,5 +29,5 @@ export function useThumbnailRefresh(username: string) {
       }
       return urls;
     });
-  }, [client, username, userId]);
+  }, [client, username, userId, firebaseUser]);
 }

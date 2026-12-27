@@ -5,6 +5,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAuth, isAuthSessionLoading } from "@/features/auth/auth-provider";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import { checkPostAccess, withPostAccess } from "@/features/profile/post-access";
 import { useMutedCreators } from "@/features/social/muted-creators";
 import { useEditorial } from "@/features/social/editorial";
 import type { Orbit } from "@/features/orbits/orbit-api";
@@ -23,6 +24,7 @@ async function fetchPage(following: boolean, signedIn: boolean, cursor: string, 
     cache: signedIn ? "no-store" : "default",
     headers: signedIn ? { authorization: "Bearer " + await getCurrentIdToken() } : undefined,
   });
+  checkPostAccess(response);
   if (!response.ok) throw new Error("Couldn’t load new posts.");
   const page: FeedPage = await response.json();
   if (!Array.isArray(page.posts)) throw new Error("Unexpected feed data.");
@@ -40,7 +42,8 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
     queryKey: ["feed", account?.userId ?? null, following, orbit?.orbitId, orbit?.revision],
     enabled: !waiting && live,
     initialPageParam: "",
-    queryFn: ({ pageParam, signal }) => fetchPage(following, !!account, pageParam, signal, orbit?.orbitId),
+    queryFn: ({ pageParam, signal, client }) => withPostAccess(client, account?.userId, signal, () =>
+      fetchPage(following, !!account, pageParam, signal, orbit?.orbitId)),
     getNextPageParam: (page, pages, _cursor, previous) => nextFeedCursor(page, pages, previous),
     staleTime: 30_000,
   });

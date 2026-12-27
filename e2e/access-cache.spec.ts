@@ -12,6 +12,7 @@ async function createFixture(page: Page, baseURL: string) {
   const viewerState = {
     follows: true,
     failReload: false,
+    denied: 0,
     deleted: false,
     staleFeed: false,
     adjacent: false,
@@ -58,6 +59,7 @@ async function createFixture(page: Page, baseURL: string) {
       case "/profiles/mira/posts":
       case "/public/profiles/mira/posts":
         viewerState.listReads++;
+        if (viewerState.denied) return send({}, viewerState.denied);
         return viewerState.failReload ? send({}, 503) : send({ posts: [summary] });
       case "/discover":
       case "/feed":
@@ -71,6 +73,7 @@ async function createFixture(page: Page, baseURL: string) {
       case "/profiles/mira/posts/invitation":
       case "/public/profiles/mira/posts/invitation":
         viewerState.detailReads++;
+        if (viewerState.denied) return send({}, viewerState.denied);
         if (viewerState.failReload) return send({}, 503);
         if (viewerState.deleted) return send({}, 404);
         return locked
@@ -144,6 +147,45 @@ test("sign-out and browser Back use the public view for the same creator", async
   await expect(page.getByText("Followers only")).toBeVisible();
   await expect(privateImage(page)).toHaveCount(0);
   await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+for (const denied of [401, 403]) {
+  test(`a ${denied} renewal drops the private feed and neighbors until a successful retry`, async ({ page, baseURL }) => {
+    const fixture = await createFixture(page, baseURL!);
+    await page.clock.install();
+    fixture.expires = Math.floor(Date.now() / 1000) + 95;
+    fixture.adjacent = true;
+    await login(page, "/");
+    await expect(privateImage(page)).toHaveCount(2);
+    fixture.denied = denied;
+    await page.clock.fastForward(40_000);
+    const retry = page.getByRole("button", { name: "Retry live feed" });
+    await expect(retry).toBeVisible();
+    await expect(privateImage(page)).toHaveCount(0);
+    await expect(page.getByText(caption)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "@tester" })).toBeVisible();
+    await page.clock.fastForward(180_000);
+    expect(fixture.detailReads).toBe(1);
+
+    fixture.denied = 0;
+    fixture.expires += 3600;
+    await retry.click();
+    await expect(privateImage(page)).toHaveCount(2);
+    await expect(retry).toHaveCount(0);
+  });
+}
+
+test("a denied permalink stops before fetching details and can be checked again", async ({ page, baseURL }) => {
+  const fixture = await createFixture(page, baseURL!);
+  fixture.denied = 403;
+  await login(page, "/profiles/mira/posts/invitation/");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("verify your access");
+  await expect(privateImage(page)).toHaveCount(0);
+  expect(fixture.listReads).toBe(1);
+  expect(fixture.detailReads).toBe(0);
+  fixture.denied = 0;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(privateImage(page).first()).toBeVisible();
 });
 
 test("Studio checks insights again across a second tab's sign-out and sign-in", async ({ page, context, baseURL }) => {

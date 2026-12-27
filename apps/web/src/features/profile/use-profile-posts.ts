@@ -3,6 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { fetchProfilePostsPage, postsPageKey } from "./profile-post-api";
+import { withPostAccess } from "./post-access";
 
 export function useProfilePosts(username: string, enabled: boolean) {
   const { account, session } = useAuth();
@@ -10,8 +11,8 @@ export function useProfilePosts(username: string, enabled: boolean) {
     enabled: enabled && !isAuthSessionLoading(session),
     queryKey: postsPageKey(username, account?.userId),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) =>
-      fetchProfilePostsPage(username, Boolean(account), pageParam, signal),
+    queryFn: ({ pageParam, signal, client }) => withPostAccess(client, account?.userId, signal, () =>
+      fetchProfilePostsPage(username, Boolean(account), pageParam, signal)),
     getNextPageParam: (page, _pages, _cursor, previous) =>
       page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
   });
