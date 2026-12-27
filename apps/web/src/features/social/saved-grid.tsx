@@ -5,11 +5,12 @@ import { ArrowRight, Bookmark, ImageOff, LayoutGrid, List } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
+import { isAuthSessionLoading, useAuth, type AuthSessionState } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { firebaseAuth } from "@/lib/firebase";
 import { postLink, useEditorial } from "./editorial";
 import { GuestOriginals, type OriginalRef } from "./guest-originals";
-import { isSavedKey, savedKey, socialApi, type SavedPage, type SavedPost } from "./social-api";
+import { isSavedKey, savedKey, socialApi, SocialRequestError, type SavedPage, type SavedPost } from "./social-api";
 import styles from "./saved-grid.module.css";
 
 type Sample = OriginalRef & {
@@ -50,29 +51,70 @@ function EmptyLibrary({ samples }: { samples: readonly Sample[] }) {
 }
 
 export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
-  const { account, session } = useAuth();
+  const { session } = useAuth();
+  if (isAuthSessionLoading(session)) return <p role="status" className={styles.hint}>Loading saved posts…</p>;
+  const owner = session.status === "ready" ? session : undefined;
+  return <Library key={owner?.account.userId ?? "guest"} owner={owner} samples={samples} />;
+}
+
+function Library({ owner, samples }: {
+  owner?: Extract<AuthSessionState, { status: "ready" }>;
+  samples: readonly Sample[];
+}) {
   const [view, setView] = useState<"grid" | "list">("grid");
+  const [locked, setLocked] = useState(false);
+  const account = owner?.account;
+  const user = owner?.firebaseUser;
   const userId = account?.userId;
   const client = useQueryClient();
   const editorial = useEditorial(userId);
   const queryKey = savedKey(userId);
+
+  async function withAccess<T>(request: () => Promise<T>, signal?: AbortSignal) {
+    if (!user || firebaseAuth.currentUser !== user) throw new Error("Your account changed.");
+    try {
+      const result = await request();
+      if (firebaseAuth.currentUser !== user) throw new Error("Your account changed.");
+      return result;
+    } catch (error) {
+      if (error instanceof SocialRequestError && (error.status === 401 || error.status === 403) &&
+          !signal?.aborted && firebaseAuth.currentUser === user) {
+        // Either endpoint can revoke access. Drop every page, including
+        // thumbnails, and cancel a concurrent read before offering a retry.
+        setLocked(true);
+        client.removeQueries({ queryKey, exact: true });
+      }
+      throw error;
+    }
+  }
+
   const query = useInfiniteQuery({
     queryKey,
-    enabled: Boolean(userId),
+    enabled: !!user && !locked,
+    gcTime: 0,
+    networkMode: "always",
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => socialApi.saved(pageParam, signal),
+    queryFn: ({ pageParam, signal }) => withAccess(
+      () => socialApi.saved(pageParam, AbortSignal.any([signal, AbortSignal.timeout(15_000)])), signal
+    ),
     getNextPageParam: (page, _pages, _last, previous) =>
       page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
     refetchOnMount: "always",
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
   });
 
   const remove = useMutation({
+    gcTime: 0,
     mutationFn: async (id: string) => {
       if (id.startsWith("orbit-")) return editorial.update(id, { saved: false });
-      await socialApi.save(id, false);
+      await withAccess(() => socialApi.save(id, false, AbortSignal.timeout(15_000)));
       client.setQueryData(isSavedKey(userId, id), false);
-      await client.cancelQueries({ queryKey });
+      // A read started before this deletion may return an old page. Require
+      // a fresh response instead of cancelling an in-flight access check.
+      if (client.isFetching({ queryKey, exact: true })) {
+        await client.invalidateQueries({ queryKey, exact: true });
+        return;
+      }
       client.setQueryData<InfiniteData<SavedPage>>(queryKey, current => current && {
         ...current,
         pages: current.pages.map(page => ({
@@ -83,10 +125,12 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
     },
   });
 
-  if (isAuthSessionLoading(session) || (userId && query.isPending)) {
-    return <p role="status" className={styles.hint}>Loading saved posts…</p>;
-  }
-
+  // React Query retains stale data after failed refetches. Only a successful
+  // check on this mount can authorize rendering remote cards or their URLs.
+  const ready = !!user && !locked && query.isFetchedAfterMount && !query.isRefetching &&
+    (query.isSuccess || query.isFetchNextPageError);
+  const loading = !!user && !locked && !ready && !query.isError;
+  const more = ready && query.hasNextPage;
   const local = samples.filter(sample => editorial.collection[sample.postId]?.saved);
   const posts: (SavedPost & { shareUrl?: string })[] = [
     ...local.map(sample => ({
@@ -96,17 +140,18 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
       thumbnail: sample.thumbnail?.url ?? sample.media?.[0]?.url,
       shareUrl: sample.shareUrl,
     })),
-    ...(query.data?.pages.flatMap(page => page.saved) ?? []),
+    ...(ready ? query.data?.pages.flatMap(page => page.saved) ?? [] : []),
   ];
-  const empty = !query.isError && !posts.length && !query.hasNextPage;
+  const empty = !locked && !loading && !query.isError && !posts.length && !more;
   return (
     <section className={styles.library} aria-label="Your saved posts">
       {account && <GuestOriginals key={account.userId} account={account} samples={samples} />}
+      {loading && <p role="status" className={styles.hint}>Loading saved posts…</p>}
       {empty && <EmptyLibrary samples={samples} />}
       {posts.length > 0 && (
         <div className={styles.toolbar}>
           <span role="status">
-            {posts.length}{query.hasNextPage && "+"} {posts.length === 1 && !query.hasNextPage ? "post" : "posts"}
+            {posts.length}{more && "+"} {posts.length === 1 && !more ? "post" : "posts"}
           </span>
           <div role="group" aria-label="Library layout">
             <button type="button" aria-label="Grid view" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
@@ -118,11 +163,19 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
           </div>
         </div>
       )}
-      {remove.error && <p role="alert">{remove.error.message}</p>}
-      {query.isError && (
+      {remove.error && !(locked && remove.error instanceof SocialRequestError) && (
+        <p role="alert">{remove.error.message}</p>
+      )}
+      {locked ? (
+        <p role="alert">
+          We couldn’t verify access to your saved creator posts.{" "}
+          <button onClick={() => { remove.reset(); setLocked(false); }}>Check access again</button>
+        </p>
+      ) : query.isError && (
         <p role="alert">
           Couldn’t load saved posts.{" "}
-          <button onClick={() => void query.refetch()} disabled={query.isFetching}>Try again</button>
+          <button onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+            disabled={query.isFetching}>Try again</button>
         </p>
       )}
       {posts.length > 0 && (
@@ -159,7 +212,7 @@ export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
           ))}
         </ul>
       )}
-      {query.hasNextPage && (
+      {more && !query.isFetchNextPageError && (
         <button
           className={styles.more}
           disabled={query.isFetching}

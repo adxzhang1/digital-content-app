@@ -61,8 +61,8 @@ export const socialApi = {
     request<SavedPage>("/me/saved" + page(cursor), "GET", undefined, signal),
   isSaved: async (id: string, signal?: AbortSignal) =>
     (await request<{ saved: boolean }>(postPath(id) + "/saved", "GET", undefined, signal)).saved,
-  save: (id: string, saved: boolean) =>
-    request<{ saved: boolean }>(postPath(id) + "/saved", saved ? "PUT" : "DELETE"),
+  save: (id: string, saved: boolean, signal?: AbortSignal) =>
+    request<{ saved: boolean }>(postPath(id) + "/saved", saved ? "PUT" : "DELETE", undefined, signal),
   comments: (id: string, cursor?: string, signal?: AbortSignal) =>
     request<CommentPage>(postPath(id) + "/comments" + page(cursor), "GET", undefined, signal),
   comment: (id: string, body: string, requestId: string) =>
