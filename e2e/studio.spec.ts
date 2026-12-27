@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
+import type { Insights } from "../apps/web/src/features/create-post/insights";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -15,6 +16,7 @@ async function services(page: Page, baseURL?: string) {
     permanent: false,
     visibility: "",
     caption: "",
+    insights: { asOf: "2026-11-30T18:00:00Z", partial: false, posts: [] } as Insights,
   };
   const postId = "post_test";
   await page.route("**/*", async route => {
@@ -55,6 +57,8 @@ async function services(page: Page, baseURL?: string) {
         return send({ status: "ready", user: viewer });
       case "/me/memberships":
         return send({ enabled: false, creatorStatus: "disabled", memberships: [] });
+      case "/me/insights":
+        return send(state.insights);
       case "/profiles/tester":
         return send({ profile: { ...viewer, bio: "", counts: { posts: posts.length, likes: posts.length ? "42" : "0" } } });
       case "/profiles/tester/posts":
@@ -186,4 +190,48 @@ test("unverified creators can draft and explicitly request verification before u
   await page.getByRole("button", { name: "Check verification" }).click();
   await expect(photo).toBeEnabled();
   expect(state.refreshed).toBeGreaterThan(0);
+});
+
+test("Insights compares publication windows in UTC with lifetime interactions and post links", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const recent = {
+    postId: "post_lead",
+    caption: "After sunset",
+    mediaType: "IMAGE" as const,
+    thumbnailUrl: "/editorial/01.webp",
+    visibility: "FOLLOWERS" as const,
+    createdAt: "2026-11-24T00:00:00Z",
+    likeCount: 42,
+    commentCount: 7,
+  };
+  state.insights.posts = [
+    recent,
+    { ...recent, postId: "post_mid", caption: "Soundcheck", createdAt: "2026-11-23T23:59:59Z",
+      likeCount: 100, commentCount: 35, thumbnailUrl: "/editorial/02.webp", visibility: "MEMBERS" },
+    { ...recent, postId: "post_older", caption: "Morning walk", createdAt: "2026-10-31T23:59:59Z",
+      likeCount: 420, commentCount: 53, visibility: "PUBLIC" },
+  ];
+  state.insights.partial = true;
+  await login(page);
+  await expect(page.getByRole("main").getByRole("link", { name: "Activity" })).toHaveAttribute("href", "/activity/");
+  await page.getByRole("button", { name: "Insights" }).click();
+  const report = page.getByRole("region", { name: "Post insights" });
+  await expect(report.getByRole("definition").first()).toHaveText("184");
+  await expect(report.getByText(/Limited to the latest/)).toBeVisible();
+  await expect(report.getByRole("link").first()).toHaveAttribute("href", "/profiles/tester/posts/post_mid/");
+  await report.getByRole("button", { name: "7 days" }).click();
+  await expect(report.getByText("2 posts published")).not.toBeVisible();
+  await expect(report.getByText("1 post published")).toBeVisible();
+  await expect(report.getByRole("link").first()).toHaveAttribute("href", "/profiles/tester/posts/post_lead/");
+  await report.getByRole("button", { name: "90 days" }).click();
+  await expect(report.getByRole("definition").first()).toHaveText("657");
+  await expect(report.getByRole("link").first()).toHaveAttribute("href", "/profiles/tester/posts/post_older/");
+  await expect(report.getByRole("button", { name: /partial/ }).first()).toBeVisible();
+  const bar = report.getByRole("button", { name: /Nov 21.*Nov 30/ });
+  await bar.click();
+  await expect(bar).toHaveAttribute("aria-pressed", "true");
+  state.insights.posts = [];
+  state.insights.partial = false;
+  await report.getByRole("button", { name: "Refresh insights" }).click();
+  await expect(report.getByText("No posts in this period")).toBeVisible();
 });

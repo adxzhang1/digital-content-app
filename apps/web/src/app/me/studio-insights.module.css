@@ -1,0 +1,141 @@
+.panel {
+  --likes: var(--accent);
+  --comments: #81c3ff;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel h2 { font-size: 1.05rem; letter-spacing: -.025em; }
+.controls, .ranges, .metrics, .metrics dt, .top, .selected, .selected span,
+.audience li > div {
+  display: flex;
+  align-items: center;
+}
+.controls, .metrics, .top, .audience li > div { justify-content: space-between; }
+.ranges { background: var(--surface-muted); border-radius: 99px; padding: 4px; }
+.ranges button {
+  padding: 0 16px;
+  min-height: 36px;
+  background: transparent;
+  border: none;
+  font-size: .86rem;
+  font-weight: 650;
+  color: var(--text-muted);
+  border-radius: inherit;
+}
+.ranges [aria-pressed="true"] { background: var(--foreground); color: var(--background); }
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr);
+  gap: 18px;
+}
+.chart, .audience {
+  background: var(--surface);
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  padding: clamp(16px, 2vw, 24px);
+}
+.chart { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.metrics { gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.metrics dt { gap: 5px; color: var(--text-muted); font-size: .845rem; }
+.metrics dd { font-size: clamp(1.3rem, 2vw, 1.65rem); font-weight: 690; letter-spacing: -.045em; margin-top: 4px; }
+.metrics div:first-child dd { font-size: clamp(1.6rem, 2.8vw, 2.25rem); }
+.metrics div:nth-child(2) svg, .selected span:first-of-type svg { color: var(--likes); }
+.metrics div:nth-child(3) svg, .selected span:last-of-type svg { color: var(--comments); }
+
+.plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(150px, 1fr) auto;
+  gap: 9px;
+}
+.axis, .dates {
+  display: flex;
+  justify-content: space-between;
+  font-size: .73rem;
+  color: var(--text-muted);
+}
+.axis { flex-direction: column; text-align: right; margin: -7px 0; }
+.dates { grid-column: 2; }
+.bars {
+  position: relative;
+  display: flex;
+  border-block: 1px solid var(--border);
+}
+.bars::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed var(--border);
+}
+.bars button {
+  position: relative;
+  flex: 1;
+  background: transparent;
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: end;
+}
+.bars .partial {
+  background: repeating-linear-gradient(135deg, #ffffff0a 0 1px, transparent 1px 7px);
+}
+.bars button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px var(--foreground);
+  background-color: #ffffff0b;
+}
+.stack {
+  width: min(65%, 30px);
+  border-radius: 6px 6px 0 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: height .2s ease-out;
+}
+.comments { background: var(--comments); }
+.likes { background: var(--likes); }
+.selected {
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 36px;
+  font-size: .825rem;
+}
+.selected strong { margin-right: auto; font-weight: 600; }
+.selected span { gap: 5px; color: var(--text-muted); }
+.audience p, .audience small, .top > span, .score small {
+  color: var(--text-muted);
+  font-size: .8rem;
+  margin-top: 5px;
+}
+.audience ul { list-style: none; display: grid; gap: 18px; margin-top: 22px; }
+.audience strong, .audience li span { font-size: .86rem; font-weight: 600; }
+.audience small { display: block; }
+.track { margin-top: 8px; height: 6px; border-radius: 99px; background: var(--border); }
+.track span { height: 100%; border-radius: inherit; background: #ac9dff; }
+.audience li:nth-child(2) .track span { background: var(--success); }
+.audience li:nth-child(3) .track span { background: #fcb671; }
+.audience li:nth-child(4) .track span { background: #b8b9c6; }
+
+.top { margin: 10px 0 0; }
+.score { flex: 0 0 auto; display: grid; margin-left: auto; text-align: right; }
+
+@media (max-width: 800px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .audience ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .score small { display: none; }
+}
+@media (max-width: 480px) {
+  .metrics dt { font-size: .78rem; }
+  .ranges button { padding-inline: 12px; }
+  .selected { font-size: .78rem; gap: 8px; }
+  .plot { gap: 6px; }
+}
+@media (max-width: 360px) {
+  .ranges button { padding-inline: 9px; }
+  .metrics { gap: 6px; }
+  .metrics dt { font-size: .73rem; }
+}

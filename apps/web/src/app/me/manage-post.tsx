@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { audiences } from "@/features/create-post/studio";
-import { updateCaption } from "@/features/create-post/create-post-api";
+import { insightsKey, updateCaption } from "@/features/create-post/create-post-api";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { deletePost, postDetailQueryKey, profilePostsQueryKey } from "@/features/profile/profile-post-api";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
@@ -25,7 +25,7 @@ export function ManagePost({ username, post, onClose }: Props) {
     },
     onSuccess: () => {
       for (const queryKey of [
-        ["feed"], ["social"], profileQueryKey(username),
+        ["feed"], ["social"], insightsKey(post.profileId), profileQueryKey(username),
         profilePostsQueryKey(username), postDetailQueryKey(username, post.postId),
       ]) void client.invalidateQueries({ queryKey });
       onClose();
@@ -90,6 +90,7 @@ export function ManagePost({ username, post, onClose }: Props) {
       {mutation.isError && (
         <p className={styles.error} role="alert">
           {mutation.error instanceof TypeError ? "Check your connection and try again." : mutation.error.message}
+          {confirming && eraseMedia && " Some files may already be gone. Retry to finish deleting the post."}
         </p>
       )}
     </Modal>

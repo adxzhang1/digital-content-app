@@ -1,6 +1,7 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import type { PublishAudience } from "./studio";
+import type { Insights } from "./insights";
 
 export type PostProcessingStatus =
   "UPLOADING" | "PROCESSING" | "READY" | "FAILED" | "DELETED" | "HIDDEN";
@@ -209,4 +210,21 @@ export async function updateCaption(username: string, postId: string, caption: s
     const data = await response.json() as { message?: string };
     throw new Error(data.message ?? "Could not update caption.");
   }
+}
+
+export const insightsKey = (profileId: string) => ["studio-insights", profileId];
+
+export async function getInsights(signal: AbortSignal) {
+  const token = await getCurrentIdToken();
+  const response = await fetch(`${apiBaseUrl}/me/insights`, {
+    cache: "no-store",
+    signal,
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error("Couldn’t load your insights.");
+  const data = await response.json() as Insights;
+  if (!Array.isArray(data.posts) || !Number.isFinite(Date.parse(data.asOf))) {
+    throw new Error("Unexpected insights response.");
+  }
+  return data;
 }

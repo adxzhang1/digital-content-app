@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getPostStatus, MissingPostError } from "@/features/create-post/create-post-api";
+import { getPostStatus, insightsKey, MissingPostError } from "@/features/create-post/create-post-api";
 import { draftsKey, removeDraft } from "@/features/create-post/drafts";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
@@ -78,6 +78,7 @@ export function PendingView({
     void client.invalidateQueries({ queryKey: profileQueryKey(username) });
     void client.invalidateQueries({ queryKey: profilePostsQueryKey(username) });
     void client.invalidateQueries({ queryKey: ["feed"] });
+    void client.invalidateQueries({ queryKey: insightsKey(profileId) });
     if (draftId) {
       void removeDraft(profileId, draftId)
         .then(() => client.invalidateQueries({ queryKey: draftsKey(profileId) }))

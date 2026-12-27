@@ -439,3 +439,18 @@
 @media (max-width: 500px) {
   .verify button { width: 100%; }
 }
+.links, .links a { display: flex; align-items: center; }
+.links { flex-wrap: wrap; column-gap: 16px; }
+.links a { gap: 4px; min-height: 32px; color: var(--foreground); font-weight: 600; }
+@media (max-width: 530px) {
+  .tabs button svg { display: none; }
+  .tabs { justify-content: space-between; gap: 6px; }
+}
+@media (max-width: 400px) {
+  .tabs button { font-size: .85rem; gap: 4px; }
+}
+@media (max-width: 350px) {
+  .tabs button span { display: none; }
+  .tabs button { font-size: .8rem; }
+  .links { column-gap: 9px; }
+}

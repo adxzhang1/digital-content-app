@@ -4,11 +4,12 @@ import { useState } from "react";
 import type { User } from "firebase/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight, Camera, Check, Clapperboard, Crown, FilePenLine, Globe,
+  ArrowUpRight, Bell, Camera, ChartColumn, Check, Clapperboard, Crown, FilePenLine, Globe,
   Heart, Images, Plus, Settings, UsersRound,
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
@@ -24,6 +25,10 @@ import { StudioLibrary } from "./studio-library";
 import { DraftList } from "./draft-list";
 import { VerifyEmail } from "./verify-email";
 import styles from "./page.module.css";
+
+const StudioInsights = dynamic(() => import("./studio-insights"), {
+  loading: () => <p role="status">Loading insights…</p>,
+});
 
 export function CreatorDashboard() {
   const { session } = useAuth();
@@ -72,7 +77,7 @@ export function CreatorDashboard() {
 }
 
 type Panel = "settings" | "profile" | "photo" | "composer";
-type Section = "library" | "drafts" | "membership";
+type Section = "library" | "drafts" | "insights" | "membership";
 
 function Studio({ account, user }: { account: AppAccount; user: User }) {
   // This component mounts after Firebase confirms the viewer in the browser.
@@ -148,7 +153,10 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
           <div className={styles.details}>
             <h2>{displayName}</h2>
             <a href={`/profiles/${username}/`}>@{username} <ArrowUpRight size={15} /></a>
-            {profile && <button onClick={() => setPanel("profile")}>Edit profile</button>}
+            <div className={styles.links}>
+              {profile && <button onClick={() => setPanel("profile")}>Edit profile</button>}
+              <Link href="/activity/" prefetch={false}><Bell size={14} /> Activity</Link>
+            </div>
           </div>
         </div>
         {profileQuery.isError || (!profile && !profileQuery.isPending) ? (
@@ -189,11 +197,17 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
         <button aria-pressed={section === "drafts"} onClick={() => setSection("drafts")}>
           <FilePenLine size={16} /> Drafts {!!drafts.data?.length && <span>{drafts.data.length}</span>}
         </button>
+        <button aria-pressed={section === "insights"} onClick={() => setSection("insights")}>
+          <ChartColumn size={16} /> Insights
+        </button>
         <button aria-pressed={section === "membership"} onClick={() => setSection("membership")}>
           <Crown size={16} /> Memberships
         </button>
       </div>
       {section === "library" && <StudioLibrary username={username} onCreate={() => compose()} />}
+      {section === "insights" && (
+        <StudioInsights username={username} profileId={profileId} onCreate={() => compose()} />
+      )}
       {section === "membership" && <CreatorBilling emailVerified={emailVerified} />}
       {section === "drafts" && (
         drafts.isError ? (
