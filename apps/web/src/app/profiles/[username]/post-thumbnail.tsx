@@ -1,4 +1,5 @@
 import { Crown, Heart, Images, LockKeyhole, Play } from "lucide-react";
+import Image from "next/image";
 import { memo, useCallback, useState } from "react";
 import { observeThumbnail } from "@/features/profile/observe-thumbnail";
 import { isMediaExpired } from "@/features/profile/media-refresh";
@@ -76,7 +77,9 @@ function PreviewImage({ postId, original, renew }: {
   }
 
   return (
-    <img
+    <Image
+      fill
+      unoptimized
       alt=""
       className={styles.postImage}
       src={preview === "original" ? original : preview.renewedUrl}

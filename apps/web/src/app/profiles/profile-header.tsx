@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { PencilLine } from "lucide-react";
 import { CopyLink } from "@/app/copy-link";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -17,7 +18,7 @@ export function ProfileHeader({ profile }: { profile: Profile }) {
     <section className={styles.profile} aria-label="Profile">
       <div className={styles.avatar}>
         {image?.url ? (
-          <img alt="" src={image.url} />
+          <Image alt="" src={image.url} width={150} height={150} unoptimized />
         ) : (
           <span aria-hidden>{displayName[0]?.toUpperCase() || username[0].toUpperCase()}</span>
         )}

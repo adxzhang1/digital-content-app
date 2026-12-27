@@ -52,6 +52,9 @@ function PostMediaImage({
           <MediaLoading />
         ))}
       {sources.map((src, index) => (
+        // Direct CloudFront URLs are pre-sized by the worker. Keep both DOM
+        // images mounted until the full-size candidate has decoded.
+        // eslint-disable-next-line @next/next/no-img-element
         <img
           key={src}
           alt=""

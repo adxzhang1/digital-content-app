@@ -1,0 +1,8 @@
+.page { max-width: 740px; margin: auto; padding: calc(45px + env(safe-area-inset-top)) 24px 80px; }
+.page h1 { font-size: clamp(36px, 5vw, 53px); letter-spacing: -.06em; }
+.page h2, .page h3 { display: flex; align-items: center; gap: 11px; margin-bottom: 7px; letter-spacing: -.035em; }
+.page h3 { font-size: 17px; margin-top: 25px; }
+.page svg { color: var(--accent); width: 21px; }
+.page p { color: #c5c5ce; line-height: 1.65; margin-top: 12px; }
+.page section { border-top: 1px solid var(--border); margin-top: 30px; padding-top: 29px; }
+.page nav { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 24px; color: var(--accent); font-weight: 620; }
