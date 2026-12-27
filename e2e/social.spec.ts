@@ -1,0 +1,140 @@
+import { test, expect, type Page } from "@playwright/test";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+const post = {
+  postId: "post_record",
+  profileId: "p_creator",
+  status: "READY",
+  createdAt: "2026-10-21T12:00:00.000Z",
+  caption: "At the trailhead.",
+  profile: {
+    username: "trails",
+    displayName: "The Trails",
+    profileId: "p_creator",
+  },
+  visibility: "PUBLIC",
+  media: [{ mediaId: "cover", type: "IMAGE", position: 0, url: "/editorial/05.webp" }],
+  mediaCount: 1,
+  likeCount: 0,
+  liked: false,
+  saved: false,
+};
+
+async function socialMocks(page: Page, baseURL?: string) {
+  const origin = new URL(baseURL!).origin;
+  const state = { saved: false, liked: false, reported: "", comment: "", socialRequests: 0 };
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === origin) return route.continue();
+    if (["securetoken.googleapis.com", "identitytoolkit.googleapis.com"].includes(url.hostname)) {
+      return mockIdentity(route);
+    }
+    const send = (json: unknown) => route.fulfill({ json, headers: cors });
+    if (req.method() === "OPTIONS") return send({});
+    if (url.pathname === "/discover") return send({ posts: [] });
+    if (/\/(like|saved|comments|reports)(\/|$)/.test(url.pathname)) state.socialRequests++;
+    if (!req.headers().authorization?.startsWith("Bearer ")) return route.abort();
+    switch (url.pathname) {
+      case "/me": return send({ status: "ready", user: viewer });
+      case "/feed": return send({ posts: [post] });
+      case "/subscriptions/profile/p_creator": return send({ subscribed: false });
+      case "/profiles/trails/posts/post_record": return send({ post });
+      case "/profiles/trails/posts/post_record/like":
+        state.liked = req.method() === "POST";
+        return send({ liked: state.liked, likeCount: Number(state.liked) });
+      case "/posts/post_record/saved":
+        if (req.method() !== "GET") state.saved = req.method() === "PUT";
+        return send({ saved: state.saved });
+      case "/me/saved":
+        if (url.searchParams.get("cursor") === "next") return send({ saved: [{ postId: "missing" }] });
+        return send({
+          saved: state.saved ? [{
+            username: "trails", postId: post.postId, caption: post.caption, thumbnail: post.media[0].url,
+          }] : [],
+          nextCursor: "next",
+        });
+      case "/posts/post_record/comments":
+        if (req.method() === "POST") {
+          state.comment = req.postDataJSON().body;
+          return send({ commentId: "c1" });
+        }
+        return send({
+          comments: state.comment ? [{
+            commentId: "c1", body: state.comment, displayName: viewer.displayName,
+            username: viewer.username, canDelete: true, createdAt: "2026-10-21T12:10:00Z",
+          }] : [],
+          commentCount: Number(Boolean(state.comment)),
+        });
+      case "/posts/post_record/comments/c1":
+        if (req.method() !== "DELETE") return route.abort();
+        state.comment = "";
+        return send({ commentId: "c1" });
+      case "/posts/post_record/reports":
+        state.reported = req.postDataJSON().reason;
+        return send({ received: true });
+      default: return route.abort();
+    }
+  });
+  return state;
+}
+
+test("editorial notes, hearts and saves stay on the device across navigation", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await page.goto("/?post=orbit-1");
+  const actions = page.getByRole("article", { name: "Post by Mia Reyes" });
+  await actions.getByRole("button", { name: "Like post" }).tap();
+  await actions.getByRole("button", { name: "Save post" }).tap();
+  await actions.getByRole("button", { name: "Private notes" }).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Bring the 35mm lens.");
+  await dialog.getByRole("button", { name: "Save note" }).tap();
+  await expect(dialog.getByText("Bring the 35mm lens.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await page.goto("/saved/");
+  await page.getByRole("link", { name: /Open post by @/ }).tap();
+  await expect(actions.getByRole("button", { name: "Unlike post" })).toBeVisible();
+  await actions.getByRole("button", { name: "Private notes" }).tap();
+  await dialog.getByRole("button", { name: "Delete note" }).tap();
+  await dialog.getByText("Delete note", { exact: true }).tap();
+  await expect(dialog.getByText("No notes yet")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await actions.getByRole("button", { name: "Remove from saved" }).tap();
+  await page.goto("/saved/");
+  await expect(page.getByText("Save your favorites")).toBeVisible();
+  expect(state.socialRequests).toBe(0);
+});
+
+test("member can react, manage comments, report a post and review saved items", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await login(page, "/");
+  const actions = page.getByRole("article", { name: "Post by The Trails" });
+  await actions.getByRole("button", { name: "Like post" }).tap();
+  await actions.getByRole("button", { name: "Save post" }).tap();
+  await actions.getByRole("button", { name: "Comments" }).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Where was this?");
+  await dialog.getByRole("button", { name: "Post comment" }).tap();
+  await expect(dialog.getByText("Where was this?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete comment" }).tap();
+  await dialog.getByText("Delete comment", { exact: true }).tap();
+  await expect(dialog.getByText("No comments yet")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await actions.getByRole("button", { name: "More options" }).tap();
+  await dialog.getByRole("button", { name: "Report post" }).tap();
+  await dialog.getByLabel("Spam or scams").check();
+  await dialog.getByRole("button", { name: "Submit report" }).tap();
+  await expect(dialog.getByText("Report received")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  expect(state).toMatchObject({ saved: true, liked: true, comment: "", reported: "spam" });
+  await page.goto("/saved/");
+  const card = page.getByRole("link", { name: /Open post by @trails/ });
+  await expect(card).toHaveAttribute("href", "/profiles/trails/posts/post_record/");
+  await page.getByRole("button", { name: "Load more" }).tap();
+  await expect(page.getByText("Post unavailable")).toBeVisible();
+  await page.getByRole("button", { name: /Remove @trails/ }).tap();
+  await expect(card).toHaveCount(0);
+  expect(state.saved).toBe(false);
+});
