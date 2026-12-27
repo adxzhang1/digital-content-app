@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
-import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
 import { reportKey } from "../lib/reports.js";
 import { handler } from "./moderation.js";
@@ -55,7 +55,7 @@ function services(t: TestContext) {
     fail: undefined as Error | undefined,
     sign: 0
   };
-  t.mock.method(documentClient, "send", async (cmd: GetCommand | QueryCommand | TransactWriteCommand) => {
+  t.mock.method(documentClient, "send", async (cmd: BatchGetCommand | GetCommand | QueryCommand | TransactWriteCommand) => {
     if (cmd instanceof TransactWriteCommand) {
       state.writes.push(cmd);
       if (state.fail) throw state.fail;
@@ -64,6 +64,10 @@ function services(t: TestContext) {
       assert.equal(items[1].ConditionCheck?.Key?.PK, "PROFILE#team");
       state.archive.push(items.find(item => item.Put)?.Put?.Item as Row);
       return {};
+    }
+    if (cmd instanceof BatchGetCommand) {
+      assert.deepEqual(cmd.input.RequestItems!.posts.Keys, [{ PK: "POST#one", SK: "METADATA" }]);
+      return { Responses: { posts: [{ PK: "POST#one", SK: "METADATA", ...state.target }] } };
     }
     assert.equal(cmd.input.ConsistentRead, true);
     if (cmd instanceof QueryCommand) {
@@ -211,5 +215,9 @@ test("web decisions log the actor internally but never return identity or copy c
   const { decision } = await call(decide, 200, hide(reviewToken));
   assert.equal(state.archive[0].reviewerId, account.userId);
   assert.doesNotMatch(JSON.stringify(state.archive), /secret-actor|Private text|Public text|processedKey|reviewToken/);
+  state.target.status = "HIDDEN";
+  state.target.version++;
   assert.deepEqual((await call(getDecisions, 200)).decisions, [decision]);
+  state.target.status = "DELETED";
+  assert.deepEqual((await call(getDecisions, 200)).decisions, [{ ...decision, unavailable: true }]);
 });

@@ -1,5 +1,6 @@
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
+import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
 import { reportRow, type Report } from "./moderation.js";
 import type { Moderator } from "./moderator.js";
@@ -76,9 +77,22 @@ export async function listReports(table: string, mod: Moderator, query: z.infer<
   }));
   // One bounded query per page, even for sparse filters. A page with no
   // matches can still lead to more reports.
-  const rows = reportRow.array().parse(page.Items ?? []).filter(row =>
+  const candidates = reportRow.array().parse(page.Items ?? []).filter(row =>
     independentReviewer(row, mod) && (!query.target || subject(row).target === query.target) &&
     (!query.reason || query.reason === row.reason));
+  // Reports identify the post owner. Check reply authors separately before
+  // disclosing a reason or token to the reviewer.
+  const commentKeys = candidates.flatMap(row => row.commentId
+    ? [{ PK: "POST#" + row.postId, SK: "COMMENT#" + row.commentId }] : []);
+  const comments = await batchRead(table, commentKeys, ["commentId", "profileId"]);
+  const byKey = new Map(comments.map(item => [item.PK + "#" + item.SK, item]));
+  const rows = candidates.filter(row => {
+    if (!row.commentId) return true;
+    const comment = byKey.get("POST#" + row.postId + "#COMMENT#" + row.commentId);
+    // Missing replies remain eligible for dismissal as unavailable.
+    return !comment || (comment.commentId === row.commentId && typeof comment.profileId === "string" &&
+      comment.profileId !== mod.user.profileId);
+  });
   const reports = await Promise.all(rows.map(async row => ({
     ...subject(row),
     reportToken: await reference(mod, "report", { sk: row.SK, version: reportVersion(row) })
@@ -115,13 +129,34 @@ export async function listDecisions(table: string, mod: Moderator, query: z.infe
     ExpressionAttributeValues: { ":closed": closedReports, ":prefix": "REVIEW#" },
     ExclusiveStartKey: cursor ? { PK: closedReports, SK: cursor.sk } : undefined
   }));
-  const decisions = (page.Items ?? []).flatMap(item => {
-    const row = storedDecision.safeParse(item).data;
-    return row && independentDecision(row, mod) ? [publicDecision.parse(row)] : [];
-  });
+  const decisions = await eligibleDecisions(table, mod, page.Items ?? []);
   const nextCursor = page.LastEvaluatedKey
     ? await reference(mod, "history", { sk: page.LastEvaluatedKey.SK, filter: "" }) : undefined;
   return { decisions, nextCursor };
+}
+
+// Use the same conflict checks and strict public projection for a history
+// page or a single case. Never copy arbitrary audit fields into a response.
+export async function eligibleDecisions(table: string, mod: Moderator, items: readonly Record<string, unknown>[]) {
+  const rows = items.flatMap(item => {
+    const row = storedDecision.safeParse(item).data;
+    if (!row || !independentDecision(row, mod)) return [];
+    const pending = row.action === "hide-post" && !row.restoredByCaseId;
+    const hidden = pending && !row.legacy ? hideRecord.safeParse(item).data : undefined;
+    return [{ decision: publicDecision.parse(row), pending, hidden }];
+  });
+  // Only pending hides need a live match. This is a UI hint. Review and
+  // restoration still verify the complete current state independently.
+  const keys = rows.flatMap(({ hidden }) => hidden ? [{ PK: "POST#" + hidden.postId, SK: "METADATA" }] : []);
+  const posts = await batchRead(table, keys, ["status", "version", "postId", "createdAt", "profileId", "visibility"]);
+  const byKey = new Map(posts.filter(item => item.SK === "METADATA").map(item => [item.PK, item]));
+  return rows.map(({ decision, pending, hidden }) => {
+    const post = hidden && byKey.get("POST#" + hidden.postId);
+    const matches = hidden && post?.status === "HIDDEN" && post.postId === hidden.postId &&
+      post.profileId === hidden.profileId && post.version === hidden.hiddenVersion &&
+      post.createdAt === hidden.postCreatedAt && (post.visibility ?? null) === hidden.originalVisibility;
+    return { ...decision, ...(pending && !matches && { unavailable: true as const }) };
+  });
 }
 
 export async function hiddenCase(table: string, mod: Moderator, caseId: string) {

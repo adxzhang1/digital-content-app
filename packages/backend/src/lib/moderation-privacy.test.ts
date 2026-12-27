@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
-import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "./dynamodb.js";
 import { decide } from "./moderation-decision.js";
 import { listDecisions, listReports, selection } from "./moderation-queue.js";
@@ -42,9 +42,11 @@ function fixture(t: TestContext, target?: "post" | "comment" | "preview") {
   const archive: Row[] = [];
   const queries: QueryCommand[] = [];
   const reads: GetCommand[] = [];
+  const batches: BatchGetCommand[] = [];
   const writes: TransactWriteCommand[] = [];
-  const state: { last?: { PK: string; SK: string } } = {};
-  t.mock.method(documentClient, "send", async (cmd: GetCommand | QueryCommand | TransactWriteCommand) => {
+  const state: { last?: { PK: string; SK: string }; missing?: boolean } = {};
+  const reports: Row[] = [report];
+  t.mock.method(documentClient, "send", async (cmd: BatchGetCommand | GetCommand | QueryCommand | TransactWriteCommand) => {
     if (cmd instanceof TransactWriteCommand) {
       writes.push(cmd);
       const item = cmd.input.TransactItems?.find(row => row.Put)?.Put?.Item;
@@ -52,11 +54,26 @@ function fixture(t: TestContext, target?: "post" | "comment" | "preview") {
       archive.push(item);
       return {};
     }
+    if (cmd instanceof BatchGetCommand) {
+      batches.push(cmd);
+      const batch = cmd.input.RequestItems!.posts;
+      assert.equal(batch.ConsistentRead, true);
+      assert.ok(batch.Keys!.length <= 20);
+      const fields = batch.ProjectionExpression!.split(", ").map(key => batch.ExpressionAttributeNames![key]);
+      const metadata = batch.Keys![0].SK === "METADATA";
+      assert.deepEqual(fields, metadata
+        ? ["PK", "SK", "status", "version", "postId", "createdAt", "profileId", "visibility"]
+        : ["PK", "SK", "commentId", "profileId"]);
+      const row: Row = { PK: "POST#post", SK: metadata ? "METADATA" : "COMMENT#reply", ...(metadata ? post : comment) };
+      const projected = Object.fromEntries(fields.map(name => [name, row[name]]));
+      const found = batch.Keys!.some(key => key.PK === row.PK && key.SK === row.SK);
+      return { Responses: { posts: found && !state.missing ? [projected] : [] } };
+    }
     assert.equal(cmd.input.ConsistentRead, true);
     if (cmd instanceof QueryCommand) {
       queries.push(cmd);
       return cmd.input.ExpressionAttributeValues?.[":open"]
-        ? { Items: [report] }
+        ? { Items: reports, LastEvaluatedKey: state.last }
         : { Items: archive, LastEvaluatedKey: state.last };
     }
     reads.push(cmd);
@@ -69,8 +86,40 @@ function fixture(t: TestContext, target?: "post" | "comment" | "preview") {
   });
   const reportToken = async () => (await listReports(table, mod, {})).reports[0].reportToken;
   const review = async () => inspect(table, mod, { reportToken: await reportToken() });
-  return { mod, post, comment, image, profiles, archive, queries, reads, writes, state, reportToken, review };
+  return { mod, post, comment, image, profiles, archive, reports, queries, reads, batches, writes, state, reportToken, review };
 }
+
+test("the inbox excludes own replies before returning any reason or reference and preserves pagination", async t => {
+  const db = fixture(t, "comment");
+  const own = moderator("another-user", "writer");
+  db.reports.push({
+    ...db.reports[0], ...reportKey("post", "another", "reply"), reporterId: "another", target: undefined
+  });
+  db.state.last = reportKey("post", "another", "reply");
+  const first = await listReports(table, own, { target: "comment" });
+  assert.deepEqual(first.reports, []);
+  assert.ok(first.nextCursor);
+  assert.equal(db.batches.length, 1);
+  assert.deepEqual(db.batches[0].input.RequestItems!.posts.Keys, [{ PK: "POST#post", SK: "COMMENT#reply" }]);
+  await listReports(table, own, { target: "comment", cursor: first.nextCursor });
+  assert.deepEqual(db.queries.at(-1)?.input.ExclusiveStartKey, db.state.last);
+  assert.equal((await listReports(table, db.mod, {})).reports.length, 2);
+  assert.equal(db.reads.length, 0);
+  const before = db.batches.length;
+  assert.deepEqual((await listReports(table, own, { target: "post" })).reports, []);
+  assert.equal(db.batches.length, before);
+});
+
+test("replies are matched by both post and comment key, including stale reports", async t => {
+  const db = fixture(t, "comment");
+  const own = moderator("another-user", "writer");
+  db.reports.push({
+    ...db.reports[0], ...reportKey("other", "reporter", "reply"), postId: "other"
+  });
+  const page = await listReports(table, own, {});
+  assert.deepEqual(page.reports.map(row => row.postId), ["other"]);
+  assert.doesNotMatch(JSON.stringify(page), /writer|private reply|reporterId/);
+});
 
 for (const target of ["post", "comment", "preview"] as const) {
   test(`inactive creators make ${target} reports resolve-only and redact all text`, async t => {
@@ -143,6 +192,35 @@ test("replacing a reviewed asset invalidates the media review even at an unchang
     reviewToken, action: "hide-post", rationale: "spam", confirm: true
   }), StaleReview);
   assert.equal(db.writes.length, 0);
+});
+
+test("history adds only an availability hint when the original hidden post no longer matches", async t => {
+  const db = fixture(t, "post");
+  const { reviewToken } = await db.review();
+  const { decision } = await decide(table, db.mod, {
+    reviewToken, action: "hide-post", rationale: "unsafe", confirm: true
+  });
+  const hidden = { ...db.post, status: "HIDDEN", version: db.post.version + 1 };
+  const other = moderator("peer");
+  const history = async () => (await listDecisions(table, other, {})).decisions;
+  Object.assign(db.post, hidden);
+  assert.deepEqual(await history(), [decision]);
+  const unavailable = [{ ...decision, unavailable: true }];
+  db.state.missing = true;
+  assert.deepEqual(await history(), unavailable);
+  db.state.missing = false;
+  for (const change of [
+    { status: "DELETED" }, { status: "READY" }, { version: 47 }, { postId: "other" },
+    { profileId: "someone-else" }, { createdAt: "2025-01-01T00:00:00Z" }, { visibility: "PUBLIC" }
+  ]) {
+    Object.assign(db.post, hidden, change);
+    assert.deepEqual(await history(), unavailable);
+  }
+  const restoredByCaseId = "01980000-0000-7000-8000-000000000001";
+  db.archive[0].restoredByCaseId = restoredByCaseId;
+  const previous = db.batches.length;
+  assert.deepEqual(await history(), [{ ...decision, restoredByCaseId }]);
+  assert.equal(db.batches.length, previous);
 });
 
 test("history and restoration exclude the reporter and creator, including fully filtered pages", async t => {
