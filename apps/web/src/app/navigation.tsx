@@ -8,7 +8,7 @@ import {
   CircleHelp, Info, Crown, LayoutDashboard, LogIn, LogOut, Menu, ShieldCheck, VolumeX, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
-import { signInLink } from "@/features/auth/flow";
+import { navigationSignInLink } from "@/features/auth/flow";
 import { signOutCurrentUser } from "@/lib/auth-client";
 import { MutedCreators } from "./muted-creators";
 import { Modal } from "./modal";
@@ -32,8 +32,24 @@ export function Logo() {
   );
 }
 
+function SignIn({ label, close }: { label: string; close?: () => void }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const { session } = useAuth();
+  // CloudFront exports one shared profile shell. Use the real creator
+  // path once Firebase has initialized in the browser.
+  const current = session.status === "checking_firebase" ? "/" :
+    pathname.startsWith("/profiles/") ? window.location.pathname : pathname;
+  return (
+    <Link aria-label={label} className={close ? undefined : styles.signin} onClick={close}
+      href={navigationSignInLink(current, params.toString())}>
+      {close && <LogIn size={20} aria-hidden />} {label}
+    </Link>
+  );
+}
+
 function More({ close }: { close: () => void }) {
-  const { account, firebaseUser } = useAuth();
+  const { account, firebaseUser, session } = useAuth();
   const router = useRouter();
   const [error, setError] = useState(false);
   const [managing, manage] = useState(false);
@@ -56,7 +72,12 @@ function More({ close }: { close: () => void }) {
         <button type="button" onClick={() => manage(true)}><VolumeX size={20} /> Muted creators</button>
         <Link onClick={close} href="/help/"><CircleHelp size={20} /> Help &amp; support</Link>
         <Link onClick={close} href="/about/"><Info size={20} /> About Orbit &amp; community guidelines</Link>
-        {firebaseUser ? (
+        {(!firebaseUser || session.status === "needs_onboarding") && (
+          <Suspense>
+            <SignIn label={firebaseUser ? "Finish setup" : "Sign in"} close={close} />
+          </Suspense>
+        )}
+        {firebaseUser && (
           <button type="button" onClick={async () => {
             try {
               await signOutCurrentUser();
@@ -65,7 +86,7 @@ function More({ close }: { close: () => void }) {
               setError(true);
             }
           }}><LogOut size={20} /> Sign out</button>
-        ) : <Link onClick={close} href="/auth/"><LogIn size={20} /> Sign in</Link>}
+        )}
         {error && <p role="alert">Couldn’t sign out. Check your connection.</p>}
       </div>
     </Modal>
@@ -90,7 +111,6 @@ export function Navigation() {
   const { session, account } = useAuth();
   const [open, setOpen] = useState(false);
   const signIn = session.status === "needs_onboarding" ? "Finish setup" : "Sign in";
-  const profilePath = account ? `/profiles/${account.username}/` : signInLink(session.status === "checking_firebase" ? "/" : pathname);
   useEffect(() => {
     if (!navigator.maxTouchPoints) return;
     // Safari can leave the virtual keyboard over a dialog after rotation.
@@ -122,11 +142,13 @@ export function Navigation() {
           <nav aria-label="Main" className={styles.main}>
             {links}
             {account ? (
-              <a className={styles.user} href={profilePath} title={account.displayName}>
+              <a className={styles.user} href={`/profiles/${account.username}/`} title={account.displayName} aria-label={"@" + account.username}>
                 <CircleUserRound size={21} /><span>@{account.username}</span>
               </a>
             ) : (
-              <Link aria-label={signIn} href={profilePath} className={styles.signin}>{signIn}</Link>
+              <Suspense fallback={<span className={styles.signin}>{signIn}</span>}>
+                <SignIn label={signIn} />
+              </Suspense>
             )}
           </nav>
           <nav aria-label="Mobile" className={styles.mobile}>

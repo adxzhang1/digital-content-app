@@ -1,21 +1,34 @@
 export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
 
-export function authDestination(path: string | null) {
+function allowedDestination(path: string) {
   // The URL is user input. Keep the list small, even for same-origin paths.
-  if (!path) return "/me";
   if (
     path === "/me/?create=1" ||
+    /^\/explore\/\?(?:creator=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]|view=creators|search=1)$/.test(path) ||
+    /^\/explore\/\?topic=(?:Photography|Music|Travel|Style|Outdoors|Art)(?:&view=creators)?$/.test(path) ||
     /^\/help\/\?category=(?:ACCOUNT|BILLING|SAFETY|APPEAL|CLOSURE)$/.test(path) ||
     /^\/orbits\/\?add=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(path) ||
-    /^\/(?:(?:explore|orbits|activity|saved|help|moderation)\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
-    /^\/\?(?:tab=following|orbit=[1-8]|post=[a-zA-Z0-9_-]{1,100})$/.test(path)
-  ) return path;
+    /^\/(?:(?:about|explore|orbits|activity|saved|help|moderation)\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
+    /^\/\?(?:tab=following|orbit=(?:[1-8]|sunset|night|coast)|post=[a-zA-Z0-9_-]{1,100})$/.test(path)
+  ) return true;
   const match = path.match(
     /^\/profiles\/([a-zA-Z0-9-]+)(?:\/posts\/[a-zA-Z0-9_-]{1,100})?\/?$/,
   );
-  return match && usernamePattern.test(match[1].toLowerCase())
-    ? path
-    : "/me";
+  return !!match && usernamePattern.test(match[1].toLowerCase());
+}
+
+export function authDestination(path: string | null) {
+  return path && allowedDestination(path) ? path : "/me";
+}
+
+// Use the same destination in the header and the mobile menu. Never
+// propagate arbitrary query text, payment callbacks or case references.
+export function navigationSignInLink(pathname: string, query: string) {
+  if (pathname === "/auth/") {
+    return signInLink(new URLSearchParams(query).get("next") || "/");
+  }
+  const current = pathname + "?" + query;
+  return signInLink(query && allowedDestination(current) ? current : pathname);
 }
 
 export function signInLink(path: string) {

@@ -74,6 +74,28 @@ async function services(page: Page, baseURL?: string) {
   return state;
 }
 
+test("both guest navigation links keep the selected support topic through sign-in", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const path = "/help/?category=APPEAL";
+  const destination = "/auth/?next=" + encodeURIComponent(path);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(path);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sign in" }))
+    .toHaveAttribute("href", destination);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const signIn = page.getByRole("dialog").getByRole("link", { name: "Sign in" });
+  await expect(signIn).toHaveAttribute("href", destination);
+  await signIn.click();
+  await expect(page).toHaveURL(destination);
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Moderation appeal" })).toBeVisible();
+  expect(state.submissions).toEqual([]);
+});
+
 test("guests see guidance and sign in to explicitly request a closure review", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   await page.goto("/help/?category=CLOSURE");
