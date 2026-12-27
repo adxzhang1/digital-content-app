@@ -1,7 +1,7 @@
 // Launch the already-installed DynamoDB Local in memory, bound to loopback
 // before Jetty starts. The standalone Java CLI also listens on LAN interfaces.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,8 +9,11 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-assert.equal(process.argv.length, 3, "Usage: node packages/backend/scripts/media-local.mjs <DynamoDB Local directory>");
-const root = realpathSync(process.argv[2]);
+const [directory, suite = "media", ...extra] = process.argv.slice(2);
+assert.ok(directory && !extra.length && ["media", "moderation", "all"].includes(suite),
+  "Usage: node packages/backend/scripts/media-local.mjs <DynamoDB Local directory> [media|moderation|all]");
+const selected = suite === "all" ? ["media", "moderation"] : [suite];
+const root = realpathSync(directory);
 const jar = realpathSync(join(root, "DynamoDBLocal.jar"));
 const lib = realpathSync(join(root, "DynamoDBLocal_lib"));
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", "java") : "java";
@@ -38,13 +41,17 @@ class MediaLocal {
 
 try {
   writeFileSync(join(tmp, "MediaLocal.java"), service);
-  const env = { HOME: tmp, PATH: process.env.PATH, AWS_EC2_METADATA_DISABLED: "true" };
+  const env = { HOME: tmp, TMPDIR: tmp, PATH: process.env.PATH, AWS_EC2_METADATA_DISABLED: "true" };
   const server = spawn(java, [
     "-Xmx224m", "-Duser.home=.", "-Djava.io.tmpdir=.", "-Djava.library.path=" + lib,
     "-cp", jar + delimiter + join(lib, "*"), "MediaLocal.java"
   ], { cwd: tmp, env, stdio: ["ignore", "pipe", "inherit"] });
-  const stopped = once(server, "close");
-  const stop = () => server.kill("SIGTERM");
+  let running;
+  const stopped = once(server, "close").finally(() => running?.kill("SIGTERM"));
+  const stop = () => {
+    running?.kill("SIGTERM");
+    server.kill("SIGTERM");
+  };
   const timeout = setTimeout(stop, 30_000);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
@@ -58,12 +65,21 @@ try {
       stopped.then(() => reject(new Error("DynamoDB Local failed to start on loopback.")), reject);
     });
     clearTimeout(timeout);
-    const script = fileURLToPath(new URL("./media-local.ts", import.meta.url));
-    const result = spawnSync(process.execPath, ["--import", "tsx", script], {
-      env, stdio: "inherit", timeout: 90_000
-    });
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
+    for (const name of selected) {
+      // Separate processes isolate SDK clients, mocks and synthetic identities.
+      assert.ok(server.exitCode === null && !server.signalCode && !server.killed, "Local database stopped.");
+      const script = fileURLToPath(new URL(`./${name}-local.ts`, import.meta.url));
+      console.log(`Running ${name} transactions on 127.0.0.1:18128`);
+      running = spawn(process.execPath, ["--import", "tsx", script], {
+        env, stdio: "inherit", timeout: 90_000
+      });
+      const [code] = await once(running, "close");
+      running = undefined;
+      if (code !== 0) {
+        process.exitCode = code ?? 1;
+        break;
+      }
+    }
   } finally {
     clearTimeout(timeout);
     stop();

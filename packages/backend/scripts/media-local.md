@@ -10,6 +10,14 @@ Use the repository's installed Node dependencies, a JDK on `PATH` or under `JAVA
 node packages/backend/scripts/media-local.mjs /path/to/extracted-dynamodb-local
 ```
 
+The default runs the media suite. Append `moderation` to run only the [moderation and private notice checks](moderation-local.md). Append `all` to run media followed by moderation, stopping on the first failed suite.
+
+```sh
+node packages/backend/scripts/media-local.mjs /path/to/extracted-dynamodb-local all
+```
+
+Each suite runs in a separate Node process with its own synthetic data. Both share one temporary database server.
+
 Supply the directory containing `DynamoDBLocal.jar` and `DynamoDBLocal_lib`. The launcher starts its own in-memory server with telemetry disabled. It sets the Jetty listener to `127.0.0.1:18128` before startup and checks the bound address. Leave the port free. A port conflict or incompatible server layout prevents the tests from running. The launcher stops the server and removes its temporary files on exit. It downloads nothing.
 
 The suite uses dummy credentials and checks every resolved database request against the loopback address. It creates uniquely named posts and profiles tables, including both post indexes, and drops only tables it created. The media and queue clients use in-process stubs. Unexpected MediaConvert and SSM calls fail the suite. Sharp processes a small synthetic PNG.
