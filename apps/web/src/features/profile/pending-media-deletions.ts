@@ -1,8 +1,9 @@
-// After a partial purge the post is absent from the library. Retain only its
-// ID for the same owner, never an image, caption, signed request or token.
+// A post may disappear from the library before the server can confirm the
+// purge. Retain only the ID and confirmation state for this owner.
 const changed = "orbit:media-deletions";
 const temporary = new Map<string, string>();
 const key = (profileId: string) => "orbit:media-deletions:" + profileId;
+type Reminder = "unconfirmed" | "incomplete";
 
 export function deletionSnapshot(profileId: string) {
   const name = key(profileId);
@@ -15,16 +16,28 @@ export function deletionSnapshot(profileId: string) {
   }
 }
 
-export function pendingIds(snapshot: string) {
-  return snapshot.split(",").filter(id => /^[a-zA-Z0-9_-]{1,100}$/.test(id));
+export function pendingDeletions(snapshot: string) {
+  const reminders = new Map<string, Reminder>();
+  // Legacy bare IDs represent confirmed withdrawals with incomplete purges.
+  // A leading ? is outside the ID alphabet and denotes no receipt yet.
+  for (const entry of snapshot.split(",")) {
+    const match = /^(\??)([a-zA-Z0-9_-]{1,100})$/.exec(entry);
+    if (match) reminders.set(match[2], match[1] ? "unconfirmed" : "incomplete");
+  }
+  return reminders;
 }
 
-export function recordMediaDeletion(profileId: string, postId: string, incomplete: boolean) {
+export function recordMediaDeletion(profileId: string, postId: string, status: Reminder | "clear") {
   const name = key(profileId);
-  const ids = new Set(pendingIds(deletionSnapshot(profileId)));
-  if (incomplete) ids.add(postId);
-  else if (!ids.delete(postId)) return;
-  const value = [...ids].join(",");
+  const entries = pendingDeletions(deletionSnapshot(profileId));
+  if (status === "clear") {
+    if (!entries.delete(postId)) return;
+  } else {
+    // Retrying should never downgrade a confirmed withdrawal.
+    if (status === "unconfirmed" && entries.has(postId)) return;
+    entries.set(postId, status);
+  }
+  const value = [...entries].map(([id, state]) => state === "incomplete" ? id : "?" + id).join(",");
   try {
     if (value) localStorage.setItem(name, value);
     else localStorage.removeItem(name);

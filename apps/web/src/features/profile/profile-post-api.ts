@@ -164,6 +164,12 @@ export async function setPostLike(username: string, postId: string, liked: boole
   return { liked: data.liked, likeCount: data.likeCount };
 }
 
+export class MissingDeletionReceipt extends Error {
+  constructor() {
+    super("Post not found. This doesn’t confirm deletion. Keep the post reference for support.");
+  }
+}
+
 export async function deletePost({
   deleteMode = "soft",
   post,
@@ -175,6 +181,9 @@ export async function deletePost({
 }) {
   const idToken = await getCurrentIdToken();
   const query = deleteMode === "force" ? "?deleteMode=force" : "";
+  // Persist before sending. If the tab closes after withdrawal, the owner
+  // may no longer be able to find this post to check or finish deletion.
+  if (deleteMode === "force") recordMediaDeletion(post.profileId, post.postId, "unconfirmed");
   const response = await fetch(
     `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}${query}`,
     {
@@ -184,19 +193,20 @@ export async function deletePost({
     },
   );
 
-  if (!response.ok) {
-    const data = await response.json() as {
-      message?: string; code?: string; postId?: string; deleteMode?: string;
-    };
-    // Only this receipt confirms withdrawal despite a storage failure.
-    // A generic outage must leave the post visible and must not queue a purge.
-    if (response.status === 503 && data.code === "MEDIA_DELETE_INCOMPLETE" &&
-      deleteMode === "force" && data.deleteMode === "force" && data.postId === post.postId) {
-      recordMediaDeletion(post.profileId, post.postId, true);
-      return { incomplete: true };
-    }
-    throw new Error(data.message ?? "Could not delete post.");
+  if (deleteMode === "soft" && response.ok) return { incomplete: false };
+  if (deleteMode === "force" && response.status === 404) throw new MissingDeletionReceipt();
+  const data = await response.json().catch(() => null) as {
+    message?: string; code?: string; postId?: string; deleteMode?: string;
+  } | null;
+  const receipt = data?.deleteMode === "force" && data.postId === post.postId;
+  if (deleteMode === "force" && receipt && response.status === 503 && data.code === "MEDIA_DELETE_INCOMPLETE") {
+    recordMediaDeletion(post.profileId, post.postId, "incomplete");
+    return { incomplete: true };
   }
-  if (deleteMode === "force") recordMediaDeletion(post.profileId, post.postId, false);
+  if (!response.ok) throw new Error(data?.message ?? "Could not delete post.");
+  if (deleteMode === "force") {
+    if (response.status !== 200 || !receipt) throw new Error("Could not confirm permanent deletion.");
+    recordMediaDeletion(post.profileId, post.postId, "clear");
+  }
   return { incomplete: false };
 }

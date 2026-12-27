@@ -205,14 +205,18 @@ for (const source of ["Studio", "post viewer"]) {
     });
 }
 
-test("a generic deletion outage cannot withdraw a post or expose another owner's reminder", async ({ page, baseURL }) => {
+test("a generic deletion outage keeps the post visible until a manual retry succeeds", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   state.visibility = "FOLLOWERS";
   state.caption = "Still visible";
   await page.addInitScript(() => localStorage.setItem("orbit:media-deletions:someone-else", "post_private"));
-  await page.route("**/posts/post_test?deleteMode=force", route => route.request().method() === "DELETE"
-    ? route.fulfill({ status: 503, headers: cors, json: { message: "Temporary outage." } })
-    : route.fallback());
+  let requests = 0;
+  await page.route("**/posts/post_test?deleteMode=force", route => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    if (++requests === 1) return route.fulfill({ status: 503, headers: cors, json: { message: "Temporary outage." } });
+    if (requests === 2) return route.fulfill({ status: 200, headers: cors, json: { postId: "another_post", deleteMode: "force" } });
+    return route.fallback();
+  });
   await login(page);
   await page.getByRole("button", { name: "Manage post" }).click();
   const dialog = page.getByRole("dialog");
@@ -223,7 +227,82 @@ test("a generic deletion outage cannot withdraw a post or expose another owner's
   await dialog.getByRole("button", { name: "Close delete post?" }).click();
   await expect(page.getByText("Still visible")).toBeVisible();
   await expect(page.getByRole("region", { name: "Incomplete media deletion" })).toHaveCount(0);
+  await expect(page.getByText("post_private")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "Unconfirmed permanent deletion" });
+  await expect(panel.getByText("post_test")).toBeVisible();
   expect(state.deleted).toBe(false);
+  const retry = panel.getByRole("button", { name: "Retry permanent deletion" });
+  page.once("dialog", prompt => prompt.dismiss());
+  await retry.click();
+  expect(requests).toBe(1);
+  page.once("dialog", prompt => prompt.accept());
+  await retry.click();
+  await expect(panel.getByRole("alert")).toContainText("still unconfirmed");
+  await expect(page.getByText("Still visible")).toBeVisible();
+  state.failLibrary = true;
+  const refresh = page.waitForResponse(response => response.url().endsWith("/profiles/tester/posts") && response.status() === 503);
+  page.once("dialog", prompt => prompt.accept());
+  await retry.click();
+  await refresh;
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByText("Still visible")).toHaveCount(0);
+  expect(requests).toBe(3);
+  expect(state.deleted).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("orbit:media-deletions:someone-else"))).toBe("post_private");
+});
+
+test("an interrupted deletion persists only the reference, keeps 404 unconfirmed and can be dismissed", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "Private archive";
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/posts/post_test?deleteMode=force", async route => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    if (++state.deleteAttempts === 1) {
+      state.deleted = true;
+      await hold;
+      return route.abort();
+    }
+    return route.fulfill({ status: 404, headers: cors, json: { code: "POST_NOT_FOUND", message: "Post not found." } });
+  });
+  await login(page);
+  const key = "orbit:media-deletions:" + viewer.profileId;
+  const stored = () => page.evaluate(name => localStorage.getItem(name), key);
+  await page.getByRole("button", { name: "Manage post" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: /media files/ }).check();
+  expect(await stored()).toBeNull();
+  let cancelDismissal = false;
+  page.on("dialog", prompt => cancelDismissal ? prompt.dismiss() : prompt.accept());
+  try {
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect.poll(() => state.deleteAttempts).toBe(1);
+    expect(await stored()).toBe("?post_test");
+    await page.reload();
+  } finally {
+    release();
+  }
+  const panel = page.getByRole("region", { name: "Unconfirmed permanent deletion" });
+  await expect(panel.getByText("post_test")).toBeVisible();
+  await expect(page.getByText("Share your first post")).toBeVisible();
+  expect(state.deleteAttempts).toBe(1);
+  await panel.getByRole("button", { name: "Retry permanent deletion" }).click();
+  await expect(panel.getByRole("alert")).toContainText("doesn’t confirm deletion");
+  expect(await stored()).toBe("?post_test");
+  const dismiss = panel.getByRole("button", { name: "Dismiss reminder" });
+  cancelDismissal = true;
+  await dismiss.click();
+  await expect(panel).toBeVisible();
+  cancelDismissal = false;
+  await dismiss.click();
+  await expect(panel).toHaveCount(0);
+  expect(await stored()).toBeNull();
+  await page.reload();
+  await expect(page.getByText("Share your first post")).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  expect(state.deleteAttempts).toBe(2);
 });
 
 test("public previews are separate, reviewed, restored and editable without changing the caption", async ({ page, baseURL }) => {
@@ -607,6 +686,7 @@ test("a confirmed deletion stays removed if the follow-up library request fails"
   await expect(page.getByRole("button", { name: "Manage post" })).toHaveCount(0);
   expect(state.deleted).toBe(true);
   expect(state.permanent).toBe(false);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("orbit:media-deletions:")))).toEqual([]);
 });
 
 for (const start of ["/me/", "/activity/"]) {

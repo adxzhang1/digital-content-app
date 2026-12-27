@@ -3,17 +3,14 @@ import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-
 import { Trash2 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { allowsPublicPreview, audiences } from "@/features/create-post/studio";
-import { insightsKey, updatePostText } from "@/features/create-post/create-post-api";
-import { profileQueryKey } from "@/features/profile/profile-api";
-import {
-  deletePost, postDetailQueryKey, postsPageKey, profilePostsQueryKey, type PostsPage,
-} from "@/features/profile/profile-post-api";
+import { updatePostText } from "@/features/create-post/create-post-api";
+import { deletePost, postsPageKey, type PostsPage } from "@/features/profile/profile-post-api";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
-import { revokePostAccess } from "@/features/profile/post-cache";
 import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
 import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
+import { useRefreshStudioPost } from "./use-refresh-studio-post";
 import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./page.module.css";
 
@@ -22,6 +19,7 @@ type Props = { username: string; post: ProfilePostSummary; onClose: () => void }
 export function ManagePost({ username, post, onClose }: Props) {
   const client = useQueryClient();
   const { account } = useAuth();
+  const refreshPost = useRefreshStudioPost();
   const [caption, setCaption] = useState(post.caption);
   const [preview, setPreview] = useState(post.publicPreview ?? "");
   const [confirming, setConfirming] = useState(false);
@@ -39,13 +37,6 @@ export function ManagePost({ username, post, onClose }: Props) {
       });
     },
     onSuccess: (updated, removed) => {
-      if (removed && account?.profileId === post.profileId) {
-        // A successful deletion is authoritative even if the next refresh
-        // fails. Remove cached media and links before returning to the list.
-        revokePostAccess(client, username, account.userId, { kind: "deleted", postId: post.postId });
-        client.removeQueries({ queryKey: postDetailQueryKey(username, post.postId), type: "inactive" });
-        client.removeQueries({ queryKey: insightsKey(post.profileId), type: "inactive" });
-      }
       // A removed preview is absent in the response. Replace it explicitly in
       // the owner's library so a failed refresh can't resurrect the old text.
       if ("caption" in updated && account?.profileId === post.profileId) {
@@ -62,10 +53,7 @@ export function ManagePost({ username, post, onClose }: Props) {
           },
         );
       }
-      for (const queryKey of [
-        ["feed"], ["social"], insightsKey(post.profileId), profileQueryKey(username),
-        profilePostsQueryKey(username), postDetailQueryKey(username, post.postId),
-      ]) void client.invalidateQueries({ queryKey });
+      refreshPost(username, post, removed ? "removed" : "edited");
       onClose();
     },
   });
@@ -131,7 +119,7 @@ export function ManagePost({ username, post, onClose }: Props) {
       {mutation.isError && (
         <p className={styles.error} role="alert">
           {mutation.error instanceof TypeError ? "Check your connection and try again." : mutation.error.message}
-          {confirming && eraseMedia && " Some files may already be gone. Retry to finish deleting the post."}
+          {confirming && eraseMedia && " Some files may already be gone. Check the reminder in Studio."}
         </p>
       )}
     </Modal>
