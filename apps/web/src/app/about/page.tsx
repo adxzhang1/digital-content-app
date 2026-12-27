@@ -57,6 +57,8 @@ export default function About() {
             </dl>
             <p>
               Other people can still see the author, date, audience and a lock.
+              If you add a public preview to a restricted post, anyone can read that line.
+              An authorized moderator can inspect reported content.
               Sharing the post link won’t unlock it. Direct media links can work
               until they expire, and viewers can keep copies.
             </p>
@@ -104,16 +106,18 @@ export default function About() {
             </p>
             <p>
               To flag a creator’s post for review, open the three-dot menu on
-              the post and select <strong>Report post</strong>. Use the flag
+              the post and select <strong>Report post</strong>. For a public line on a
+              locked post, choose <strong>Report preview</strong>. Use the flag
               beside a comment to report it separately. Creators can remove
               comments on their own posts. If you lose access to a post and
               need help removing your own comment, send the post link or
               creator’s handle to <Link href="/help/?category=SAFETY">Safety and privacy</Link>.
             </p>
             <p>
-              To request a review of a moderation decision, open
-              {" "}<Link href="/help/?category=APPEAL">Moderation appeal</Link>.
-              Include the post link if available and explain what happened.
+              To appeal a decision, find the notice under <Link href="/activity/">Activity</Link>
+              {" "}→ Notices. Copy the case ID, choose <strong>Appeal decision</strong> and
+              paste it into your message. Explain why you want a review.
+              Without a notice, you can still <Link href="/help/?category=APPEAL">request a review</Link>.
             </p>
           </section>
           <section id="privacy">
@@ -129,7 +133,7 @@ export default function About() {
               Sign in on another device to see your saved creator posts and
               private account orbits.
               Your <Link href="/activity/">Activity</Link> inbox shows notifications
-              about follows, likes and comments for up to 60 days. The underlying
+              about follows, likes, comments and moderation decisions for up to 60 days. The underlying
               follows, likes and comments can last longer.
             </p>
             <h3>Help and account closure</h3>

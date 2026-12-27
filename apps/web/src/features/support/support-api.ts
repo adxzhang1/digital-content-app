@@ -15,6 +15,7 @@ export type SupportCase = {
   id: string;
   category: Category;
   status: "OPEN" | "REPLIED" | "CLOSED" | "WITHDRAWN";
+  canAddDetails?: boolean;
   revision: string;
   createdAt: string;
   updatedAt: string;

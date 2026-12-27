@@ -8,6 +8,8 @@ const lifetimeSeconds = 90 * 24 * 60 * 60;
 const cooldownSeconds = 60;
 const maxMessages = 12;
 
+const allowsUpdates = (topic: Category) => topic === "APPEAL" || topic === "SAFETY";
+
 export const messageBody = z.string().trim().min(1).max(1200)
   .transform(body => body.replace(/\r\n?/g, "\n"))
   .refine(body => !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(body));
@@ -38,9 +40,12 @@ const stored = z.object({
 }).refine(value => {
   if (value.status === "WITHDRAWN") return !value.messages.length && !!value.withdrawnFrom;
   if (!value.messages.length || value.withdrawnFrom) return false;
-  if (value.status === "REPLIED" && value.messages.length >= maxMessages) return false;
-  return value.messages.every((m, i) => m.author === (i % 2 === 0 ? "YOU" : "SUPPORT"))
-    && (value.messages.at(-1)?.author === "YOU") === (value.status === "OPEN");
+  if (value.status === "OPEN" && value.messages.length >= maxMessages) return false;
+  if (value.status === "REPLIED" && value.messages.length + 2 > maxMessages) return false;
+  if (value.messages[0].author !== "YOU") return false;
+  return value.messages.every((m, i) => i === 0 || value.messages[i - 1].author !== m.author ||
+    (m.author === "YOU" && allowsUpdates(value.category))) &&
+    (value.messages.at(-1)?.author === "YOU") === (value.status === "OPEN");
 });
 
 export type SupportCase = z.infer<typeof stored>;
@@ -53,9 +58,20 @@ export function supportKey(userId: string, topic: Category): Key {
 // The queue is a sparse KEYS_ONLY index. Only operators can read it. Neither
 // the index nor the public response contains an email or a request token.
 export function queueKey(value: SupportCase) {
-  return value.status === "OPEN" ? {
-    queue: "OPEN", position: value.updatedAt + "#" + value.id
-  } : {};
+  if (value.status !== "OPEN") return {};
+  // Adding another incident must not send the first unanswered one
+  // to the back of the operator queue.
+  const firstUnanswered = value.messages.findLastIndex(m => m.author === "SUPPORT") + 1;
+  return { queue: "OPEN", position: value.messages[firstUnanswered].createdAt + "#" + value.id };
+}
+
+function canAddDetails(item: SupportCase) {
+  return item.status === "OPEN" && allowsUpdates(item.category) && item.messages.length + 2 <= maxMessages;
+}
+
+export function mustCloseOnReply(item: SupportCase) {
+  // Leave room for one more exchange if the operator invites a follow-up.
+  return item.messages.length + 3 > maxMessages;
 }
 
 export function currentCase(item: Record<string, unknown> | undefined, key: Key, now: number) {
@@ -71,6 +87,7 @@ export function visibleCase(value: SupportCase) {
   const { id, category, status, revision, createdAt, updatedAt, expiresAt, messages } = value;
   return {
     id, category, status, revision, createdAt, updatedAt, expiresAt,
+    ...(canAddDetails(value) && { canAddDetails: true }),
     messages: messages.map(({ author, body, createdAt }) => ({ author, body, createdAt }))
   };
 }
@@ -110,9 +127,10 @@ export function submitCase(
 ): SupportCase | "conflict" | "limited" {
   const duplicate = before?.messages.find(m => m.author === "YOU" && m.requestId === input.requestId);
   if (before && duplicate) return duplicate.body === input.message ? before : "conflict";
-  if (before?.revision !== input.revision || before?.status === "OPEN") return "conflict";
+  if (before?.revision !== input.revision || (before && before.category !== input.category) ||
+      (before?.status === "OPEN" && !canAddDetails(before))) return "conflict";
   if (before && before.nextMessageAt > time.seconds) return "limited";
-  const ongoing = before?.status === "REPLIED" ? before : undefined;
+  const ongoing = before?.status === "REPLIED" || before?.status === "OPEN" ? before : undefined;
   return {
     id: ongoing?.id ?? randomUUID(), category: input.category, createdAt: ongoing?.createdAt ?? time.iso,
     ...revision(time), nextMessageAt: time.seconds + cooldownSeconds, status: "OPEN",
@@ -133,7 +151,7 @@ export function withdrawCase(before: SupportCase | undefined, expected: string, 
 
 export function replyToCase(before: SupportCase, body: string, close: boolean, time: Timestamp): SupportCase {
   if (before.status !== "OPEN" || before.expiresAt <= time.seconds) throw new Error("Inactive request.");
-  if (!close && before.messages.length + 1 >= maxMessages) throw new Error("Final reply must close the request.");
+  if (!close && mustCloseOnReply(before)) throw new Error("Final reply must close the request.");
   return {
     ...before, ...revision(time), status: close ? "CLOSED" : "REPLIED",
     messages: [...before.messages, { author: "SUPPORT", body: messageBody.parse(body), createdAt: time.iso }]

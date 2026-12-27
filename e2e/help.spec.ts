@@ -57,8 +57,10 @@ async function services(page: Page, baseURL?: string) {
       const previous = state.cases.find(item => item.category === input.category);
       if (input.revision !== previous?.revision) return send({}, 409);
       updated = conversation(input.category, "OPEN");
+      const ongoing = previous?.status === "REPLIED" || previous?.status === "OPEN";
+      if (ongoing) updated.id = previous.id;
       updated.messages = [
-        ...(previous?.status === "REPLIED" ? previous.messages : []),
+        ...(ongoing ? previous.messages : []),
         { author: "YOU", body: input.message, createdAt: updated.createdAt },
       ];
     } else if (request.method() === "DELETE") {
@@ -147,6 +149,40 @@ test("an appeal shares the case ID only in the private message after the author 
   expect(destinations.every(url => !url.includes(caseId))).toBe(true);
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(caseId);
 });
+
+for (const category of ["APPEAL", "SAFETY"] as const) {
+  test(`an open ${category} accepts another incident after explicit confirmation`, async ({ page, baseURL }) => {
+    const state = await services(page, baseURL);
+    const open = conversation(category, "OPEN");
+    open.messages = open.messages.slice(0, 1);
+    open.canAddDetails = true;
+    state.cases = [open];
+    await login(page, "/help/?category=" + category);
+    const add = page.getByRole("button", { name: category === "APPEAL" ? "Add another case" : "Add an incident" });
+    await expect(add).toBeVisible();
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await add.click();
+    const field = page.getByRole("textbox", { name: /Additional details/ });
+    const send = page.getByRole("button", { name: "Send update" });
+    await expect(send).toBeDisabled();
+    await field.fill("A different incident");
+    expect(state.submissions).toEqual([]);
+    state.failPost = 429;
+    await send.click();
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("Wait a minute");
+    await expect(field).toHaveValue("A different incident");
+    state.failPost = 0;
+    await send.click();
+    await expect(page.getByText("Message sent for manual review.")).toBeVisible();
+    await expect(page.getByText("A private question")).toBeVisible();
+    await expect(page.getByText("A different incident")).toBeVisible();
+    await expect(add).toHaveCount(0);
+    expect(state.submissions[0]).toEqual({
+      category, message: "A different incident", revision: open.revision, requestId: expect.any(String),
+    });
+    expect(state.submissions[1]).toEqual(state.submissions[0]);
+  });
+}
 
 test("Studio account settings link to a review request without submitting it", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);

@@ -41,6 +41,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   const client = useQueryClient();
   const [body, setBody] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [addingTo, setAddingTo] = useState<string>();
   const [withdrawal, setWithdrawal] = useState<string>();
   const previous = useRef<Submission | null>(null);
   const notice = useRef<HTMLParagraphElement>(null);
@@ -57,6 +58,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         existing => existing && [updated, ...existing.filter(entry => entry.category !== category)]);
       previous.current = null;
       setBody("");
+      setAddingTo(undefined);
       setConfirmed(false);
       setWithdrawal(undefined);
     },
@@ -64,6 +66,9 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   const busy = action.isPending || refreshing;
   const followUp = item?.status === "REPLIED";
   const active = item?.status === "OPEN" || followUp;
+  const canUpdate = item?.status === "OPEN" && item.canAddDetails === true &&
+    (category === "SAFETY" || category === "APPEAL");
+  const adding = canUpdate && item.id === addingTo;
   const confirmingWithdrawal = !!item && withdrawal === item.revision;
   const message = body.trim();
   const canSend = !!message && !busy && (category !== "CLOSURE" || confirmed);
@@ -72,7 +77,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   }, [action.status]);
 
   function send() {
-    if (!canSend || item?.status === "OPEN") return;
+    if (!canSend || (item?.status === "OPEN" && !adding)) return;
     // A dropped response may hide a successful send. Retry the same message
     // on the same revision with the same idempotency key, only on user action.
     if (previous.current?.message !== message || previous.current.revision !== item?.revision) {
@@ -95,6 +100,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         latest?.body === attempted.message && attempted.message === message) {
       previous.current = null;
       setBody("");
+      setAddingTo(undefined);
     }
   }
 
@@ -117,7 +123,9 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         </p>
       )}
       {item?.status === "OPEN" && (
-        <p>Check back here for a reply from Orbit support. You can follow up after a reply.</p>
+        <p>Check back here for a reply from Orbit support. {canUpdate
+          ? "You can add another " + (category === "APPEAL" ? "case" : "incident") + " to this request. Wait a minute between messages."
+          : "Wait for a reply before sending another message."}</p>
       )}
       {category === "CLOSURE" && active && <p id="support-guidance">{guidance.CLOSURE}</p>}
       {confirmingWithdrawal ? (
@@ -135,7 +143,13 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         </section>
       ) : (
         <>
-          {item?.status !== "OPEN" && (
+          {canUpdate && !adding && (
+            <button type="button" className={styles.secondary} disabled={busy} onClick={() => {
+              action.reset();
+              setAddingTo(item.id);
+            }}>{category === "APPEAL" ? "Add another case" : "Add an incident"}</button>
+          )}
+          {(item?.status !== "OPEN" || adding) && (
             <div className={styles.write}>
               <KeyboardGuide />
               {!!item && !active && (
@@ -145,7 +159,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               )}
               {(!followUp || category !== "CLOSURE") && <p id="support-guidance">{guidance[category]}</p>}
               <label htmlFor="support-message">
-                {followUp ? "Your follow-up" : "Your message"}
+                {adding ? "Additional details" : followUp ? "Your follow-up" : "Your message"}
                 <span>{body.length} / 1,200</span>
               </label>
               <textarea
@@ -164,7 +178,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               )}
               <button type="button" className={styles.primary} disabled={!canSend} onClick={send}>
                 <Send size={16} aria-hidden />
-                {action.isPending ? "Sending…" : followUp ? "Send follow-up" :
+                {action.isPending ? "Sending…" : adding ? "Send update" : followUp ? "Send follow-up" :
                   category === "CLOSURE" ? "Request a review" : "Send request"}
               </button>
             </div>

@@ -38,14 +38,16 @@ function Questions() {
       when available. Sending a support request won’t change billing.
     </>],
     ["How do I report a post or comment?", <>
-      Open the three-dot menu on the post and choose <strong>Report post</strong>. The flag next to a comment
+      Open the three-dot menu and choose <strong>Report post</strong> or, for a locked post’s public line,
+      {" "}<strong>Report preview</strong>. The flag next to a comment
       reports that comment. If you need help removing your own comment on a post you can no longer open,
       send a Safety and privacy request with the creator’s handle or post link. See our{" "}
       <Link href="/about/#community">community guidelines</Link>.
     </>],
     ["Can I appeal a moderation decision?", <>
-      Sign in and choose Moderation appeal. Tell us which decision you’re asking us to review and why.
-      Include the post link if you have it.
+      Yes. Open <Link href="/activity/">Activity</Link> → Notices, copy the case ID and choose
+      {" "}<strong>Appeal decision</strong>. Paste the ID into your message and explain why you want a review.
+      If you don’t have a notice, open <Link href="/help/?category=APPEAL">Moderation appeal</Link> directly.
     </>],
     ["How do I request account closure?", <>
       Send an <Link href="/help/?category=CLOSURE">account closure request</Link> for manual review.

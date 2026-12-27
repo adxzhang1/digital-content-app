@@ -139,6 +139,62 @@ test("replies and user follow-ups are revision checked and cannot overwrite with
   assert.equal((await handler(request("POST", { ...ticket(), revision: withdrawn.revision }))).statusCode, 429);
 });
 
+for (const category of ["APPEAL", "SAFETY"] as const) {
+  test(`additional ${category} incidents preserve queue order, identity, cooldown and reply space`, async t => {
+    const db = database(t);
+    const target = supportKey("viewer", category);
+    const current = async () => (await readCase(documentClient, table, target, timestamp().seconds))!;
+    const first = { ...ticket("First incident"), category };
+    const sent = await handler(request("POST", first));
+    assert.equal(JSON.parse(sent.body!).case.canAddDetails, true);
+    const original = await current();
+    const position = db.writes[0].input.Item!.position;
+    const update = { ...ticket("New incident"), category, revision: original.revision };
+    assert.equal((await handler(request("POST", update))).statusCode, 429);
+    db.advance(60);
+    const accepted = await handler(request("POST", update));
+    assert.equal(accepted.statusCode, 200);
+    assert.equal((await handler(request("POST", update))).body, accepted.body);
+    assert.equal((await handler(request("POST", { ...update, requestId: randomUUID() }))).statusCode, 409);
+    assert.equal(db.writes.length, 2);
+    assert.equal(db.writes[1].input.Item!.position, position);
+    const after = await current();
+    assert.equal(after.id, original.id);
+    assert.deepEqual(after.messages.map(m => m.body), ["First incident", "New incident"]);
+    assert.notEqual(after.revision, original.revision);
+    const time = timestamp();
+    await assert.rejects(writeCase(documentClient, table, target, original, replyToCase(original, "Old response", true, time),
+      time.seconds), ConditionalCheckFailedException);
+    const reply = replyToCase(after, "Please add details", false, time);
+    await writeCase(documentClient, table, target, after, reply, time.seconds);
+    assert.equal(db.writes.at(-1)!.input.Item!.queue, undefined);
+    let nextPosition;
+    for (let i = 4; i <= 11; i++) {
+      db.advance(60);
+      const previous = await current();
+      const result = await handler(request("POST", { ...ticket("More " + i), category, revision: previous.revision }));
+      assert.equal(result.statusCode, 200);
+      const item = JSON.parse(result.body!).case;
+      assert.equal(!!item.canAddDetails, i < 11);
+      const observed = db.writes.at(-1)!.input.Item!.position;
+      if (i === 4) nextPosition = observed;
+      assert.notEqual(observed, position);
+      assert.equal(observed, nextPosition);
+      if (i >= 10) {
+        const restricted = await current();
+        assert.throws(() => replyToCase(restricted, "Another reply", false, timestamp()));
+      }
+    }
+    const last = await current();
+    db.advance(60);
+    assert.equal((await handler(request("POST", { ...ticket(), category, revision: last.revision }))).statusCode, 409);
+    const closed = replyToCase(last, "Final response", true, timestamp());
+    await writeCase(documentClient, table, target, last, closed, timestamp().seconds);
+    assert.equal((await current()).messages.length, 12);
+    assert.equal((await current()).status, "CLOSED");
+  });
+}
+
 test("the final exchange must close and only a fresh explicit edit can replace that case", async t => {
   const db = database(t);
   await handler(request("POST", ticket()));

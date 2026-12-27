@@ -1,7 +1,7 @@
 import { QueryCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import {
-  category, messageBody, queueKey, readCase, replyToCase, timestamp, writeCase
+  category, messageBody, mustCloseOnReply, queueKey, readCase, replyToCase, timestamp, writeCase
 } from "../lib/support.js";
 
 const operation = z.enum(["list", "view", "reply", "close"]);
@@ -81,7 +81,7 @@ export async function reviewSupport(
   if (current.category === "CLOSURE") {
     terminal.print("Closing this conversation never deletes an account, cancels a renewal or removes data.");
   }
-  if (operation === "reply" && current.messages.length >= 11) {
+  if (operation === "reply" && mustCloseOnReply(current)) {
     terminal.print("The next reply must end this conversation. Use close after review.");
     return;
   }
