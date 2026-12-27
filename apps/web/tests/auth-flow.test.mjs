@@ -61,7 +61,7 @@ test("both navigation links preserve known page modes and discard private or unk
   for (const path of [
     "/?tab=following", "/?orbit=sunset", "/?post=orbit-motion", "/me/?create=1", "/about/",
     "/help/?category=APPEAL", "/explore/?creator=miareyes", "/explore/?topic=Music&view=creators",
-    "/profiles/artist-2/", "/orbits/?add=artist-2",
+    "/profiles/artist-2/", "/orbits/?add=artist-2", "/activity/?notices=1",
   ]) {
     const [pathname, query = ""] = path.split("?");
     assert.equal(navigationSignInLink(pathname, query), "/auth/?next=" + encodeURIComponent(path));

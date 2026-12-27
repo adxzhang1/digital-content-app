@@ -4,6 +4,8 @@ import { activityIdPattern } from "../lib/activity.js";
 import { activityPage, markActivityRead } from "../lib/activity-inbox.js";
 import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
 import { json, parseJsonBody } from "../lib/http.js";
+import { requireEnv } from "../lib/env.js";
+import { noticePage } from "../lib/moderation-notice.js";
 
 const readRequest = z.strictObject({ throughId: z.string().regex(activityIdPattern) });
 
@@ -15,7 +17,11 @@ async function activity(event: APIGatewayProxyEventV2) {
     if (cursor !== undefined && !activityIdPattern.test(cursor)) {
       return json(400, { message: "Invalid activity cursor." });
     }
-    return json(200, await activityPage(viewer.profileId, cursor, event.queryStringParameters?.notices === "1"));
+    const notices = event.queryStringParameters?.notices;
+    if (notices === "only") {
+      return json(200, await noticePage(requireEnv("POSTS_TABLE_NAME"), viewer.profileId, cursor));
+    }
+    return json(200, await activityPage(viewer.profileId, cursor, notices === "1"));
   }
 
   if (event.routeKey !== "PUT /me/activity/read") return json(404, { message: "Unknown route." });

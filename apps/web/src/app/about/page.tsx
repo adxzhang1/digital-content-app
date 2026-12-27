@@ -114,10 +114,11 @@ export default function About() {
               creator’s handle to <Link href="/help/?category=SAFETY">Safety and privacy</Link>.
             </p>
             <p>
-              To appeal a decision, find the notice under <Link href="/activity/">Activity</Link>
-              {" "}→ Notices. Copy the case ID, choose <strong>Appeal decision</strong> and
+              To appeal a decision, open <Link href="/activity/?notices=1">Activity → Notices</Link>.
+              {" "}Copy the case ID, choose <strong>Appeal decision</strong> and
               paste it into your message. Explain why you want a review.
               Without a notice, you can still <Link href="/help/?category=APPEAL">request a review</Link>.
+              {" "}Include the approximate date, what changed and a post link if available.
             </p>
           </section>
           <section id="privacy">

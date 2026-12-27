@@ -45,9 +45,10 @@ function Questions() {
       <Link href="/about/#community">community guidelines</Link>.
     </>],
     ["Can I appeal a moderation decision?", <>
-      Yes. Open <Link href="/activity/">Activity</Link> → Notices, copy the case ID and choose
+      Yes. Open <Link href="/activity/?notices=1">Activity → Notices</Link>, copy the case ID and choose
       {" "}<strong>Appeal decision</strong>. Paste the ID into your message and explain why you want a review.
-      If you don’t have a notice, open <Link href="/help/?category=APPEAL">Moderation appeal</Link> directly.
+      Notices expire after 60 days. If you can’t find one, open <Link href="/help/?category=APPEAL">Moderation appeal</Link>
+      {" "}and include the approximate date, what changed and a post link if you have it.
     </>],
     ["How do I request account closure?", <>
       Send an <Link href="/help/?category=CLOSURE">account closure request</Link> for manual review.

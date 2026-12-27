@@ -7,7 +7,7 @@ import { v7 as uuidv7 } from "uuid";
 import { activityIdPattern, inboxKey, newActivity, readKey } from "../lib/activity.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { decide } from "../lib/moderation-decision.js";
-import { noticePut } from "../lib/moderation-notice.js";
+import { noticeWrites } from "../lib/moderation-notice.js";
 import { listReports } from "../lib/moderation-queue.js";
 import { inspect } from "../lib/moderation-review.js";
 import { reportKey } from "../lib/reports.js";
@@ -67,11 +67,15 @@ test("each web decision writes exactly one private notice to the affected author
     const items = writes.at(-1)!.input.TransactItems!;
     const puts = items.flatMap(item => item.Put ?? []);
     assert.equal(puts[0].Item?.PK, "MODERATION#CLOSED");
-    assert.equal(puts.length, action === "resolve" ? 1 : 2);
+    assert.equal(puts.length, action === "resolve" ? 1 : 3);
     if (action === "resolve") continue;
     const notice = puts[1].Item!;
     const recipientProfileId = commentId ? "writer" : "creator";
-    assert.equal(items.at(-1)!.Put, puts[1]);
+    assert.equal(items.at(-1)!.Put, puts[2]);
+    assert.deepEqual(puts[2].Item, {
+      PK: "PROFILE#" + recipientProfileId, SK: "NOTICE#" + notice.id, expiresAt: notice.expiresAt
+    });
+    assert.equal(puts[2].ConditionExpression, "attribute_not_exists(PK)");
     assert.equal(puts[1].ConditionExpression, "attribute_not_exists(PK)");
     assert.match(notice.id, activityIdPattern);
     assert.notEqual(notice.id, decision.caseId);
@@ -92,10 +96,10 @@ test("each web decision writes exactly one private notice to the affected author
 });
 
 function fixture() {
-  return noticePut("posts", "writer", {
+  return noticeWrites("posts", "writer", {
     caseId: uuidv7(), action: "remove-comment", rationale: "rights", target: "comment",
     postId: "work", commentId: "reply", reason: "other", reportedAt: now, decidedAt: now
-  }).Put.Item;
+  })[0].Put.Item;
 }
 
 const request = (notices?: string, profileId = "writer") => ({
@@ -140,6 +144,49 @@ test("opt-in notices require the correct inbox, strict fields and lifetime witho
       rationale: "rights", createdAt: now, postId: "work", commentId: "reply", read: false
     }]
   });
+  assert.equal(batches, 1);
+});
+
+test("direct notices use a bounded owner-only query, skip expired pointers and share the read watermark", async t => {
+  const older = fixture();
+  const newer = fixture();
+  const cursor = uuidv7();
+  const index = (id: string) => ({ PK: "PROFILE#writer", SK: "NOTICE#" + id });
+  const pointer = (id: string) => ({ ...index(id), expiresAt: newer.expiresAt });
+  const stranger = { ...fixture(), recipientProfileId: "other" };
+  let batches = 0;
+  t.mock.method(documentClient, "send", async (cmd: QueryCommand | BatchGetCommand) => {
+    if (cmd instanceof QueryCommand) {
+      assert.equal(cmd.input.ConsistentRead, true);
+      assert.equal(cmd.input.Limit, 24);
+      assert.equal(cmd.input.ScanIndexForward, false);
+      assert.deepEqual(cmd.input.ExclusiveStartKey, index(cursor));
+      assert.deepEqual(cmd.input.ExpressionAttributeValues, { ":owner": "PROFILE#writer", ":prefix": "NOTICE#" });
+      return {
+        Items: [
+          pointer(newer.id), pointer(older.id), pointer(stranger.id),
+          { ...pointer(uuidv7()), expiresAt: 1 }, { ...pointer(uuidv7()), PK: "PROFILE#other" },
+          pointer("invalid")
+        ],
+        LastEvaluatedKey: index(older.id)
+      };
+    }
+    assert.ok(cmd instanceof BatchGetCommand);
+    assert.deepEqual(cmd.input.RequestItems?.posts.Keys, [
+      readKey("writer"), ...[newer, older, stranger].map(item => inboxKey("writer", item.id))
+    ]);
+    batches++;
+    return { Responses: { posts: [
+      older, stranger, fixture(), newer, { ...readKey("writer"), throughId: older.id }
+    ] } };
+  });
+  const result = await handler({
+    ...request("only"), queryStringParameters: { notices: "only", cursor, profileId: "other" }
+  });
+  assert.equal(result.headers?.["cache-control"], "private, no-store");
+  const { events, nextCursor } = JSON.parse(result.body!);
+  assert.equal(nextCursor, older.id);
+  assert.deepEqual(events.map((row: Row) => [row.caseId, row.read]), [[newer.caseId, false], [older.caseId, true]]);
   assert.equal(batches, 1);
 });
 

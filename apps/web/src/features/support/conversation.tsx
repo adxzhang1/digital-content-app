@@ -21,7 +21,7 @@ const guidance = {
   BILLING: <>For payment details or cancellations, open <Link href="/me/subscriptions/">Memberships</Link>.
     Sending a message won’t change your billing.</>,
   SAFETY: "Tell us what happened. Include a post link or username if it helps us find the issue.",
-  APPEAL: "Tell us why we should review the decision. If you have a case ID, paste it here from Activity → Notices.",
+  APPEAL: "Tell us why we should review the decision. Paste your case ID from Activity → Notices. If you can’t find it, include the approximate date, what changed and a post link if available.",
   CLOSURE: <>Sending this request won’t close your account, delete data or cancel payments.
     {" "}<Link href="/me/subscriptions/">Manage memberships</Link> separately.</>,
 };

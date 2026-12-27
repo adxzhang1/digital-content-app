@@ -47,6 +47,8 @@ Each social event returns `id`, `kind` (`LIKE`, `FOLLOW` or `COMMENT`), `created
 
 Use `GET /me/activity?notices=1` to include private `MODERATION` notices in the same feed. A web decision that affects content writes a notice to the affected author in the same transaction. A removed comment goes to the commenter. Other actions go to the post creator. A dismissal sends nothing. Notices follow the same 60-day expiry and read watermark. A notice has its own event ID, a separate case ID, action, rationale, time and target IDs. It has no actor, reporter or copy of the content. A restoration references the original case. Older clients omit notices.
 
+Use `GET /me/activity?notices=only` for a dedicated view. A new decision writes a `NOTICE#<activityId>` pointer next to the recipient’s inbox entry with the same expiry. One consistent query reads up to 24 pointers. One batch fetches the current notices and read watermark. The service derives the recipient from authentication and rechecks each record. No social history, moderator audit, captions or media are loaded. Notices from before this lookup was introduced remain in **All** until expiry.
+
 An affected author can use **Activity → Notices → Copy case ID** and **Appeal decision**. Paste the ID into the private Help message. The appeal link opens the topic without putting a case reference into browser history.
 
 Pass the newest seen event ID to `PUT /me/activity/read` as `{"throughId":"…"}`. The transaction checks that the event still exists in this recipient’s inbox and has not expired. It advances the read boundary by UUIDv7 order. Older or repeated requests return the existing boundary. If the event is gone, refresh the inbox after the 404 response.

@@ -5,7 +5,7 @@ import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { feedIndexKeys } from "./feed-index.js";
 import { decisionItems, postGuard, type Post } from "./moderation.js";
-import { noticePut } from "./moderation-notice.js";
+import { noticeWrites } from "./moderation-notice.js";
 import { action, caseKey, conflictMarker, hideRecord, publicDecision, rationale, token } from "./moderation-queue.js";
 import { loadReview, snapshot } from "./moderation-review.js";
 import type { Moderator } from "./moderator.js";
@@ -113,7 +113,7 @@ export async function decide(
     }
     const recipient = input.action === "remove-comment" ? reviewed.comment?.profileId : entry.row.profileId;
     if (!recipient) throw new StaleReview();
-    items.push(noticePut(table, recipient, decision));
+    items.push(...noticeWrites(table, recipient, decision));
   }
   await documentClient.send(new TransactWriteCommand({
     ClientRequestToken: caseId,

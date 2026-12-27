@@ -4,6 +4,7 @@ function allowedDestination(path: string) {
   // The URL is user input. Keep the list small, even for same-origin paths.
   if (
     path === "/me/?create=1" ||
+    path === "/activity/?notices=1" ||
     /^\/explore\/\?(?:creator=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]|view=creators|search=1)$/.test(path) ||
     /^\/explore\/\?topic=(?:Photography|Music|Travel|Style|Outdoors|Art)(?:&view=creators)?$/.test(path) ||
     /^\/help\/\?category=(?:ACCOUNT|BILLING|SAFETY|APPEAL|CLOSURE)$/.test(path) ||

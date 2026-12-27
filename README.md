@@ -51,7 +51,7 @@ The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises AWS 
 | [Web](apps/web/README.md) | Next.js static export in a private S3 bucket behind CloudFront. Firebase sessions and TanStack Query in the browser. |
 | [API and media](packages/backend/README.md) | API Gateway HTTP API, Lambda, on-demand DynamoDB, direct S3 uploads, SQS workers, Sharp images, MediaConvert HLS, signed CloudFront delivery. |
 | [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index, bounded follow queries and local benchmarks with up to 120,000 synthetic profiles. |
-| [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, the report queue, web decisions, restoration and an operator CLI. |
+| [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, the report queue, web decisions, private notices, [appeal verification](packages/backend/VERIFY-APPEAL.md) and restoration. |
 | [Support](packages/backend/SUPPORT.md) | Private requests, replies, withdrawal, expiry and operator access. |
 | [Payments](packages/backend/BILLING.md) | Secure configuration, Stripe Connect onboarding, signed webhooks and entitlement reconciliation. |
 | [AWS release](infra/README.md) | CDK stages, deployment checks, static publishing, rollback, cost controls and incident response. |

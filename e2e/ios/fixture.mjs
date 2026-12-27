@@ -118,9 +118,10 @@ function handle(request, response) {
       posts: [{ ...post, mediaType: "IMAGE", thumbnailUrl: post.thumbnail.url }],
     });
     case "/api/me/activity": {
-      const notices = new URL(request.url, origin).searchParams.get("notices") === "1";
+      const notices = new URL(request.url, origin).searchParams.get("notices");
+      if (notices === "only") return json({ events: moderator ? [] : [hiddenPostNotice] });
       return json({ events: [
-        ...(!moderator && notices ? [hiddenPostNotice] : []),
+        ...(!moderator && notices === "1" ? [hiddenPostNotice] : []),
         {
           id: "event", kind: "LIKE", postId: post.postId, read: false, createdAt: post.createdAt,
           actor: { username: "sunset", profileId: "fixture-visitor", displayName: "Orbit Visitor" },

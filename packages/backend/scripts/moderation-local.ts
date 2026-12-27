@@ -21,7 +21,7 @@ import { feedIndexKeys } from "../src/lib/feed-index.js";
 import { reportKey } from "../src/lib/reports.js";
 
 assert.equal(process.argv.length, 2, "Run without arguments against DynamoDB Local.");
-const endpoint = "http://127.0.0.1:18127";
+const endpoint = "http://127.0.0.1:18128";
 const prefix = "LocalModerator-" + randomUUID();
 const posts = prefix + "-Posts";
 const users = prefix + "-Users";
@@ -53,7 +53,7 @@ db.middlewareStack.add(next => async args => {
   };
   assert.equal(request.protocol, "http:");
   assert.equal(request.hostname, "127.0.0.1");
-  assert.equal(request.port, 18127);
+  assert.equal(request.port, 18128);
   assert.equal(request.path, "/");
   if (request.headers["x-amz-target"]?.endsWith(".TransactWriteItems")) {
     await beforeWrite?.(args.input as TransactWriteItemsCommandInput);
@@ -575,6 +575,8 @@ async function checkNotices() {
       ...event, expiresAt: Math.floor(Date.parse(decidedAt) / 1000) + 60 * 86400
     });
     const inbox = events.get(recipientProfileId) ?? [];
+    const pointer = { PK: "PROFILE#" + recipientProfileId, SK: "NOTICE#" + id };
+    assert.deepEqual(await read(pointer), { ...pointer, expiresAt: rest.expiresAt });
     inbox.unshift({ ...event, caseId, id, read: false });
     events.set(recipientProfileId, inbox);
   }
@@ -592,6 +594,9 @@ async function checkNotices() {
     assert.equal(page.statusCode, 200);
     assert.equal(page.headers?.["cache-control"], "private, no-store");
     assert.deepEqual(JSON.parse(page.body!), { events: events.get(viewer.user.profileId) ?? [] });
+    const direct = await activity(viewer, { notices: "only" });
+    assert.equal(direct.statusCode, 200);
+    assert.deepEqual(JSON.parse(direct.body!), JSON.parse(page.body!));
   }
   const newest = rows.at(-1)!;
   const { recipient } = expectedNotices.get(newest.caseId)!;
@@ -600,11 +605,17 @@ async function checkNotices() {
   await put(posts, copied);
   const wrongInbox = await activity(reporter, { notices: "1" });
   assert.deepEqual(JSON.parse(wrongInbox.body!), { events: [] });
+  const misplaced = { PK: copied.PK, SK: "NOTICE#" + newest.id, expiresAt: newest.expiresAt };
+  await put(posts, misplaced);
+  const direct = await activity(reporter, { notices: "only" });
+  assert.deepEqual(JSON.parse(direct.body!), { events: [] });
+  await remove(misplaced);
   assert.equal((await activity(reporter, {}, newest.id)).statusCode, 404);
   await remove(copied);
   assert.equal((await activity(recipient, {}, newest.id)).statusCode, 200);
-  const read = await activity(recipient, { notices: "1" });
-  assert.equal(JSON.parse(read.body!).events[0].read, true);
+  const marked = await activity(recipient, { notices: "1" });
+  assert.equal(JSON.parse(marked.body!).events[0].read, true);
+  assert.deepEqual(JSON.parse((await activity(recipient, { notices: "only" })).body!), JSON.parse(marked.body!));
   console.log("Passed exactly-once private notices, recipient-only read updates and legacy activity.");
 }
 
