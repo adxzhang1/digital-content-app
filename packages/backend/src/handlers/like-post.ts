@@ -105,7 +105,10 @@ export async function handler(
             } }
           : { Delete: {
               TableName, Key: reaction,
-              ConditionExpression: before.activityId ? "activityId = :id" : "attribute_exists(PK)",
+              // A delayed unlike for a legacy marker must not delete a newer like.
+              ConditionExpression: before.activityId
+                ? "activityId = :id"
+                : "attribute_exists(PK) AND attribute_not_exists(activityId)",
               ExpressionAttributeValues: before.activityId ? { ":id": before.activityId } : undefined
             } },
         ...(activity ? activity.writes : removeActivity(profileId, before.activityId))

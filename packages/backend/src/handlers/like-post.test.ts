@@ -37,7 +37,7 @@ test("only a viewer's own marker can change the count, even after a repeated req
     const add = Boolean(marker.Put);
     assert.equal(marker.Put?.Item?.SK ?? marker.Delete?.Key?.SK, "LIKE#viewer");
     assert.equal(marker.Put?.ConditionExpression ?? marker.Delete?.ConditionExpression,
-      add ? "attribute_not_exists(PK)" : "attribute_exists(PK)");
+      add ? "attribute_not_exists(PK)" : "attribute_exists(PK) AND attribute_not_exists(activityId)");
     if(add===liked) throw new TransactionCanceledException({$metadata:{},message:"repeat", CancellationReasons:[{}, {Code:"ConditionalCheckFailed"}]});
     liked = add;
     post.likeCount += Number(counter.Update?.ExpressionAttributeValues?.[":delta"]);
@@ -64,4 +64,32 @@ test("profile totals cover all pages of the published index",async t=>{
   });
   const result = await handler(event("GET"));
   assert.deepEqual(JSON.parse(result.body!).profile.counts,{posts:3,likes:"1,001"});
+});
+
+test("a legacy unlike racing a new reaction preserves the replacement marker and count", async t => {
+  const { handler } = await import("./like-post.js");
+  const post = { profileId: "creator", postId: "abc", status: "READY", likeCount: 1 };
+  let reads = 0;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: { profileId: post.profileId } };
+    if (command instanceof TransactGetCommand) {
+      const item = reads++ === 0 ? {} : { activityId: "new-like" };
+      return { Responses: [{ Item: post }, { Item: item }] };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    const items = command.input.TransactItems!;
+    assert.equal(items.length, 2);
+    assert.equal(items[1].Delete?.ConditionExpression,
+      "attribute_exists(PK) AND attribute_not_exists(activityId)");
+    throw new TransactionCanceledException({
+      $metadata: {}, message: "Replaced marker",
+      CancellationReasons: [{}, { Code: "ConditionalCheckFailed" }]
+    });
+  });
+  const result = await handler(event("DELETE"));
+  assert.equal(result.statusCode, 200);
+  assert.equal(reads, 2);
+  const body = JSON.parse(result.body!);
+  assert.equal(body.liked, true);
+  assert.equal(body.likeCount, 1);
 });
