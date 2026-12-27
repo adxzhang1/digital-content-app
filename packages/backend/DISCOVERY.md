@@ -6,6 +6,7 @@
 | `GET /feed` | Onboarded | Same order, with access, hearts and saves checked for the viewer |
 | `GET /feed?following=true` | Onboarded | Recent posts from followed creators |
 | `GET /me/subscriptions` | Onboarded | Up to 60 creators the viewer follows |
+| `GET /creators/search?q=ari` | Anonymous | Creators whose handles start with `ari` |
 
 The three feed options accept `limit` from 1 through 12 and default to 8.
 They return `{ posts, nextCursor? }`. Each post includes a creator `profile`
@@ -15,6 +16,26 @@ list returns `{ profiles, nextCursor? }`. Pass a returned `nextCursor` unchanged
 as the URL-encoded `cursor` with the same feed options to request the next page.
 Only absence of a cursor marks the end. A stale index entry or a group with
 no eligible posts can produce an empty page.
+
+## Creator directory
+
+Search by lowercase handle prefix without the leading `@`. The query `q`
+accepts 2–32 letters, digits or hyphens, starting with a letter or digit.
+`limit` defaults to 12 and supports 1 through 12. Results are in handle order.
+Send the returned `nextCursor` as `cursor` with the same prefix. A short or
+empty page can still have a cursor when an old pointer is filtered out.
+Each result contains `profileId`, `username`, `displayName`, `bio` and an
+optional signed avatar under `image`.
+
+Account setup puts one small pointer in the same DynamoDB transaction as
+the username reservation and profile. In ProfilesTable the partition key
+is `SEARCH#<first two characters>` and the sort key is `USERNAME#<handle>`.
+The only other attribute is `profileId`. Search uses a single key query
+of up to 13 pointers. A complete handle on the first page also triggers a
+direct username lookup so exact results include older accounts before
+directory indexing. A strongly consistent batch checks at most 24 alias
+and profile keys. Stale or mismatched entries are skipped before signing
+avatars. A profile edit requires no additional directory writes.
 
 ## DynamoDB queries and bounds
 

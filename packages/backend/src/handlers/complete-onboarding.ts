@@ -7,6 +7,7 @@ import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import { getAuthenticatedUser } from "../lib/auth.js";
+import { creatorKey, creatorSearchKey, usernameKey, usernamePattern } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -20,7 +21,7 @@ const onboardingSchema = z.object({
     .trim()
     .toLowerCase()
     .regex(
-      /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/,
+      usernamePattern,
       "Username must be 4-32 lowercase letters, numbers, or hyphens."
     ),
   displayName: z.string().trim().min(1, "Display name is required.").max(80)
@@ -126,8 +127,7 @@ export async function handler(
             Put: {
               TableName: profilesTableName,
               Item: {
-                PK: `USERNAME#${username}`,
-                SK: "METADATA",
+                ...usernameKey(username),
                 profileId
               },
               ConditionExpression: "attribute_not_exists(PK)"
@@ -137,12 +137,19 @@ export async function handler(
             Put: {
               TableName: profilesTableName,
               Item: {
-                PK: `PROFILE#${profileId}`,
-                SK: "METADATA",
+                ...creatorKey(profileId),
                 ...profile,
                 createdAt
               },
               ConditionExpression: "attribute_not_exists(PK)"
+            }
+          },
+          {
+            // The canonical username put above guards uniqueness. A stale
+            // derived pointer must never block a legitimate registration.
+            Put: {
+              TableName: profilesTableName,
+              Item: { ...creatorSearchKey(username), profileId }
             }
           }
         ]
