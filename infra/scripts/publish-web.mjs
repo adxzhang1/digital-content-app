@@ -28,8 +28,11 @@ for (const file of ["index.html", "404.html", "profiles/view/index.html", "profi
 if (files.some(file => /(^|\/)\.env|\.(pem|p12|key|map)$/i.test(file))) {
   throw new Error("Refusing to publish private files or source maps.");
 }
-if (!files.some(file => file.startsWith("_next/static/") && file.endsWith(".js") &&
-    readFileSync(join(site, file)).includes(ApiUrl))) {
+const scripts = files.filter(file => file.startsWith("_next/static/") && file.endsWith(".js"));
+if (stackName === "DigitalContentApp-prod") {
+  const { checkProductionExport } = await import("./check-web-config.mjs");
+  checkProductionExport(scripts.map(file => readFileSync(join(site, file), "utf8")), ApiUrl);
+} else if (!scripts.some(file => readFileSync(join(site, file)).includes(ApiUrl))) {
   throw new Error(`Rebuild with NEXT_PUBLIC_API_URL=${ApiUrl} before publishing to ${stackName}.`);
 }
 
@@ -96,7 +99,9 @@ function publish() {
   const common = ["--no-follow-symlinks", "--only-show-errors", "--exclude", "*.DS_Store"];
   aws("s3", "sync", join(site, "_next/static/"), target + "_next/static/", ...common,
     "--cache-control", "public,max-age=31536000,immutable");
-  aws("s3", "sync", site, target, ...common, "--exclude", "_next/static/*",
+  // Restoring an older export can change an image without changing its
+  // length. Sync can skip that object when the destination is newer.
+  aws("s3", "cp", site, target, "--recursive", ...common, "--exclude", "_next/static/*",
     "--exclude", "*.html", "--exclude", "*.txt", "--cache-control", "public,max-age=300");
   aws("s3", "cp", site, target, "--recursive", ...common, "--exclude", "*",
     "--include", "*.html", "--include", "*.txt", "--exclude", "_next/static/*",

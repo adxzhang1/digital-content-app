@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -38,6 +38,11 @@ test("publisher validates the export, API endpoint and destination before any wr
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /immutable[\s\S]+s-maxage=60[\s\S]+create-invalidation/);
   assert.doesNotMatch(result.stdout, /--delete/);
+  // Restore mutable assets even if a previous version has the same size.
+  const uploads = result.stdout.split("\n").filter(line => line.startsWith("aws s3 "));
+  assert.match(uploads[0], /^aws s3 sync .+_next\/static\//);
+  assert.match(uploads[1], /^aws s3 cp .+--recursive .+--exclude _next\/static\/\* .+max-age=300/);
+  assert.match(uploads[2], /^aws s3 cp .+--include \*\.html --include \*\.txt/);
 
   // Simulate a prior release. Any unexpected operation (including a write)
   // fails the test. The retention plan must also ignore the current chunk.
@@ -74,4 +79,59 @@ test("publisher validates the export, API endpoint and destination before any wr
   assert.equal(report.recentChunksRetained, 1);
   asset("credentials.pem", "");
   assert.match(publish().stderr, /Refusing to publish/);
+});
+
+test("production validates the actual exported API and independently pinned Firebase app", t => {
+  const root = mkdtempSync(join(tmpdir(), "publish-prod-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const script = join(root, "infra/scripts/publish-web.mjs");
+  mkdirSync(dirname(script), { recursive: true });
+  copyFileSync(new URL("../scripts/publish-web.mjs", import.meta.url), script);
+  // Resolve the parser from the repository's existing TypeScript installation.
+  symlinkSync(new URL("../scripts/check-web-config.mjs", import.meta.url),
+    join(dirname(script), "check-web-config.mjs"));
+  const outputs = join(root, "outputs.json");
+  const api = "https://production.execute-api.us-west-2.amazonaws.com";
+  writeFileSync(outputs, JSON.stringify({ "DigitalContentApp-prod": {
+    ApiUrl: api, WebBucketName: "production-web-bucket",
+    WebDistributionId: "PROD123", WebUrl: "https://production.cloudfront.net"
+  } }));
+  const site = join(root, "apps/web/out");
+  for (const file of ["index.html", "404.html", "profiles/view/index.html", "profiles/view/posts/view/index.html"]) {
+    mkdirSync(dirname(join(site, file)), { recursive: true });
+    writeFileSync(join(site, file), "");
+  }
+  const scripts = join(site, "_next/static");
+  mkdirSync(scripts, { recursive: true });
+  const app = join(scripts, "app.js");
+  const firebase = {
+    apiKey: "approved-api-key", authDomain: "published.firebaseapp.com",
+    projectId: "published", appId: "1:0123456789:web:approved"
+  };
+  function run(config) {
+    return spawnSync(process.execPath, [script, outputs, "--dry-run"], {
+      encoding: "utf8", env: { PATH: "", ORBIT_PROD_FIREBASE_CONFIG: config }
+    });
+  }
+  const approved = JSON.stringify(firebase);
+  writeFileSync(app, `const url="${api}", settings=${approved};`);
+  assert.match(run().stderr, /Set ORBIT_PROD_FIREBASE_CONFIG/);
+  assert.match(run("bad-json").stderr, /Set ORBIT_PROD_FIREBASE_CONFIG/);
+  assert.match(run(approved).stderr, /Could not verify/);
+  // Representative minified export and a formatted copy with reordered keys.
+  writeFileSync(app, `let b={apiBaseUrl:function(a,b){if(!a)throw Error(b);return a}("${api}","NEXT_PUBLIC_API_URL"),firebase:{apiKey:"approved-api-key",authDomain:"published.firebaseapp.com",projectId:"published",appId:"1:0123456789:web:approved"}};`);
+  const result = run(approved);
+  assert.equal(result.status, 0, result.stderr);
+  const stale = join(scripts, "stale.js");
+  writeFileSync(stale, `const config = { "firebase": ${approved}, "apiBaseUrl": "${api}" };`);
+  assert.equal(run(approved).status, 0);
+  writeFileSync(stale, `const config = { firebase: ${approved}, apiBaseUrl: "https://dev.example.test" };`);
+  assert.match(run(approved).stderr, /NEXT_PUBLIC_API_URL/);
+  for (const field of Object.keys(firebase)) {
+    const mixed = JSON.stringify({ ...firebase, [field]: "development-config" });
+    writeFileSync(stale, `const config = { apiBaseUrl: "${api}", firebase: ${mixed} };`);
+    const refusal = run(approved);
+    assert.match(refusal.stderr, /differ from ORBIT_PROD_FIREBASE_CONFIG/);
+    assert.doesNotMatch(refusal.stderr, /approved-api-key|development-config/);
+  }
 });

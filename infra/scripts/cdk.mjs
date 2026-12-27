@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 
 // Let CDK resolve the context, region and account as usual. Forward an
-// explicit CLI profile to the billing check, or use the ambient credentials.
+// explicit CLI profile to the deployment check, or use the ambient credentials.
 const args = process.argv.slice(2);
 let profile = "";
 let deploying = false;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from "aws-cdk-lib";
 import { ApplicationStack } from "../lib/application-stack.js";
-import { ensureBillingDisabled } from "../scripts/check-billing.js";
+import { checkDeployment } from "../scripts/check-deployment.js";
 
 const app = new cdk.App();
 const stage = app.node.tryGetContext("stage") ?? "dev";
@@ -26,10 +26,18 @@ if (!Number.isSafeInteger(imageUploadMiBPerDay) ||
 }
 
 const stackName = `DigitalContentApp-${stage}`;
+const recipient = app.node.tryGetContext("budgetEmail");
+const amount = Number(app.node.tryGetContext("budgetUsd") ?? 10);
+const budgetConfigured = recipient !== undefined || app.node.tryGetContext("budgetUsd") !== undefined;
+if (budgetConfigured && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient) || !Number.isFinite(amount) || amount <= 0)) {
+  throw new Error("Specify a valid budgetEmail and positive budgetUsd for AWS Budgets.");
+}
 const deployProfile = process.env.DIGITAL_CONTENT_DEPLOY_PROFILE;
-if (deployProfile !== undefined && stripeMode === undefined) {
-  ensureBillingDisabled({
+if (deployProfile !== undefined) {
+  checkDeployment({
     stackName,
+    budgetConfigured,
+    billingConfigured: stripeMode !== undefined,
     profile: deployProfile,
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION
@@ -56,12 +64,7 @@ if (stage === "prod" && !stripeMode) {
 
 // Account-wide spend alerts also include data transfer and service costs that
 // may be absent from per-resource cost allocation tags.
-const recipient = app.node.tryGetContext("budgetEmail");
-const amount = Number(app.node.tryGetContext("budgetUsd") ?? 10);
-if (recipient !== undefined || app.node.tryGetContext("budgetUsd") !== undefined) {
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient) || !Number.isFinite(amount) || amount <= 0) {
-    throw new Error("Specify a valid budgetEmail and positive budgetUsd for AWS Budgets.");
-  }
+if (budgetConfigured) {
   new cdk.aws_budgets.CfnBudget(stack, "MonthlyAccountBudget", {
     budget: {
       budgetType: "COST",

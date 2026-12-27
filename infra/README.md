@@ -13,7 +13,11 @@ Use Node 22 or newer, npm 11 or newer, AWS CLI v2, and a CDK-bootstrapped accoun
 | `media-signing-private-key` | SecureString | Matching private key in PEM format |
 | `stripe-config` | SecureString | Optional, see [billing setup](../packages/backend/BILLING.md) |
 
-Use the corresponding Firebase web app settings in `apps/web/.env.local`. Keep service credentials out of the web build. Add the deployed CloudFront domain to Firebase's authorized domains when required by the chosen sign-in flow.
+Use the corresponding Firebase web app settings in `apps/web/.env.local` for development. Keep service credentials out of the web build. Add the deployed CloudFront domain to Firebase's authorized domains when required by the chosen sign-in flow.
+
+For production, configure the four `NEXT_PUBLIC_FIREBASE_*` variables from the production web app and set `NEXT_PUBLIC_API_URL` from the production stack. Separately pin the approved public Firebase web app JSON in the release environment as `ORBIT_PROD_FIREBASE_CONFIG`. It must include `apiKey`, `authDomain`, `projectId` and `appId`. Use an independently reviewed value so inheriting a developer's environment will fail the check. Keep Firebase Admin service account JSON exclusively in the secure backend configuration.
+
+The production publisher checks the actual exported JavaScript before any AWS calls, including during a dry run or rollback. It rejects missing or mismatched settings, mixed configurations and an unrecognized config format. If a web build changes the shape of the exported config object, review `scripts/check-web-config.mjs` and its tests. This local check cannot verify the Firebase project used by the deployed backend. Confirm sign-in on the target stage.
 
 ## Release
 
@@ -33,7 +37,9 @@ npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-o
 npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-outputs.json
 ```
 
-The publisher verifies the selected stack and build endpoint, uploads assets before HTML, and requests one wildcard invalidation. Publishing preserves previous chunks for open tabs. **Removing a page or file from the export leaves the previous URL available.** Retain the last known good static export in your release system. To roll back the UI, restore that export to `apps/web/out` and run the publisher again against the same API.
+The publisher verifies the selected stack and build endpoint, uploads assets before HTML, and requests one wildcard invalidation. It syncs immutable chunks and recopies mutable assets on each publish to restore even same-size files with older timestamps. Publishing preserves previous chunks for open tabs. **Removing a page or file from the export leaves the previous URL available.**
+
+Keep the last known good static export, matching source revision, CDK context and stack outputs in your release system. To roll back the UI, restore that exact export to a clean `apps/web/out`, dry-run the publisher against the same API and publish again. Verify the home page, profile links and sign-in after invalidation. The publisher updates files in sequence, so an interrupted publish can leave a partial release. For an API rollback, review the previous revision's CDK diff for retained data compatibility and use the original stage, billing, budget and upload limits.
 
 To review retired URLs, run this optional read-only command with the exact deployed export still in `apps/web/out`.
 
@@ -49,15 +55,15 @@ The report compares the deployed home page and up to 10,000 web bucket objects a
 | `-c stripe=test` or `-c stripe=live` | Test is available in dev and live in prod. **Repeat this flag on every billing-enabled deploy.** Disabling the API would turn off portal access and paid entitlements while existing Stripe subscriptions continue billing. |
 | `-c videoUploadsPerDay=20` | Sets site-wide video upload reservations per UTC day. The default is 20. Set to 0 to stop issuing new video grants. |
 | `-c imageUploadMiBPerDay=1024` | Sets the combined reservation budget for images and avatars in MiB per UTC day. Zero disables new grants. The limit is charged at reservation time, including abandoned uploads. |
-| `-c budgetEmail=ops@example.com -c budgetUsd=10` | Optional monthly account-wide AWS Budget with email alerts above 50%, 80% and 100% of the chosen amount. Alerts can arrive after spend has accrued. Spending can exceed the budget. |
+| `-c budgetEmail=ops@example.com -c budgetUsd=10` | Optional monthly account-wide AWS Budget with email alerts above 50%, 80% and 100% of the chosen amount. Repeat both flags on subsequent deployments. Omitting the amount alone resets it to 10 USD. Alerts can arrive after spend has accrued. Spending can exceed the budget. |
 
 After a release, verify `GET /health`, `GET /discover`, a profile deep link, a paid-content denial without entitlement, and an authenticated upload. Wait for the posts table's `GSI2` index to become active before assessing the feed. A first deployment to an empty account has no creator posts.
 
-## Billing during deployment
+## Billing and budget alerts during deployment
 
-Use `npm run deploy` or `npm run cdk -- deploy` with this project's CDK app. If Stripe mode is omitted, these commands check both deployed billing Lambdas in the account and region selected by CDK. New stacks and stacks with billing disabled can proceed. The check stops deployments that would disable existing billing, cannot verify the deployed configuration, or use a different AWS CLI account. Pass `--profile` to select a named profile for both CDK and the check.
+Use `npm run deploy` or `npm run cdk -- deploy` with this project's CDK app. If Stripe mode is omitted, these commands check both deployed billing Lambdas in the account and region selected by CDK. If budget settings are omitted, the commands check for an existing budget in the target stack. New stacks can proceed. The check stops deployments that would disable existing billing, remove budget alerts, cannot verify the deployed configuration, or use a different AWS CLI account. Pass `--profile` to select a named profile for both CDK and the check.
 
-The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStackResources` and `lambda:GetFunctionConfiguration`. It never retrieves Stripe secrets. Local synth and diff remain independent of this check. Running the CDK executable directly, replacing the app with a prebuilt assembly, or executing a prepared change set skips the check. Review those releases for continuity of billing before execution.
+The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStackResources` and, when checking Stripe mode, `lambda:GetFunctionConfiguration`. It never retrieves Stripe secrets or existing budget recipient addresses. Local synth and diff remain independent of this check. Running the CDK executable directly, replacing the app with a prebuilt assembly, or executing a prepared change set skips the check. Review those releases for continuity of billing and alerts before execution.
 
 ## Operations and cost
 

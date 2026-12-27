@@ -5,15 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ensureBillingDisabled } from "../scripts/check-billing.ts";
+import { checkDeployment } from "../scripts/check-deployment.ts";
 
 const dev = {
   account: "123456789012", region: "us-west-2",
-  profile: "", stackName: "DigitalContentApp-dev"
+  profile: "", stackName: "DigitalContentApp-dev",
+  billingConfigured: false, budgetConfigured: false
 };
 const prod = { ...dev, profile: "publisher", stackName: "DigitalContentApp-prod" };
 const success = value => ({ status: 0, stdout: JSON.stringify(value) });
 const disabled = { table: "memberships", mode: null, error: null };
+const functions = [
+  ["GetFeedHandler", "feed"], ["BillingHandler", "billing"], ["StripeWebhookHandler", "webhook"]
+].map(([name, PhysicalResourceId]) => ({
+  ResourceType: "AWS::Lambda::Function", LogicalResourceId: name + "011ABC23", PhysicalResourceId
+}));
+const budget = { ResourceType: "AWS::Budgets::Budget", LogicalResourceId: "MonthlyAccountBudget" };
 
 function mockAws(target, settings = {}, calls = []) {
   return args => {
@@ -25,7 +32,8 @@ function mockAws(target, settings = {}, calls = []) {
       case "get-caller-identity": return success(target.account);
       case "list-stack-resources":
         assert.equal(args[args.indexOf("--stack-name") + 1], target.stackName);
-        return settings.stack ?? success(["billing", "webhook"]);
+        assert.equal(args[args.indexOf("--query") + 1], "StackResourceSummaries");
+        return settings.stack ?? success(functions);
       case "get-function-configuration":
         return success(settings[args[args.indexOf("--function-name") + 1]] ?? disabled);
       default: assert.fail("Unexpected AWS command");
@@ -35,7 +43,7 @@ function mockAws(target, settings = {}, calls = []) {
 
 test("billing-disabled deployment checks both functions using the CDK region and credentials", () => {
   const calls = [];
-  ensureBillingDisabled(dev, mockAws(dev, {}, calls));
+  checkDeployment(dev, mockAws(dev, {}, calls));
   assert.deepEqual(calls.map(args => args[1]), [
     "get-caller-identity", "list-stack-resources",
     "get-function-configuration", "get-function-configuration"
@@ -46,7 +54,7 @@ test("a missing Stripe mode cannot disable paid access or a partially enabled we
   for (const [target, mode] of [[prod, "live"], [dev, "test"]]) {
     for (const key of ["billing", "webhook"]) {
       const run = mockAws(target, { [key]: { ...disabled, mode } });
-      assert.throws(() => ensureBillingDisabled(target, run), new RegExp(`stripe=${mode}`));
+      assert.throws(() => checkDeployment(target, run), new RegExp(`stripe=${mode}`));
     }
   }
 });
@@ -55,20 +63,37 @@ test("first releases and legacy stacks without billing functions are safe", () =
   const missing = {
     status: 1, stderr: "ValidationError: Stack with id DigitalContentApp-prod does not exist"
   };
-  ensureBillingDisabled(prod, mockAws(prod, { stack: missing }));
-  ensureBillingDisabled(dev, mockAws(dev, { stack: success([]) }));
+  checkDeployment(prod, mockAws(prod, { stack: missing }));
+  checkDeployment(dev, mockAws(dev, { stack: success([]) }));
+});
+
+test("omitting budget flags cannot remove existing alerts, even with Stripe enabled", () => {
+  const stack = success([...functions, budget]);
+  for (const billingConfigured of [false, true]) {
+    const target = { ...prod, billingConfigured };
+    assert.throws(() => checkDeployment(target, mockAws(target, { stack })), /budgetEmail.+budgetUsd/);
+    checkDeployment({ ...target, budgetConfigured: true }, mockAws(target, { stack }));
+  }
+  const target = { ...dev, billingConfigured: true };
+  const calls = [];
+  checkDeployment(target, mockAws(target, {}, calls));
+  assert.deepEqual(calls.map(args => args[1]), ["get-caller-identity", "list-stack-resources"]);
+  checkDeployment({ ...target, budgetConfigured: true }, () => assert.fail("Unnecessary lookup"));
+  assert.throws(() => checkDeployment({ ...prod, budgetConfigured: true },
+    mockAws(prod, { stack, webhook: { ...disabled, mode: "live" } })), /stripe=live/);
 });
 
 test("ambiguous targets, unreadable function settings and AWS errors stop deployment", () => {
-  assert.throws(() => ensureBillingDisabled({ ...dev, region: undefined }, mockAws(dev)), /resolve/);
-  assert.throws(() => ensureBillingDisabled({ ...dev, account: undefined }, mockAws(dev)), /resolve/);
-  assert.throws(() => ensureBillingDisabled(dev, () => success("000000000000")), /accounts differ/);
+  assert.throws(() => checkDeployment({ ...dev, region: undefined }, mockAws(dev)), /resolve/);
+  assert.throws(() => checkDeployment({ ...dev, account: undefined }, mockAws(dev)), /resolve/);
+  assert.throws(() => checkDeployment(dev, () => success("000000000000")), /accounts differ/);
+  assert.throws(() => checkDeployment(dev, mockAws(dev, { stack: success([{}]) })), /Could not identify/);
   for (const stderr of ["AccessDeniedException", "ValidationError: Other stack does not exist"]) {
-    assert.throws(() => ensureBillingDisabled(dev,
+    assert.throws(() => checkDeployment(dev,
       mockAws(dev, { stack: { status: 1, stderr } })), /Could not verify/);
   }
   for (const billing of [{}, { ...disabled, error: { ErrorCode: "KMSAccessDenied" } }]) {
-    assert.throws(() => ensureBillingDisabled(dev, mockAws(dev, { billing })), /Could not read/);
+    assert.throws(() => checkDeployment(dev, mockAws(dev, { billing })), /Could not read/);
   }
 });
 
