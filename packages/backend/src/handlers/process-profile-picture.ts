@@ -16,8 +16,8 @@ import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
 import { maxImageBytes } from "../lib/upload-quota.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
-import { activeProfileCondition } from "../lib/profile-state.js";
-import { getProfileById } from "../lib/profiles.js";
+import { activeOwnerCondition, activeProfileCondition } from "../lib/profile-state.js";
+import { getProfileById, type ProfileRecord } from "../lib/profiles.js";
 import { s3Client } from "../lib/s3.js";
 
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
@@ -26,12 +26,55 @@ const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 type ProfilePicture = {
   imageId: string;
   profileId: string;
+  userId?: string;
   status: "PROCESSING" | "READY" | "FAILED";
   originalKey: string;
   contentType: string;
   processedKey?: string;
   thumbnail?: { key: string; width: number; height: number };
 };
+
+class SupersededPicture extends Error {}
+
+function currentId(profile: ProfileRecord) {
+  const id = profile.imageId ?? (profile.image as { imageId?: unknown } | undefined)?.imageId;
+  return typeof id === "string" ? id : undefined;
+}
+
+// Reservations use server-generated UUIDv7 IDs. Their lexical order reflects
+// creation time, with a stable tie-breaker for uploads in the same millisecond.
+// An opaque legacy ID is replaceable only against the original snapshot.
+const orderedId = /^img_[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+function newerThan(imageId: string, previous?: string) {
+  if (previous === imageId) return false;
+  if (!previous || !orderedId.test(previous)) return undefined;
+  return orderedId.test(imageId) && imageId > previous;
+}
+
+function avatarGuard(profile: ProfileRecord) {
+  const { profileId, userId } = profile;
+  const owner = typeof userId === "string" && userId
+    ? activeOwnerCondition({ profileId, userId })
+    : activeProfileCondition(profileId);
+  const conditions = [owner.ConditionExpression];
+  if (userId === undefined) conditions.push("attribute_not_exists(userId)");
+  const values: Record<string, unknown> = { ...owner.ExpressionAttributeValues };
+  // Compare only avatar fields so editing the bio cannot invalidate a job.
+  // Missing attributes are part of the expected state for first uploads.
+  for (const [field, name] of [["imageId", "imageId"], ["image", "#image"]] as const) {
+    if (profile[field] === undefined) {
+      conditions.push(`attribute_not_exists(${name})`);
+    } else {
+      conditions.push(`${name} = :old_${field}`);
+      values[":old_" + field] = profile[field];
+    }
+  }
+  return {
+    ConditionExpression: conditions.join(" AND "),
+    ExpressionAttributeNames: { ...owner.ExpressionAttributeNames, "#image": "image" },
+    ExpressionAttributeValues: values
+  };
+}
 
 const getProfilePictureKeys = (image: unknown) => {
   if (!image || typeof image !== "object") {
@@ -51,7 +94,7 @@ const getProfilePictureKeys = (image: unknown) => {
   ];
 };
 
-async function deletePreviousProfilePicture(previousImageId: unknown) {
+async function deletePreviousProfilePicture(profileId: string, previousImageId: string | undefined) {
   if (typeof previousImageId !== "string" || previousImageId.length === 0) {
     return;
   }
@@ -67,7 +110,13 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
         }
       })
     );
-    const keys = getProfilePictureKeys(result.Item);
+    if (result.Item?.profileId !== profileId || result.Item.status !== "READY" ||
+        result.Item.imageId !== previousImageId) return;
+    const keys = getProfilePictureKeys(result.Item).filter(key =>
+      ["original", "original-v2", "processed"].some(folder => {
+        const prefix = `profiles/${folder}/${profileId}/${previousImageId}`;
+        return key.startsWith(prefix + "/") || key.startsWith(prefix + ".");
+      }));
 
     if (keys.length === 0) {
       return;
@@ -91,7 +140,10 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
         Key: {
           PK: `PROFILE_IMAGE#${previousImageId}`,
           SK: "METADATA"
-        }
+        },
+        ConditionExpression: "profileId = :profile AND imageId = :image AND #status = :ready",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":profile": profileId, ":image": previousImageId, ":ready": "READY" }
       })
     );
   } catch (error) {
@@ -117,6 +169,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
 
   if (
     !image ||
+    (image.imageId !== undefined && image.imageId !== imageId) ||
     image.profileId !== profileId ||
     image.status !== "PROCESSING"
   ) {
@@ -125,8 +178,21 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
 
   const batch = imageBatch(`profiles/processed/${profileId}/${imageId}`);
   const profile = await getProfileById(profilesTableName, profileId);
+  const processing = "#status = :processing AND profileId = :ownerProfile AND " +
+    (image.userId === undefined ? "attribute_not_exists(userId)" : "userId = :uploadOwner");
+  const expected = {
+    ":processing": "PROCESSING",
+    ":ownerProfile": profileId,
+    ...(image.userId !== undefined && { ":uploadOwner": image.userId })
+  };
   try {
-    if (!profile) throw new Error("Creator unavailable.");
+    if (!profile || (profile.userId !== undefined && (typeof profile.userId !== "string" || !profile.userId)) ||
+        (image.userId !== undefined && image.userId !== profile.userId)) {
+      throw new SupersededPicture("Creator unavailable.");
+    }
+    if (newerThan(imageId, currentId(profile)) === false) {
+      throw new SupersededPicture("A newer profile picture is active.");
+    }
     const original = await s3Client.send(
       new GetObjectCommand({
         Bucket: mediaBucketName,
@@ -153,7 +219,6 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
 
     const main = await prepareSquare(size, 82);
     const thumbnail = size > 160 ? await prepareSquare(160, 76) : main;
-    const updatedAt = new Date().toISOString();
     const profilePicture = {
       imageId,
       processedKey: main.key,
@@ -162,12 +227,12 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       thumbnail
     };
 
-    const owner = activeProfileCondition(profileId);
-    const previousImageId = profile.imageId;
     await batch.save(mediaBucketName);
 
-    await documentClient.send(
-      new TransactWriteCommand({
+    async function publish(previous: ProfileRecord) {
+      const guard = avatarGuard(previous);
+      const updatedAt = new Date().toISOString();
+      await documentClient.send(new TransactWriteCommand({
         TransactItems: [
           {
             Update: {
@@ -176,7 +241,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
                 PK: `PROFILE_IMAGE#${imageId}`,
                 SK: "METADATA"
               },
-              ConditionExpression: "#status = :processing AND profileId = :ownerProfile",
+              ConditionExpression: processing,
               UpdateExpression:
                 [
                   "SET #status = :ready,",
@@ -191,8 +256,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
                 "#status": "status"
               },
               ExpressionAttributeValues: {
-                ":processing": "PROCESSING",
-                ":ownerProfile": profileId,
+                ...expected,
                 ":ready": "READY",
                 ":processedKey": main.key,
                 ":thumbnail": thumbnail,
@@ -209,15 +273,11 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
                 PK: `PROFILE#${profileId}`,
                 SK: "METADATA"
               },
-              ConditionExpression: owner.ConditionExpression,
+              ...guard,
               UpdateExpression:
                 "SET imageId = :imageId, #image = :image, updatedAt = :updatedAt",
-              ExpressionAttributeNames: {
-                ...owner.ExpressionAttributeNames,
-                "#image": "image"
-              },
               ExpressionAttributeValues: {
-                ...owner.ExpressionAttributeValues,
+                ...guard.ExpressionAttributeValues,
                 ":imageId": imageId,
                 ":image": profilePicture,
                 ":updatedAt": updatedAt
@@ -225,26 +285,41 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
             }
           }
         ]
-      })
-    );
-
-    if (typeof previousImageId === "string" && previousImageId !== imageId) {
-      await deletePreviousProfilePicture(previousImageId);
+      }));
     }
+
+    let previous = profile;
+    try {
+      await publish(previous);
+    } catch (error) {
+      const canceled = error instanceof TransactionCanceledException ? error.CancellationReasons : undefined;
+      if (canceled?.[0]?.Code === "ConditionalCheckFailed" ||
+          canceled?.[1]?.Code !== "ConditionalCheckFailed") throw error;
+      // Another upload may have finished first. Rebase once, only if this
+      // reservation is strictly newer and the same owner is still active.
+      const latest = await getProfileById(profilesTableName, profileId).catch(async readError => {
+        // The first transaction was definitively rejected.
+        await batch.discardUnpublished(mediaBucketName);
+        throw readError;
+      });
+      if (!latest || latest.userId !== profile.userId || !newerThan(imageId, currentId(latest))) {
+        throw new SupersededPicture("Profile picture changed during processing.");
+      }
+      previous = latest;
+      await publish(previous);
+    }
+
+    await deletePreviousProfilePicture(profileId, currentId(previous));
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.name === "ConditionalCheckFailedException"
-    ) {
-      return;
+    const superseded = error instanceof SupersededPicture;
+    // A timeout could represent a successful write. Only a definitive
+    // rejection permits removing this attempt's uniquely named variants.
+    if (superseded || error instanceof TransactionCanceledException) {
+      await batch.discardUnpublished(mediaBucketName);
     }
-
-    const canceled = error instanceof TransactionCanceledException ? error.CancellationReasons : undefined;
-    const replaced = canceled?.[0]?.Code === "ConditionalCheckFailed";
-    const unavailable = !profile || canceled?.[1]?.Code === "ConditionalCheckFailed";
-    if (replaced || unavailable) await batch.discardUnpublished(mediaBucketName);
-    if (replaced) return;
-    if (!unavailable && shouldRetry(error, attempt)) throw error;
+    if (error instanceof TransactionCanceledException &&
+        error.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed") return;
+    if (!superseded && shouldRetry(error, attempt)) throw error;
     const updatedAt = new Date().toISOString();
 
     try {
@@ -255,7 +330,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
             PK: `PROFILE_IMAGE#${imageId}`,
             SK: "METADATA"
           },
-          ConditionExpression: "#status = :processing AND profileId = :ownerProfile",
+          ConditionExpression: processing,
           UpdateExpression:
             [
               "SET #status = :failed,",
@@ -267,8 +342,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
             "#status": "status"
           },
           ExpressionAttributeValues: {
-            ":processing": "PROCESSING",
-            ":ownerProfile": profileId,
+            ...expected,
             ":failed": "FAILED",
             ":failureReason":
               error instanceof Error ? error.message : "Image processing failed.",
@@ -287,7 +361,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       throw updateError;
     }
 
-    if (!unavailable) throw error;
+    if (!superseded) throw error;
   }
 }
 
