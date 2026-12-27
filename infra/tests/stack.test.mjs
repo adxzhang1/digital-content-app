@@ -236,3 +236,87 @@ test("private support data is isolated from social handlers and its operator ind
   }
   assert.equal(resource("HttpApi/DefaultStage").Properties.RouteSettings["POST /me/support"].ThrottlingRateLimit, 2);
 });
+
+test("only the four Firebase-authorized and throttled routes invoke moderation", () => {
+  const stage = resource("HttpApi/DefaultStage");
+  const handler = resource("ModerationHandler");
+  const expected = [
+    "GET /moderation/decisions", "GET /moderation/reports",
+    "POST /moderation/decisions", "POST /moderation/review"
+  ];
+  const actual = [];
+  for (const [id, item] of Object.entries(template.Resources)) {
+    if (item.Type !== "AWS::ApiGatewayV2::Route") continue;
+    const route = item.Properties;
+    const integration = template.Resources[route.Target["Fn::Join"][1][1].Ref];
+    const target = integration.Properties.IntegrationUri["Fn::GetAtt"][0];
+    if (template.Resources[target] !== handler) continue;
+    actual.push(route.RouteKey);
+    assert.equal(route.AuthorizationType, "CUSTOM");
+    assert.equal(template.Resources[route.AuthorizerId.Ref].Properties.Name, "FirebaseAuthorizer");
+    assert.deepEqual(stage.Properties.RouteSettings[route.RouteKey], {
+      ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5
+    });
+    assert.ok(stage.DependsOn.includes(id));
+  }
+  assert.deepEqual(actual.sort(), expected);
+});
+
+test("moderation signs media and grants each transaction item only its own key ranges", () => {
+  const handler = resource("ModerationHandler").Properties;
+  const env = handler.Environment.Variables;
+  assert.deepEqual(Object.keys(env).sort(), [
+    "MEDIA_BASE_URL", "MEDIA_SIGNING_KEY_PAIR_ID", "MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME",
+    "POSTS_TABLE_NAME", "PROFILES_TABLE_NAME", "USERS_TABLE_NAME"
+  ]);
+  for (const table of ["Users", "Profiles", "Posts"]) {
+    const id = env[table.toUpperCase() + "_TABLE_NAME"].Ref;
+    assert.equal(template.Resources[id], resource(table + "Table"));
+  }
+  assert.equal(env.MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME, "/digital-content/dev/media-signing-private-key");
+  const role = handler.Role["Fn::GetAtt"][0];
+  const roleProps = template.Resources[role].Properties;
+  assert.equal(roleProps.ManagedPolicyArns.length, 1);
+  assert.match(JSON.stringify(roleProps.ManagedPolicyArns), /AWSLambdaBasicExecutionRole/);
+  assert.equal(roleProps.Policies, undefined);
+  const grants = resources("AWS::IAM::Policy")
+    .filter(policy => policy.Properties.Roles.some(item => item.Ref === role))
+    .flatMap(policy => policy.Properties.PolicyDocument.Statement);
+  const media = grants.filter(grant => [grant.Action].flat().includes("ssm:GetParameter"));
+  assert.equal(media.length, 1);
+  assert.equal(media[0].Effect, "Allow");
+  assert.equal(Array.isArray(media[0].Resource), false);
+  assert.doesNotMatch(JSON.stringify(media[0].Resource), /\*/);
+  assert.match(JSON.stringify(media[0].Resource), /parameter\/digital-content\/dev\/media-signing-private-key/);
+  assert.ok([media[0].Action].flat().every(action => /^ssm:(GetParameter(s|History)?|DescribeParameters)$/.test(action)));
+  const expected = [
+    ["USERS", "GetItem", ["FIREBASE_UID#*"]],
+    ["USERS", "ConditionCheckItem", ["FIREBASE_UID#*"]],
+    ["PROFILES", "GetItem", ["PROFILE#*"]],
+    ["PROFILES", "ConditionCheckItem", ["PROFILE#*"]],
+    ["POSTS", "GetItem", ["POST#*", "MODERATION#OPEN", "MODERATION#CLOSED"]],
+    ["POSTS", "Query", ["MODERATION#OPEN", "MODERATION#CLOSED"]],
+    ["POSTS", "ConditionCheckItem", ["POST#*"]],
+    ["POSTS", "DeleteItem", ["MODERATION#OPEN", "POST#*", "PROFILE#*"]],
+    ["POSTS", "PutItem", ["MODERATION#CLOSED"]],
+    ["POSTS", "UpdateItem", ["POST#*", "MODERATION#CLOSED"]]
+  ];
+  assert.equal(grants.length, expected.length + media.length);
+  for (const [table, operation, keys] of expected) {
+    const id = env[table + "_TABLE_NAME"].Ref;
+    const grant = grants.find(item => item.Action === "dynamodb:" + operation &&
+      item.Resource["Fn::GetAtt"]?.[0] === id);
+    assert.ok(grant, table + " " + operation);
+    assert.equal(grant.Effect, "Allow");
+    assert.deepEqual(grant.Resource, { "Fn::GetAtt": [id, "Arn"] });
+    const transaction = !["GetItem", "Query"].includes(operation);
+    assert.deepEqual(grant.Condition, {
+      "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
+      Null: { "dynamodb:LeadingKeys": "false" },
+      ...(transaction && {
+        StringEquals: { "dynamodb:EnclosingOperation": "TransactWriteItems" },
+        StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" }
+      })
+    });
+  }
+});

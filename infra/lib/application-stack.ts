@@ -54,6 +54,7 @@ import {
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import { Queue } from "aws-cdk-lib/aws-sqs";
 import { createMediaLayer } from "./media-layer.js";
+import { bindModerationAccess } from "./moderation-access.js";
 import { createWebHosting } from "./web-hosting.js";
 
 const handlers = fileURLToPath(new URL("../../packages/backend/src/handlers/", import.meta.url));
@@ -406,6 +407,10 @@ export class ApplicationStack extends cdk.Stack {
     };
     const routeLimits = {
       "POST /me/support": writeLimit,
+      "GET /moderation/reports": writeLimit,
+      "POST /moderation/review": writeLimit,
+      "GET /moderation/decisions": writeLimit,
+      "POST /moderation/decisions": writeLimit,
       "POST /posts/upload": writeLimit,
       "POST /me/profile-picture": writeLimit,
       "POST /billing/connect": writeLimit,
@@ -464,6 +469,12 @@ export class ApplicationStack extends cdk.Stack {
         Null: { "dynamodb:LeadingKeys": "false" }
       }
     }));
+    const moderation = routes("Moderation", "moderation", { signMedia: true }, [
+      { methods: [GET], path: "/moderation/reports" },
+      { methods: [POST], path: "/moderation/review" },
+      { methods: [GET, POST], path: "/moderation/decisions" }
+    ]);
+    bindModerationAccess(moderation, tables);
     routes("UpdateCurrentProfile", "update-current-profile", {
       profiles: "update", signMedia: true
     }, [{ methods: [PATCH], path: "/me/profile" }]);
