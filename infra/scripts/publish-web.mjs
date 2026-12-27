@@ -3,9 +3,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [outputFile, option] = process.argv.slice(2);
-if (!outputFile || (option && option !== "--dry-run")) {
-  throw new Error("Usage: npm run publish:web -- /absolute/path/to/outputs.json [--dry-run]");
+const [outputFile, option, ...extra] = process.argv.slice(2);
+if (!outputFile || extra.length || ![undefined, "--dry-run", "--plan-retention"].includes(option)) {
+  throw new Error("Usage: npm run publish:web -- /absolute/path/to/outputs.json [--dry-run | --plan-retention]");
 }
 const entries = Object.entries(JSON.parse(readFileSync(outputFile, "utf8")));
 const [stackName, stack] = entries[0] ?? [];
@@ -55,14 +55,53 @@ function aws(...args) {
 // Keep old chunks available to clients with a previous page open. Send public
 // assets before replacing any route HTML or router payloads.
 const target = `s3://${WebBucketName}/`;
-const common = ["--no-follow-symlinks", "--only-show-errors", "--exclude", "*.DS_Store"];
-aws("s3", "sync", join(site, "_next/static/"), target + "_next/static/", ...common,
-  "--cache-control", "public,max-age=31536000,immutable");
-aws("s3", "sync", site, target, ...common, "--exclude", "_next/static/*",
-  "--exclude", "*.html", "--exclude", "*.txt", "--cache-control", "public,max-age=300");
-aws("s3", "cp", site, target, "--recursive", ...common, "--exclude", "*",
-  "--include", "*.html", "--include", "*.txt", "--exclude", "_next/static/*",
-  "--cache-control", "public,max-age=0,s-maxage=60,must-revalidate");
-aws("cloudfront", "create-invalidation", "--distribution-id", WebDistributionId, "--paths", "/*",
-  "--query", "Invalidation.Id", "--output", "text");
-console.log(dryRun ? "Dry run complete" : "Published", WebUrl);
+if (option === "--plan-retention") {
+  // Comparing an offline release with the wrong remote build could flag active
+  // files for retirement. This mode only reads the site bucket.
+  const home = execFileSync("aws", [
+    "s3", "cp", target + "index.html", "-", "--only-show-errors", "--no-cli-pager"
+  ]);
+  if (!home.equals(readFileSync(join(site, "index.html")))) {
+    throw new Error("The local export does not match the deployed home page. Restore that build first.");
+  }
+  const inventory = JSON.parse(execFileSync("aws", [
+    "s3api", "list-objects-v2", "--bucket", WebBucketName,
+    "--max-items", "10000", "--output", "json", "--no-cli-pager"
+  ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
+  if (inventory.NextToken || inventory.IsTruncated || !Array.isArray(inventory.Contents)) {
+    throw new Error("Incomplete inventory. Review the web bucket separately.");
+  }
+  const current = new Set(files);
+  const cutoff = Date.now() - 30 * 86_400_000;
+  const report = {
+    stackName, routesToReview: [], otherFilesToReview: [], oldChunksToReview: [],
+    recentChunksRetained: 0
+  };
+  for (const { Key, LastModified, Size } of inventory.Contents) {
+    if (current.has(Key) || Key.endsWith("/")) continue;
+    const entry = { key: Key, modified: LastModified, bytes: Size };
+    if (Key.startsWith("_next/static/")) {
+      if (Date.parse(LastModified) < cutoff) report.oldChunksToReview.push(entry);
+      else report.recentChunksRetained++;
+    } else if (/(^|\/)(index\.html|index\.txt|__next\.[^/]+\.txt)$/.test(Key)) {
+      report.routesToReview.push(entry);
+    } else report.otherFilesToReview.push(entry);
+  }
+  console.log(JSON.stringify(report, null, 2));
+} else {
+  publish();
+}
+
+function publish() {
+  const common = ["--no-follow-symlinks", "--only-show-errors", "--exclude", "*.DS_Store"];
+  aws("s3", "sync", join(site, "_next/static/"), target + "_next/static/", ...common,
+    "--cache-control", "public,max-age=31536000,immutable");
+  aws("s3", "sync", site, target, ...common, "--exclude", "_next/static/*",
+    "--exclude", "*.html", "--exclude", "*.txt", "--cache-control", "public,max-age=300");
+  aws("s3", "cp", site, target, "--recursive", ...common, "--exclude", "*",
+    "--include", "*.html", "--include", "*.txt", "--exclude", "_next/static/*",
+    "--cache-control", "public,max-age=0,s-maxage=60,must-revalidate");
+  aws("cloudfront", "create-invalidation", "--distribution-id", WebDistributionId, "--paths", "/*",
+    "--query", "Invalidation.Id", "--output", "text");
+  console.log(dryRun ? "Dry run complete" : "Published", WebUrl);
+}

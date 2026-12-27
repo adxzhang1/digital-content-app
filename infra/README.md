@@ -33,13 +33,22 @@ npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-o
 npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-outputs.json
 ```
 
-The publisher verifies the selected stack and build endpoint, uploads assets before HTML, and requests one wildcard invalidation. It leaves previous chunks in place for open tabs. Retain the last known good static export in your release system. To roll back the UI, restore that export to `apps/web/out` and run the publisher again against the same API.
+The publisher verifies the selected stack and build endpoint, uploads assets before HTML, and requests one wildcard invalidation. Publishing preserves previous chunks for open tabs. **Removing a page or file from the export leaves the previous URL available.** Retain the last known good static export in your release system. To roll back the UI, restore that export to `apps/web/out` and run the publisher again against the same API.
+
+To review retired URLs, run this optional read-only command with the exact deployed export still in `apps/web/out`.
+
+```sh
+npm run publish:web --workspace=@digital-content/infra -- /tmp/digital-content-outputs.json --plan-retention
+```
+
+The report compares the deployed home page and up to 10,000 web bucket objects against the local build. It lists missing pages, router payloads and other files separately from old chunks. Keep assets referenced by active or rollback releases. The 30-day chunk threshold uses upload time and cannot establish when a chunk was last used. Review any retired pages for continued public exposure. No files are deleted by this command or during release.
 
 | CDK context | Effect |
 | --- | --- |
 | `-c stage=prod` | Creates a separate `DigitalContentApp-prod` stack. Use its outputs and distinct Firebase and SSM settings. Enables DynamoDB point-in-time recovery and deletion protection, stack termination protection, and web-origin restrictions for CORS. |
 | `-c stripe=test` or `-c stripe=live` | Test is available in dev and live in prod. **Repeat this flag on every billing-enabled deploy.** Disabling the API would turn off portal access and paid entitlements while existing Stripe subscriptions continue billing. |
 | `-c videoUploadsPerDay=20` | Sets site-wide video upload reservations per UTC day. The default is 20. Set to 0 to stop issuing new video grants. |
+| `-c imageUploadMiBPerDay=1024` | Sets the combined reservation budget for images and avatars in MiB per UTC day. Zero disables new grants. The limit is charged at reservation time, including abandoned uploads. |
 | `-c budgetEmail=ops@example.com -c budgetUsd=10` | Optional monthly account-wide AWS Budget with email alerts above 50%, 80% and 100% of the chosen amount. Alerts can arrive after spend has accrued. Spending can exceed the budget. |
 
 After a release, verify `GET /health`, `GET /discover`, a profile deep link, a paid-content denial without entitlement, and an authenticated upload. Wait for the posts table's `GSI2` index to become active before assessing the feed. A first deployment to an empty account has no creator posts.
@@ -52,8 +61,10 @@ The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStac
 
 ## Operations and cost
 
-- API Gateway defaults to 40 requests per second per route in dev and 500 in prod. Upload and Stripe initiation routes have lower limits of 2 and 20 respectively. Burst traffic, distribution requests and other service costs can exceed these rates. Raise limits only with load tests and account quota checks.
+For an on-demand snapshot in the active AWS account and region, run `npm run status --workspace=@digital-content/infra -- dev` or change the stage to `prod`. The command reads the last 15 full minutes of standard [HTTP API metrics](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-metrics.html) and current approximate SQS counts. Latency is the largest one-minute p95 in milliseconds. A null metric means no samples were reported. The command exits with status 2 for observed API server errors or waiting or in-flight dead letters. It creates no monitoring resources or polling schedules. Reads use ordinary AWS API quotas.
+
+- API Gateway defaults to 40 requests per second per route in dev and 500 in prod. Creator search is limited to 10 and 100 respectively. Upload and Stripe initiation routes have lower limits of 2 and 20 respectively. Burst traffic, distribution requests and other service costs can exceed these rates. Raise limits only with load tests and account quota checks.
 - The API uses Lambda, on-demand DynamoDB, SQS and direct S3 uploads. MediaConvert runs on accepted videos. Storage, recovery, data transfer, logs, and [SQS polling](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html) can generate charges even with little traffic. The prod queue mappings cap concurrency at 20 per worker.
-- New temporary uploads and video snapshots expire after 30 days. Processed posts, older originals, the site bucket and data tables persist. Retire unreferenced static releases after checking open-client and rollback requirements. Account for retained resources when decommissioning a stage.
+- New temporary uploads and video snapshots expire after 30 days. DynamoDB uses `expiresAt` for abandoned post reservations, quota counters and inbox events. Profiles use the separate `uploadExpiresAt` field on temporary avatar upload records. Finalization removes upload TTL fields. Processed posts, older originals, the site bucket and data tables persist. Account for retained resources when decommissioning a stage.
 - Inspect 5xx responses, Lambda errors and throttles, the age of the oldest queued message, and both dead-letter queues. Jobs move there after five unsuccessful deliveries. Review worker logs, correct the failure, and verify each job is still eligible before redriving. Lambda application logs expire after 14 days. Media distribution logs expire after seven days and can contain short-lived signed URL parameters.
 - The Linux x86-64 Sharp layer builds from `layers/sharp/nodejs/package-lock.json` without a Docker daemon. Update the pinned package and regenerate that lock when changing the backend Sharp version.

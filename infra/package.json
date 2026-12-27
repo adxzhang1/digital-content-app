@@ -12,6 +12,7 @@
     "destroy": "cdk destroy",
     "synth": "cdk synth",
     "publish:web": "node scripts/publish-web.mjs",
+    "status": "node scripts/status.mjs",
     "test": "npm run synth -- --quiet && node --import tsx --test tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
