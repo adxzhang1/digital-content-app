@@ -65,6 +65,8 @@ async function services(page: Page, baseURL?: string) {
     switch (url.pathname) {
       case "/me":
         return send({ status: "ready", user: viewer });
+      case "/me/activity":
+        return send({ events: [] });
       case "/me/memberships":
         return send({ enabled: state.paymentsReady, creatorStatus: state.paymentsReady ? "ready" : "disabled", memberships: [] });
       case "/me/insights":
@@ -499,3 +501,39 @@ test("a confirmed deletion stays removed if the follow-up library request fails"
   expect(state.deleted).toBe(true);
   expect(state.permanent).toBe(false);
 });
+
+for (const start of ["/me/", "/activity/"]) {
+  test(`Back from Create protects unsaved media without trapping a clean editor (from ${start})`, async ({ page, baseURL }) => {
+    const state = await services(page, baseURL);
+    await login(page, start);
+    const create = page.getByRole("banner").getByRole("link", { name: "Create post", exact: true });
+    const editor = page.getByRole("dialog");
+    await create.click();
+    await expect(editor).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(start);
+    await expect(editor).not.toBeVisible();
+
+    await create.click();
+    await editor.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+    await editor.getByRole("textbox").fill("Keep this unsaved caption");
+    const prompt = page.waitForEvent("dialog");
+    await page.evaluate(() => history.back());
+    const warning = await prompt;
+    expect(warning.message()).toContain("Discard your unsaved changes");
+    await warning.dismiss();
+    await expect(page).toHaveURL("/me/?create=1");
+    await expect(editor.getByRole("textbox")).toHaveValue("Keep this unsaved caption");
+    await expect(editor.getByRole("img")).toHaveAttribute("alt", "01.webp");
+    page.once("dialog", dialog => dialog.accept());
+    await page.goBack();
+    await expect(page).toHaveURL(start);
+    await expect(editor).not.toBeVisible();
+    if (start === "/me/") {
+      await page.getByRole("button", { name: /Drafts/ }).click();
+      await expect(page.getByText("No drafts yet")).toBeVisible();
+    }
+    expect(state.uploaded).toBe(0);
+    expect(state.submissions).toHaveLength(0);
+  });
+}

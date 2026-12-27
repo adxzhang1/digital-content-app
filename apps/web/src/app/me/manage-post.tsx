@@ -14,6 +14,7 @@ import { CopyLink } from "../copy-link";
 import { Modal } from "../modal";
 import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
+import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./page.module.css";
 
 type Props = { username: string; post: ProfilePostSummary; onClose: () => void };
@@ -69,6 +70,7 @@ export function ManagePost({ username, post, onClose }: Props) {
     },
   });
   const busy = mutation.isPending;
+  useUnsavedEditor(dirty, busy);
   function close() {
     if (busy) return;
     if (!dirty || window.confirm("Discard your changes to this post?")) onClose();

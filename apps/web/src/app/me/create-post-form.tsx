@@ -17,6 +17,7 @@ import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
 import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
 import { PendingView, storePending, type PendingPost } from "./pending-post";
+import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./create-post.module.css";
 
 export { readPending } from "./pending-post";
@@ -98,15 +99,7 @@ function Editor({
     };
   }, [leaving, reviewing]);
 
-  useEffect(() => {
-    if (!dirty && !busy) return;
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy]);
+  useUnsavedEditor(dirty, busy);
 
   function close() {
     if (busy) {
