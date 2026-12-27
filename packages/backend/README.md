@@ -38,9 +38,11 @@ The endpoint reads at most two GSI1 pages. It checks each candidate against the 
 | Avatar | One image with the same limits |
 | Video post | One MP4, MOV or WebM, up to 50 MiB, 180 seconds and 9 megapixels per frame |
 | Per creator per UTC day | 20 post reservations including at most 5 videos, plus 10 avatar reservations |
-| Per stack per UTC day | 20 video reservations by default |
+| Per stack per UTC day | 20 video reservations and 1,024 MiB of photo and avatar reservations by default |
 
-A transaction reserves quota **before** issuing upload URLs. Abandoned grants count toward the limit. Use the CDK context option `-c videoUploadsPerDay=0` to disable new video reservations. Set a different non-negative integer on every deployment to adjust the stack limit. Review actual output minutes, delivery, storage, Lambda and database usage before increasing it. Reservation counts cannot guarantee a dollar ceiling.
+A transaction reserves quota **before** issuing upload URLs. Abandoned grants count toward the limit. The image counter debits the full signed byte allowance of every file, including each member of a photo album. Set the CDK context values `-c imageUploadMiBPerDay=1024` and `-c videoUploadsPerDay=20` on deployments to tune the limits. Setting either limit to zero disables new reservations of that kind. Review actual output minutes, delivery, storage, Lambda and database usage before increasing it. Reservation counts cannot guarantee a dollar ceiling.
+
+Image workers validate and resize all photos before writing the first output. Each attempt has a unique output prefix. On a partial S3 write failure the worker attempts to remove only its own new outputs. A worker timeout or an ambiguous database commit can still leave unreferenced files. Reconcile the affected post or avatar metadata before removing any such files. The worker avoids deleting files that may already be published.
 
 The worker copies each video into an uploader-inaccessible prefix before calling [MediaConvert Probe](https://docs.aws.amazon.com/mediaconvert/latest/apireference/probe.html). It rejects absent or excessive duration, then conditionally claims a dispatch and submits that exact input for 30 fps HLS encoding. The job uses [automatic rotation](https://docs.aws.amazon.com/mediaconvert/latest/ug/auto-rotate.html) and omits audio output for silent clips. Redelivery cannot start another job for the same claim. EventBridge completes the matching job. Drain active video jobs before deploying a change to the MediaConvert role's permitted prefixes.
 
@@ -59,10 +61,10 @@ All tables use string partition and sort keys. The table names here are CDK cons
 | ProfilesTable | Avatar processing | `PROFILE_IMAGE#<imageId>` | `METADATA` |
 | PostsTable | Upload reservation, then post | `POST#<postId>` | `METADATA` |
 | PostsTable | Like | `POST#<postId>` | `LIKE#<userId>` |
-| PostsTable | Upload counter | `UPLOAD_QUOTA#<profileId or SITE>` | `<UTC date>#<POST, VIDEO or AVATAR>` |
+| PostsTable | Upload counter | `UPLOAD_QUOTA#<profileId or SITE>` | `<UTC date>#<POST, VIDEO, AVATAR or IMAGE_BYTES>` |
 | SubscriptionsTable | Free follow | `USER#<userId>` | `SUBSCRIPTION#<profileId>` |
 
-DynamoDB TTL on `PostsTable.expiresAt` eventually removes expired reservations and quota records. Each UTC day has a fresh sort key. Finalization removes the reservation expiry. Both profile and discovery indexes sort by `POST#<createdAt>#<postId>`. GSI1 groups posts under `PROFILE#<profileId>` and GSI2 uses the discovery shards. POST and DELETE on `/profiles/{username}/posts/{postId}/like` atomically change a viewer's marker and the post counter.
+DynamoDB TTL on `PostsTable.expiresAt` eventually removes expired reservations and quota records. Each UTC day has a fresh sort key. New avatar reservations have their own one-hour expiry in `ProfilesTable.uploadExpiresAt`. Finalization atomically checks and removes the reservation expiry before processing. Existing account and avatar metadata have no TTL field added by this deployment. Both profile and discovery indexes sort by `POST#<createdAt>#<postId>`. GSI1 groups posts under `PROFILE#<profileId>` and GSI2 uses the discovery shards. POST and DELETE on `/profiles/{username}/posts/{postId}/like` atomically change a viewer's marker and the post counter.
 
 ## Verification
 

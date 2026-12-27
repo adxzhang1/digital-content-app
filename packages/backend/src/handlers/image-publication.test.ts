@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SQSEvent } from "aws-lambda";
+import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import sharp from "sharp";
+import { documentClient } from "../lib/dynamodb.js";
+import { s3Client } from "../lib/s3.js";
+
+Object.assign(process.env, {
+  MEDIA_BUCKET_NAME: "media", POSTS_TABLE_NAME: "posts", MEDIACONVERT_ROLE_ARN: "test"
+});
+
+const post = {
+  postId: "post", profileId: "creator", status: "PROCESSING", visibility: "FOLLOWERS",
+  createdAt: "2026-05-01T00:00:00.000Z",
+  media: [0, 1].map(position => ({
+    position, type: "IMAGE", mediaId: `photo_${position}`, originalKey: `posts/original-v2/${position}`
+  }))
+};
+const batch = { Records: [{ messageId: "job", body: '{"postId":"post"}' }] } as SQSEvent;
+
+for (const failure of ["malformed photo", "partial PUT", "ambiguous commit"] as const) {
+  test(`album failure during ${failure} never deletes originals or potentially live media`, async t => {
+    const { handler } = await import("./process-post-media.js");
+    const photo = await sharp({
+      create: { width: 12, height: 16, channels: 3, background: "teal" }
+    }).jpeg().toBuffer();
+    const writes: string[] = [];
+    const deleted: string[] = [];
+    let originals = 0;
+    let published = 0;
+    let failed = 0;
+    t.mock.method(console, "error", () => {});
+    t.mock.method(documentClient, "send", async (command: unknown) => {
+      if (command instanceof GetCommand) return { Item: post };
+      assert.ok(command instanceof UpdateCommand);
+      if (command.input.ExpressionAttributeValues?.[":ready"]) {
+        published++;
+        throw Object.assign(new Error("Lost response"), { name: "TimeoutError" });
+      }
+      failed++;
+      return {};
+    });
+    t.mock.method(s3Client, "send", async (command: unknown) => {
+      if (command instanceof GetObjectCommand) {
+        originals++;
+        const broken = failure === "malformed photo" && originals === 2;
+        return { Body: { transformToByteArray: async () => broken ? Buffer.from("invalid") : photo } };
+      }
+      if (command instanceof DeleteObjectsCommand) {
+        deleted.push(...command.input.Delete!.Objects!.map(item => item.Key!));
+        return {};
+      }
+      assert.ok(command instanceof PutObjectCommand);
+      assert.equal(originals, 2);
+      assert.match(command.input.Key!, /^posts\/processed\/images-v2\/creator\/post\/[a-f0-9-]+\//);
+      writes.push(command.input.Key!);
+      if (failure === "partial PUT" && writes.length === 2) throw new Error("Not stored");
+      return {};
+    });
+
+    const result = await handler(batch);
+    assert.deepEqual(result.batchItemFailures, [{ itemIdentifier: "job" }]);
+    assert.equal(originals, 2);
+    assert.equal(published, failure === "ambiguous commit" ? 1 : 0);
+    assert.equal(failed, failure === "ambiguous commit" ? 0 : 1);
+    assert.equal(writes.length, failure === "malformed photo" ? 0 : failure === "partial PUT" ? 2 : 3);
+    assert.deepEqual(deleted, failure === "partial PUT" ? writes : []);
+  });
+}

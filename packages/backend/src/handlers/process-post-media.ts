@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SQSEvent } from "aws-lambda";
-import { CopyObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import {
   AudioCodec,
   AudioDefaultSelection,
@@ -22,11 +22,12 @@ import {
   type Output
 } from "@aws-sdk/client-mediaconvert";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { imageBatch } from "../lib/image-batch.js";
 import { imageInput } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
 import { publishPost } from "../lib/publish-post.js";
 import { maxImageBytes, maxVideoSeconds } from "../lib/upload-quota.js";
-import { savePreviewImage } from "../lib/preview-image.js";
+import { renderPreviewImage } from "../lib/preview-image.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { mediaConvertClient } from "../lib/mediaconvert.js";
@@ -353,7 +354,7 @@ async function processImages(
   media: ImagePostMedia[]
 ) {
   const processedMedia = [];
-  const prefix = `posts/processed/${post.profileId}/${post.postId}`;
+  const batch = imageBatch(`posts/processed/images-v2/${post.profileId}/${post.postId}`);
   for (const item of media) {
     const original = await s3Client.send(new GetObjectCommand({
       Bucket: mediaBucketName,
@@ -369,24 +370,28 @@ async function processImages(
       .resize({ width: 1080, height: 1920, fit: "inside", withoutEnlargement: true })
       .jpeg({ quality: 85 })
       .toBuffer({ resolveWithObject: true });
-    const processedKey = `${prefix}/${item.position}-${item.mediaId}.jpg`;
-    await s3Client.send(new PutObjectCommand({
-      Bucket: mediaBucketName,
-      Key: processedKey,
-      Body: processed.data,
-      ContentType: "image/jpeg"
-    }));
+    const processedKey = batch.add(`${item.position}.jpg`, processed.data, "image/jpeg");
+    let previewImage;
+    if (item.position === 0) {
+      const { data, info } = await renderPreviewImage(processed.data);
+      previewImage = {
+        key: batch.add("0-preview.webp", data, "image/webp"),
+        width: info.width,
+        height: info.height
+      };
+    }
 
     processedMedia.push({
       ...item,
       processedKey,
-      previewImage: item.position === 0
-        ? await savePreviewImage(mediaBucketName, processedKey, processed.data)
-        : undefined,
+      previewImage,
       width: processed.info.width,
       height: processed.info.height
     });
   }
+  await batch.save(mediaBucketName);
+  // A lost response from DynamoDB can mean a successful commit. The cleanup
+  // boundary is deliberately before publication, never after it.
   await publishPost(postsTableName, post, processedMedia);
 }
 

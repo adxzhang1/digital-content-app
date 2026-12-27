@@ -1,8 +1,7 @@
 import type { SQSEvent } from "aws-lambda";
 import {
   DeleteObjectsCommand,
-  GetObjectCommand,
-  PutObjectCommand
+  GetObjectCommand
 } from "@aws-sdk/client-s3";
 import {
   DeleteCommand,
@@ -10,6 +9,7 @@ import {
   TransactWriteCommand,
   UpdateCommand
 } from "@aws-sdk/lib-dynamodb";
+import { imageBatch } from "../lib/image-batch.js";
 import { imageInput } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
 import { maxImageBytes } from "../lib/upload-quota.js";
@@ -70,7 +70,7 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
       return;
     }
 
-    await s3Client.send(
+    const removed = await s3Client.send(
       new DeleteObjectsCommand({
         Bucket: mediaBucketName,
         Delete: {
@@ -79,6 +79,8 @@ async function deletePreviousProfilePicture(previousImageId: unknown) {
         }
       })
     );
+
+    if (removed.Errors?.length) throw new Error("Incomplete avatar cleanup.");
 
     await documentClient.send(
       new DeleteCommand({
@@ -133,26 +135,19 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
     const { source, info } = await imageInput(await original.Body.transformToByteArray());
     const { width, height } = info;
     const size = Math.min(width, height, 320);
-    const saveSquare = async (edge: number, quality: number) => {
+    const batch = imageBatch(`profiles/processed/${profileId}/${imageId}`);
+    const prepareSquare = async (edge: number, quality: number) => {
       const data = await source.clone()
         .rotate()
         .resize(edge, edge, { fit: "cover" })
         .webp({ quality })
         .toBuffer();
-      const key = `profiles/processed/${profileId}/${imageId}-${edge}.webp`;
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: mediaBucketName,
-          Key: key,
-          Body: data,
-          ContentType: "image/webp"
-        })
-      );
+      const key = batch.add(`${edge}.webp`, data, "image/webp");
       return { key, width: edge, height: edge };
     };
 
-    const main = await saveSquare(size, 82);
-    const thumbnail = size > 160 ? await saveSquare(160, 76) : main;
+    const main = await prepareSquare(size, 82);
+    const thumbnail = size > 160 ? await prepareSquare(160, 76) : main;
     const updatedAt = new Date().toISOString();
     const profilePicture = {
       imageId,
@@ -173,6 +168,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
       })
     );
     const previousImageId = profileResult.Item?.imageId;
+    await batch.save(mediaBucketName);
 
     await documentClient.send(
       new TransactWriteCommand({

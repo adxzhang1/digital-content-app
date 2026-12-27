@@ -51,7 +51,9 @@ test("only the cover gets a WebP preview, shared by grid and refresh while feed 
   });
   await processMedia({ Records: [{ body: JSON.stringify({ postId: "abc" }) }] } as SQSEvent);
   assert.equal(post.status, "READY");
-  const prefix = "posts/processed/creator/abc/0-m0";
+  const jpegKey = [...uploaded.keys()].find(key => key.endsWith("/0.jpg"))!;
+  assert.match(jpegKey, /^posts\/processed\/images-v2\/creator\/abc\/[a-f0-9-]+\/0\.jpg$/);
+  const prefix = jpegKey.slice(0, -4);
   assert.equal(uploaded.size, 3);
   const preview = await sharp(uploaded.get(prefix + "-preview.webp")).metadata();
   assert.deepEqual([preview.format, preview.width, preview.height], ["webp", 450, 600]);
