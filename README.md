@@ -11,6 +11,7 @@ The development site uses the existing AWS and Firebase development environment.
 - Spotlight pairs framed artwork with a creator byline, caption and post actions. The book icon opens a numbered contents index. Jump to any loaded post, swipe through a photo set, or choose an upcoming post on desktop.
 - Build private Orbits of up to eight creators each. Remix starter collections, add someone from a profile or post menu, and import a guest selection into your account by choice. A custom feed respects the audience on every post.
 - Search creator handles in Explore, follow for free, revisit saved work as a grid or list, and see recent follows, likes and comments in Activity.
+- Get help in the [private inbox](https://d35094fq173bqe.cloudfront.net/help/), appeal a decision or request account closure for manual review. The dev inbox has no assigned staff or response guarantee. A request leaves billing and account data unchanged.
 - Use Creator Studio to edit a public profile, prepare drafts, reorder photos, choose a post audience, recover interrupted uploads, check processing, update captions and remove posts. Studio Insights compares the current like and comment counts on up to 100 published posts.
 - The API checks public, followers-only and members-only access before returning captions, signing media or allowing interaction. Older posts without an audience stay restricted to signed-in viewers with completed profiles and are excluded from discovery.
 - Stripe Connect, hosted Checkout and the customer portal support a USD 5 monthly plan per creator when configured. Only the server can grant membership. A free follow never grants members-only access.
@@ -47,6 +48,7 @@ The two browser runs exercise the same Playwright scenarios against Next develop
 | [API and media](packages/backend/README.md) | API Gateway HTTP API, Lambda, on-demand DynamoDB, direct S3 uploads, SQS workers, Sharp images, MediaConvert HLS, signed CloudFront delivery. |
 | [Discovery](packages/backend/DISCOVERY.md) | Sharded publication index and bounded follow queries. Includes a local benchmark with 100,000 synthetic profiles. |
 | [Social and moderation](packages/backend/SOCIAL.md) | Likes, comments, saves, reports and an operator review command. |
+| [Support](packages/backend/SUPPORT.md) | Private requests, replies, withdrawal, expiry and operator access. |
 | [Payments](packages/backend/BILLING.md) | Secure configuration, Stripe Connect onboarding, signed webhooks and entitlement reconciliation. |
 | [AWS release](infra/README.md) | CDK stages, deployment checks, static publishing, rollback, cost controls and incident response. |
 
