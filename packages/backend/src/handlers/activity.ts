@@ -15,7 +15,7 @@ async function activity(event: APIGatewayProxyEventV2) {
     if (cursor !== undefined && !activityIdPattern.test(cursor)) {
       return json(400, { message: "Invalid activity cursor." });
     }
-    return json(200, await activityPage(viewer.profileId, cursor));
+    return json(200, await activityPage(viewer.profileId, cursor, event.queryStringParameters?.notices === "1"));
   }
 
   if (event.routeKey !== "PUT /me/activity/read") return json(404, { message: "Unknown route." });

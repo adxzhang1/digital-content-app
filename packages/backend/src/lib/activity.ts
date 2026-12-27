@@ -14,6 +14,7 @@ export function activeActorCheck(viewer: OnboardedUser) {
 
 export const activityIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const activityPrefix = "ACTIVITY#";
+export const activityExpiry = (createdMs: number) => Math.floor(createdMs / 1000) + 60 * 86400;
 export const inboxKey = (recipientId: string, id: string) => ({
   PK: "PROFILE#" + recipientId, SK: activityPrefix + id
 });
@@ -44,7 +45,7 @@ export function newActivity(viewer: OnboardedUser, recipientId: string, action: 
         actorUserId: viewer.userId,
         ...(action.kind !== "FOLLOW" && { postId: action.postId }),
         createdAt: new Date(now).toISOString(),
-        expiresAt: Math.floor(now / 1000) + 60 * 86400
+        expiresAt: activityExpiry(now)
       },
       ConditionExpression: "attribute_not_exists(PK)"
     } }]
