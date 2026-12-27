@@ -107,6 +107,7 @@ final class SafariTests: XCTestCase {
         let email = safari.textFields["Email address"]
         let password = safari.secureTextFields["Password"]
         XCTAssertTrue(email.waitForExistence(timeout: 8))
+        capture("Sign in")
         email.tap()
         email.typeText("reviewer@example.test")
         password.tap()
@@ -165,9 +166,13 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         capture("Account saves")
 
-        safari.buttons["More"].firstMatch.tap()
+        // Safari exposes the expandable menu trigger as "Other" on some iOS versions.
+        let menu = safari.webViews.firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "More")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
         safari.buttons["Sign out"].tap()
-        XCTAssertTrue(safari.links["For you"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
         safari.links["Saved"].firstMatch.tap()
         XCTAssertTrue(safari.links["Browse posts"].waitForExistence(timeout: 5))
         XCTAssertFalse(saved.exists)
