@@ -190,7 +190,9 @@ export class ApplicationStack extends cdk.Stack {
       (cleanup.node.defaultChild as cdk.CfnResource).applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
     }
 
-    const cloudFrontLogsBucket = new Bucket(this, "CloudFrontLogsBucket", {
+    // Keep the existing private bucket and its cleanup resource in place.
+    // Previously delivered media logs age out under the seven-day rule.
+    new Bucket(this, "CloudFrontLogsBucket", {
       autoDeleteObjects: true,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       lifecycleRules: [{ expiration: cdk.Duration.days(7) }],
@@ -276,10 +278,8 @@ export class ApplicationStack extends cdk.Stack {
         cachePolicy: mediaCachePolicy,
         origin: S3BucketOrigin.withOriginAccessControl(mediaBucket)
       },
-      enableLogging: true,
-      logBucket: cloudFrontLogsBucket,
-      logFilePrefix: "media-distribution/",
-      logIncludesCookies: false,
+      // Standard access logs include query strings with playback credentials.
+      enableLogging: false,
       priceClass: PriceClass.PRICE_CLASS_100
     });
     const mediaBaseUrl = `https://${mediaDistribution.distributionDomainName}`;

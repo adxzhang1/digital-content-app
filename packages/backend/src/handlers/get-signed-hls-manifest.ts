@@ -9,6 +9,8 @@ import { s3Client } from "../lib/s3.js";
 
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
 const responseHeaders = {
+  // Rewritten playlists carry temporary access to the media segments.
+  "cache-control": "private, no-store",
   "access-control-allow-origin": "*"
 };
 

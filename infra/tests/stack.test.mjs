@@ -124,6 +124,17 @@ test("tables and private media survive a dev stack update or removal", () => {
   }
 });
 
+test("media playback credentials stay out of access logs and old logs expire in place", () => {
+  const config = resource("MediaDistribution").Properties.DistributionConfig;
+  assert.equal(config.Logging, undefined);
+  const bucket = resource("CloudFrontLogsBucket");
+  assert.deepEqual(bucket.Properties.LifecycleConfiguration.Rules, [
+    { ExpirationInDays: 7, Status: "Enabled" }
+  ]);
+  assert.ok(resources("Custom::S3AutoDeleteObjects").some(item =>
+    template.Resources[item.Properties.BucketName.Ref] === bucket));
+});
+
 test("feed uses an on-demand sparse index and handlers have no table scan permission", () => {
   for (const table of resources("AWS::DynamoDB::Table")) {
     assert.equal(table.Properties.BillingMode, "PAY_PER_REQUEST");

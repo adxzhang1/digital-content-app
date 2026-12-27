@@ -38,6 +38,8 @@ Public creator records use `profileId`. The private account ID remains on the ow
 
 The API rejects new members-only posts when creator billing is unavailable. It verifies current grants with strongly consistent reads before issuing [CloudFront signed URLs](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-urls.html). A URL already issued can remain usable for 30 minutes after a follow ends, a membership lapses or a post is hidden. Treat signed URLs as temporary credentials and keep query strings out of analytics.
 
+HLS playlists carry temporary credentials for nested playlists and video segments. The manifest handler sends `Cache-Control: private, no-store`. CloudFront bypasses caching for playlists and disables media access logging to avoid recording those credentials.
+
 `GET /profiles/{username}/posts` uses the signed-in viewer. The equivalent `GET /public/profiles/{username}/posts` always uses the anonymous view. Both list at most 36 records, newest first. Pass the URL-encoded `nextCursor` back as `cursor` until it is absent. Stale index entries can leave a short or empty page. A locked entry has no caption or thumbnail. The `thumbnailIds` query accepts up to 24 comma-separated IDs, rechecks the profile, status and audience and skips inaccessible thumbnails. Append `/{postId}` to either route for full detail. Locked details return 403 with `POST_LOCKED`, profile ID and audience.
 
 ## Creator insights
