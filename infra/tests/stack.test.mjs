@@ -310,14 +310,17 @@ test("moderation signs media and grants each transaction item only its own key r
     assert.ok(grant, table + " " + operation);
     assert.equal(grant.Effect, "Allow");
     assert.deepEqual(grant.Resource, { "Fn::GetAtt": [id, "Arn"] });
-    const transaction = !["GetItem", "BatchGetItem", "Query"].includes(operation);
+    const write = ["PutItem", "UpdateItem", "DeleteItem"].includes(operation);
     assert.deepEqual(grant.Condition, {
       "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
       Null: { "dynamodb:LeadingKeys": "false" },
-      ...(transaction && {
-        StringEquals: { "dynamodb:EnclosingOperation": "TransactWriteItems" },
-        StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" }
-      })
+      ...(write ? { StringEquals: { "dynamodb:EnclosingOperation": "TransactWriteItems" } } : {}),
+      ...(operation === "ConditionCheckItem" || write
+        ? { StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" } } : {})
     });
+    if (operation === "ConditionCheckItem") {
+      assert.doesNotMatch(JSON.stringify(grant.Condition), /EnclosingOperation/,
+        "IAM treats EnclosingOperation on ConditionCheckItem as an implicit deny");
+    }
   }
 });

@@ -16,15 +16,18 @@ export function bindModerationAccess(
   // Keep the grants separate so an action on one partition never authorizes
   // that action on another partition in the same decision.
   function grant(table: ITable, operation: Operation, ...keys: string[]) {
-    const transactional = !["GetItem", "BatchGetItem", "Query"].includes(operation);
+    const write = ["PutItem", "DeleteItem", "UpdateItem"].includes(operation);
     fn.addToRolePolicy(new PolicyStatement({
       resources: [table.tableArn],
       actions: [`dynamodb:${operation}`],
       conditions: {
         "ForAllValues:StringLike": { "dynamodb:LeadingKeys": keys },
         Null: { "dynamodb:LeadingKeys": "false" },
-        ...(transactional && {
-          StringEquals: { "dynamodb:EnclosingOperation": "TransactWriteItems" },
+        // ConditionCheckItem is already specific to an item in a transaction.
+        // IAM doesn't expose EnclosingOperation on this permission. Requiring
+        // it causes an implicit deny, including for a valid moderation grant.
+        ...(write && { StringEquals: { "dynamodb:EnclosingOperation": "TransactWriteItems" } }),
+        ...((write || operation === "ConditionCheckItem") && {
           StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" }
         })
       }
