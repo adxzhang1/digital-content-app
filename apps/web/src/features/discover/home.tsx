@@ -2,19 +2,27 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowUp, Search, UsersRound } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Orbit as Planet, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useFeed } from "./use-feed";
 import { Post } from "./post";
 import { Suggestions } from "./suggestions";
+import { starters, type Orbit } from "@/features/orbits/orbit-api";
+import { useOrbits } from "@/features/orbits/use-orbits";
 import styles from "./home.module.css";
 
-function Tabs({ following }: { following: boolean }) {
+function Tabs({ following, orbit }: { following: boolean; orbit?: Orbit }) {
+  if (orbit) return (
+    <nav className={styles.tabs} aria-label="Current orbit">
+      <Link className={styles.currentOrbit} href="/orbits/"><ArrowLeft size={18} /> <span>{orbit.title}</span> <Planet size={19} /></Link>
+    </nav>
+  );
   return (
     <nav className={styles.tabs} aria-label="Feed">
       <Link href="/" aria-current={!following ? "page" : undefined}>For you</Link>
       <Link href="/?tab=following" aria-current={following ? "page" : undefined}>Following</Link>
+      <Link className={styles.orbitTab} href="/orbits/">Orbits</Link>
       <Link aria-label="Search" className={styles.search} href="/explore/?search=1"><Search size={22} /></Link>
     </nav>
   );
@@ -24,16 +32,34 @@ export function Home() {
   const params = useSearchParams();
   const following = params.get("tab") === "following";
   const post = params.get("post");
+  const orbit = params.get("orbit");
   return (
     <main className={styles.home}>
-      <Timeline key={following ? "following" : post ?? "home"} following={following} first={post} />
+      {orbit ? <OrbitFeed key={orbit} id={orbit} /> :
+        <Timeline key={following ? "following" : post ?? "home"} following={following} first={post} />}
     </main>
   );
 }
 
-function Timeline({ following, first }: { following: boolean; first: string | null }) {
+function OrbitFeed({ id }: { id: string }) {
+  const starter = starters.find(item => item.orbitId === id);
+  const { shelf, waiting } = useOrbits(!starter);
+  if (waiting) return <div className={styles.empty} role="status">Loading orbit…</div>;
+  const orbit = starter ?? shelf.data?.orbits.find(item => item.orbitId === id);
+  if (orbit) return <Timeline key={orbit.revision} following={false} first={null} orbit={orbit} />;
+  return (
+    <div className={styles.empty}>
+      <Planet size={33} />
+      <h1>Orbit unavailable</h1>
+      <p>{shelf.isError ? "Check your connection and reopen this feed." : "This private feed isn’t available in your current library."}</p>
+      <Link href="/orbits/">Your orbits</Link>
+    </div>
+  );
+}
+
+function Timeline({ following, first, orbit }: { following: boolean; first: string | null; orbit?: Orbit }) {
   const { account } = useAuth();
-  const { posts, feed, waiting } = useFeed({ following, firstId: first });
+  const { posts, feed, waiting } = useFeed({ following, firstId: first, orbit });
   const [selected, select] = useState<string | null>(first);
   const index = Math.max(0, posts.findIndex(post => post.postId === selected));
   const viewer = useRef<HTMLDivElement>(null);
@@ -111,7 +137,7 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
   return (
     <>
       <section className={styles.stage} aria-label="Posts">
-        <Tabs following={following} />
+        <Tabs following={following} orbit={orbit} />
         {waiting && !posts.length && <div className={styles.skeleton} role="status" aria-label="Loading posts" />}
         {posts.length > 0 && (
           <div className={styles.viewer} ref={viewer} onScroll={event => {
@@ -131,7 +157,7 @@ function Timeline({ following, first }: { following: boolean; first: string | nu
           <div className={styles.empty}>
             <UsersRound size={38} />
             <h1>{isError ? "Couldn’t load posts" : following ? "Your following feed" : "More to explore"}</h1>
-            <p>{isError ? "Check your connection, then try again." : hasNextPage ? "Load the next page to see more posts." : "Follow creators to see their latest posts here."}</p>
+            <p>{isError ? "Check your connection, then try again." : hasNextPage ? "Load the next page to see more posts." : orbit ? "New posts by these creators will appear here." : "Follow creators to see their latest posts here."}</p>
             {!isError && <Link href="/explore/">Explore creators</Link>}
             {!account && <Link href="/auth/?next=%2F%3Ftab%3Dfollowing">Sign in</Link>}
           </div>

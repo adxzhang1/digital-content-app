@@ -144,3 +144,9 @@
   .mobile .create { grid-row: 3; grid-column: 1; }
 }
 body:has([data-post-viewer]) :is(.sidebar,.mobile) { display: none; }
+@media (min-width: 761px) and (max-height: 820px) {
+  .sidebar { padding-block: 14px; gap: 3px; }
+  .sidebar .logo { margin-bottom: 13px; }
+  .sidebar .destination { height: 45px; }
+  .bottom { padding-top: 14px; gap: 4px; }
+}

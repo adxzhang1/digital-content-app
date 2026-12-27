@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Bookmark, CircleUserRound, Compass, Crown, House, LayoutDashboard,
+  Bell, Bookmark, CircleUserRound, Compass, Crown, House, LayoutDashboard, Orbit,
   Menu, Plus, UserRound, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -17,6 +17,8 @@ const destinations: [string, string, LucideIcon][] = [
   ["/", "Home", House],
   ["/explore/", "Explore", Compass],
   ["/saved/", "Saved", Bookmark],
+  ["/orbits/", "Orbits", Orbit],
+  ["/activity/", "Activity", Bell],
   ["/me/subscriptions/", "Memberships", Crown],
   ["/me/", "Creator Studio", LayoutDashboard],
 ];
@@ -39,6 +41,8 @@ function More({ close }: { close: () => void }) {
   return (
     <Modal onClose={close} title="More on Orbit">
       <div className={styles.more}>
+        <Link onClick={close} href="/activity/"><Bell size={20}/> Activity</Link>
+        <Link onClick={close} href="/orbits/"><Orbit size={20}/> My orbits</Link>
         <Link onClick={close} href="/me/">Creator Studio</Link>
         <Link onClick={close} href="/me/subscriptions/">Following &amp; memberships</Link>
         {account && <a href={`/profiles/${account.username}/`}>My public profile</a>}

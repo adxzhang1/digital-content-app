@@ -1,10 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
-import { Bookmark, Check, Copy, Flag, Share2 } from "lucide-react";
+import { Bookmark, Check, Copy, Flag, Orbit, Share2 } from "lucide-react";
 import { useState } from "react";
 import { socialApi } from "./social-api";
 import styles from "./sheet.module.css";
 
 type OptionsProps = {
+  username: string;
   local: boolean;
   shareUrl: string;
   report: () => void;
@@ -13,7 +14,7 @@ type OptionsProps = {
   canShare: boolean;
 };
 
-export function PostOptions({ local, shareUrl, report, showReport, share, canShare }: OptionsProps) {
+export function PostOptions({ username, local, shareUrl, report, showReport, share, canShare }: OptionsProps) {
   const [copy, setCopy] = useState<"ready" | "copied" | "failed">("ready");
   const url = new URL(shareUrl, window.location.origin).href;
   return (
@@ -39,6 +40,9 @@ export function PostOptions({ local, shareUrl, report, showReport, share, canSha
         <p role="status">{copy === "copied" ? "Link copied." : "Select the link above to copy it."}</p>
       )}
       {canShare && <button className={styles.row} onClick={share}><Share2 size={18} aria-hidden />Share post</button>}
+      <a className={styles.row} href={"/orbits/?" + (local ? "original" : "add") + "=" + encodeURIComponent(username)}>
+        <Orbit size={18} aria-hidden />Add creator to an orbit
+      </a>
       <a className={styles.row} href="/saved/"><Bookmark size={18} aria-hidden />View saved posts</a>
       {showReport && (
         <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />Report post</button>

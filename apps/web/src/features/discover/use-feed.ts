@@ -6,13 +6,15 @@ import { useAuth, isAuthSessionLoading } from "@/features/auth/auth-provider";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { useEditorial } from "@/features/social/editorial";
+import type { Orbit } from "@/features/orbits/orbit-api";
 import { orderedFeed, originals, type FeedPost } from "./catalog";
 
 type FeedPage = { posts: FeedPost[]; nextCursor?: string };
 
-async function fetchPage(following: boolean, signedIn: boolean, cursor: string, signal: AbortSignal) {
+async function fetchPage(following: boolean, signedIn: boolean, cursor: string, signal: AbortSignal, orbitId?: string) {
   const url = new URL(signedIn ? "feed" : "discover", publicConfig.apiBaseUrl.replace(/\/?$/, "/"));
   if (following) url.searchParams.set("following", "true");
+  if (orbitId) url.searchParams.set("orbitId", orbitId);
   if (cursor) url.searchParams.set("cursor", cursor);
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
@@ -25,24 +27,25 @@ async function fetchPage(following: boolean, signedIn: boolean, cursor: string, 
   return page;
 }
 
-export function useFeed(options: { following?: boolean; firstId?: string | null; grid?: boolean } = {}) {
-  const { following = false, firstId, grid } = options;
+export function useFeed(options: { following?: boolean; firstId?: string | null; grid?: boolean; orbit?: Orbit } = {}) {
+  const { following = false, firstId, grid, orbit } = options;
   const { session, account } = useAuth();
   const local = useEditorial(account?.userId);
   const waiting = isAuthSessionLoading(session);
+  const live = orbit ? !!account && orbit.profileIds.some(id => !id.startsWith("orbit-")) : !following || !!account;
   const feed = useInfiniteQuery({
-    queryKey: ["feed", account?.userId ?? null, following],
-    enabled: !waiting && (!following || !!account),
+    queryKey: ["feed", account?.userId ?? null, following, orbit?.orbitId, orbit?.revision],
+    enabled: !waiting && live,
     initialPageParam: "",
-    queryFn: ({ pageParam, signal }) => fetchPage(following, !!account, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => fetchPage(following, !!account, pageParam, signal, orbit?.orbitId),
     getNextPageParam: (page, _pages, _cursor, previous) =>
       page.nextCursor && !previous.includes(page.nextCursor) ? page.nextCursor : undefined,
     staleTime: 30_000,
   });
   const posts = useMemo(() => {
-    const extras = following
-      ? originals.filter(item => local.collection[item.profileId]?.saved)
-      : originals;
+    const extras = orbit
+      ? originals.filter(post => orbit.profileIds.includes(post.profileId))
+      : following ? originals.filter(item => local.collection[item.profileId]?.saved) : originals;
     const live = feed.data?.pages.flatMap(page => page.posts) ?? [];
     // A snap scroller preserves its current DOM target on insertion. Mount
     // the timeline in final order, so an arriving live page opens at the top.
@@ -50,6 +53,6 @@ export function useFeed(options: { following?: boolean; firstId?: string | null;
     // Avoid inserting later pages above a gallery that the viewer has
     // started reading. Pinned share links still open immediately.
     return orderedFeed(live, !grid && feed.hasNextPage ? extras.filter(p => p.postId === firstId) : extras, firstId);
-  }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, grid, local.collection]);
+  }, [feed.data, feed.hasNextPage, feed.isLoading, waiting, firstId, following, grid, local.collection, orbit]);
   return { feed, posts, waiting: waiting || feed.isLoading };
 }

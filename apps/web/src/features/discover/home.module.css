@@ -343,3 +343,22 @@
 @media (hover: hover) {
   .clip:hover span[data-playing="true"] { opacity: .85; }
 }
+.tabs .currentOrbit {
+  max-width: 78%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: white;
+  text-shadow: 0 1px 4px #0008;
+}
+.currentOrbit span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.currentOrbit svg:last-child { color: var(--accent); }
+.tabs .orbitTab { display: none; }
+@media (max-width: 760px), (max-width: 1020px) and (max-height: 500px) {
+  .tabs .orbitTab { display: flex; }
+  .tabs { gap: clamp(14px, 5vw, 24px); }
+}
+@media (max-width: 380px) {
+  .tabs a { font-size: 14px; }
+  .search { right: 12px; }
+}
