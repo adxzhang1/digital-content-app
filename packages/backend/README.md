@@ -4,6 +4,8 @@ The [CDK stack](../../infra/lib/application-stack.ts) connects API Gateway to La
 
 ## Publishing
 
+Both `POST /posts/upload` and `POST /me/profile-picture` require a completed profile and a Firebase ID token with a verified email. Refresh the token after verification. The API rejects unverified creators before reserving quota or issuing any upload URL.
+
 1. A creator requests a reservation with `POST /posts/upload`, passing their own `profileId` and an ordered `media` list of `{contentType, sizeBytes}` objects. The server generates all IDs and object keys. The response includes a 15-minute S3 POST policy for each file.
 2. Upload each original directly to the signed S3 endpoint. Call `POST /posts` with the returned `postId`, the same profile, ordered media descriptors, a caption of up to 2,200 characters and an explicit `visibility`. A conditional write consumes the one-hour reservation. A changed, expired or reused reservation returns 409. Legacy clients with uploads started before this change must refresh and upload again.
 3. Check `GET /posts/{postId}` as the owner. The post moves from `PROCESSING` to `READY` or `FAILED`. Only a ready post joins the profile and discovery indexes. Workers process each SQS record independently. The queues send persistent failures to their dead-letter queues after five receives. Check worker logs and post status before redriving. A failed post needs a fresh upload.

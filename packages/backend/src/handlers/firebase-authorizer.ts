@@ -42,7 +42,12 @@ const initializeFirebaseApp = async () => {
     initializeApp({
       credential: cert(JSON.parse(serviceAccount) as object)
     });
-  })();
+  })().catch(error => {
+    // A transient SSM failure should deny this request and allow the next
+    // invocation to initialize, even if Lambda keeps this environment warm.
+    firebaseAppPromise = undefined;
+    throw error;
+  });
 
   await firebaseAppPromise;
 };

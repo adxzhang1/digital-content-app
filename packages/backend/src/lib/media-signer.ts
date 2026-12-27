@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import {
   GetParameterCommand,
   SSMClient
@@ -6,27 +7,30 @@ import { getSignedUrl } from "@aws-sdk/cloudfront-signer";
 
 const ssmClient = new SSMClient({});
 
-let privateKeyPromise: Promise<string> | undefined;
+let cached: { name: string; expiresAt: number; key: Promise<string> } | undefined;
 
-const getPrivateKey = async (parameterName: string) => {
-  privateKeyPromise ??= (async () => {
-    const result = await ssmClient.send(
-      new GetParameterCommand({
-        Name: parameterName,
-        WithDecryption: true
-      })
-    );
-    const privateKey = result.Parameter?.Value;
+async function loadPrivateKey(name: string) {
+  const result = await ssmClient.send(new GetParameterCommand({
+    Name: name, WithDecryption: true
+  }));
+  const privateKey = result.Parameter?.Value?.replace(/\\n/g, "\n");
+  if (!privateKey) throw new Error("Media signing private key parameter is empty.");
+  // A malformed PEM is also a failed load, not a cacheable value.
+  createPrivateKey(privateKey);
+  return privateKey;
+}
 
-    if (!privateKey) {
-      throw new Error("Media signing private key parameter is empty.");
-    }
-
-    return privateKey.replace(/\\n/g, "\n");
-  })();
-
-  return privateKeyPromise;
-};
+function getPrivateKey(name: string) {
+  if (cached?.name === name && cached.expiresAt > Date.now()) return cached.key;
+  // All URLs on a page share one SSM read. A rejected read must not break
+  // every subsequent invocation in the same warm Lambda environment.
+  const key = loadPrivateKey(name).catch(error => {
+    if (cached?.key === key) cached = undefined;
+    throw error;
+  });
+  cached = { name, expiresAt: Date.now() + 5 * 60_000, key };
+  return key;
+}
 
 export type MediaSigningConfig = {
   baseUrl: string;
