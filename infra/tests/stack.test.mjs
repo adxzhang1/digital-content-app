@@ -176,6 +176,58 @@ test("default dev has no billing secret access, capped video uploads, and bounde
   assert.ok(Object.keys(template.Resources).length < 500);
 });
 
+test("video completion failures are isolated from paid processing with send-only access", () => {
+  const queue = resource("VideoCompletionDLQ");
+  assert.equal(queue.DeletionPolicy, "Retain");
+  assert.equal(queue.UpdateReplacePolicy, "Retain");
+  assert.equal(queue.Properties.SqsManagedSseEnabled, true);
+  assert.equal(queue.Properties.MessageRetentionPeriod, 14 * 86400);
+  assert.equal(queue.Properties.RedrivePolicy, undefined);
+  assert.deepEqual(queue.Properties.RedriveAllowPolicy, { redrivePermission: "denyAll" });
+
+  const rule = resource("MediaConvertPostVideoCompletionRule");
+  const detail = rule.Properties.EventPattern.detail;
+  assert.deepEqual(detail.status.sort(), ["CANCELED", "COMPLETE", "ERROR"]);
+  assert.deepEqual(detail.userMetadata.postId, [{ exists: true }]);
+  assert.deepEqual(detail.userMetadata.bucket, [
+    resource("CompletePostVideoProcessingHandler").Properties.Environment.Variables.MEDIA_BUCKET_NAME,
+    { exists: false }
+  ]);
+  const [target] = rule.Properties.Targets;
+  assert.equal(rule.Properties.Targets.length, 1);
+  const handlerId = target.Arn["Fn::GetAtt"][0];
+  assert.equal(template.Resources[handlerId], resource("CompletePostVideoProcessingHandler"));
+  const arn = target.DeadLetterConfig.Arn;
+  const queueId = arn["Fn::GetAtt"][0];
+  assert.equal(template.Resources[queueId], queue);
+  const config = resource("CompletePostVideoProcessingHandler/EventInvokeConfig").Properties;
+  assert.equal(config.FunctionName.Ref, handlerId);
+  assert.equal(config.Qualifier, "$LATEST");
+  assert.equal(config.MaximumRetryAttempts, 2);
+  assert.deepEqual(config.DestinationConfig, { OnFailure: { Destination: arn } });
+  assert.ok(!JSON.stringify(resources("AWS::Lambda::EventSourceMapping")).includes(queueId));
+  assert.ok(!JSON.stringify(resources("AWS::SQS::Queue").map(q => q.Properties.RedrivePolicy)).includes(queueId));
+
+  const { Statement } = resource("VideoCompletionDLQ/Policy").Properties.PolicyDocument;
+  assert.ok(Statement.some(item => item.Effect === "Deny" && item.Condition.Bool?.["aws:SecureTransport"] === "false"));
+  const grants = Statement.filter(item => item.Effect === "Allow");
+  assert.equal(grants.length, 1);
+  assert.deepEqual(grants[0].Principal, { Service: "events.amazonaws.com" });
+  assert.equal(grants[0].Action, "sqs:SendMessage");
+  assert.deepEqual(grants[0].Resource, arn);
+  const source = grants[0].Condition.ArnEquals["aws:SourceArn"];
+  assert.equal(template.Resources[source["Fn::GetAtt"][0]], rule);
+
+  const role = resource("CompletePostVideoProcessingHandler/ServiceRole/DefaultPolicy");
+  const queueGrants = resources("AWS::IAM::Policy").filter(item =>
+    JSON.stringify(item.Properties.PolicyDocument).includes(queueId));
+  assert.deepEqual(queueGrants, [role]);
+  const actions = role.Properties.PolicyDocument.Statement;
+  assert.deepEqual(actions.filter(item => JSON.stringify(item.Action).includes("sqs:")),
+    [{ Action: "sqs:SendMessage", Effect: "Allow", Resource: arn }]);
+  assert.doesNotMatch(JSON.stringify(actions), /mediaconvert:|dynamodb:(Delete|Put|Query|BatchGet)/);
+});
+
 test("creator status checks grant just the profile operations each handler needs", () => {
   for (const [name, accesses] of [
     ["CreatePostUpload", ["ConditionCheckItem"]],

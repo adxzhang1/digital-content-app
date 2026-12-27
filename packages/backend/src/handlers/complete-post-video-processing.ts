@@ -1,4 +1,5 @@
 import type { EventBridgeEvent } from "aws-lambda";
+import type { JobStatus } from "@aws-sdk/client-mediaconvert";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { publishPost } from "../lib/publish-post.js";
 import { savePreviewImage } from "../lib/preview-image.js";
@@ -11,7 +12,7 @@ const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 
 type MediaConvertJobDetail = {
-  status?: string;
+  status?: JobStatus;
   jobId?: string;
   userMetadata?: {
     postId?: string;
@@ -115,9 +116,11 @@ export async function handler(
       return;
     }
 
-    if (event.detail.status === "ERROR") {
+    if (event.detail.status === "ERROR" || event.detail.status === "CANCELED") {
       await markPostFailed({
-        failureReason: event.detail.errorMessage ?? "Video processing failed.",
+        failureReason: event.detail.status === "CANCELED"
+          ? "Video processing was canceled."
+          : event.detail.errorMessage ?? "Video processing failed.",
         postId
       });
     }

@@ -52,7 +52,7 @@ import {
   ObjectOwnership
 } from "aws-cdk-lib/aws-s3";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
-import { Queue } from "aws-cdk-lib/aws-sqs";
+import { Queue, QueueEncryption, RedrivePermission } from "aws-cdk-lib/aws-sqs";
 import { createMediaLayer } from "./media-layer.js";
 import { bindModerationAccess } from "./moderation-access.js";
 import { createWebHosting } from "./web-hosting.js";
@@ -335,17 +335,36 @@ export class ApplicationStack extends cdk.Stack {
     mediaBucket.grantReadWrite(processPicture, "profiles/*");
 
     const completeVideo = handler("CompletePostVideoProcessing", "complete-post-video-processing", {
-      posts: "readWrite", profiles: "check", mediaWorker: true
+      posts: "getAndUpdate", profiles: "check", mediaWorker: true
     });
     completeVideo.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
     mediaBucket.grantRead(completeVideo, "posts/processed/*/thumbnail.0000000.jpg");
     mediaBucket.grantPut(completeVideo, "posts/processed/*-preview.webp");
+    // EventBridge delivery and Lambda execution fail independently. Keep
+    // both records for manual reconciliation, never in a transcode queue.
+    const completionFailures = new Queue(this, "VideoCompletionDLQ", {
+      encryption: QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      retentionPeriod: cdk.Duration.days(14),
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      redriveAllowPolicy: { redrivePermission: RedrivePermission.DENY_ALL }
+    });
+    completeVideo.configureAsyncInvoke({
+      retryAttempts: 2,
+      onFailure: {
+        bind(_scope, fn) {
+          // Lambda already has the destination ARN and needs only SendMessage.
+          completionFailures.grant(fn, "sqs:SendMessage");
+          return { destination: completionFailures.queueArn };
+        }
+      }
+    });
     new Rule(this, "MediaConvertPostVideoCompletionRule", {
       eventPattern: {
         source: ["aws.mediaconvert"],
         detailType: ["MediaConvert Job State Change"],
         detail: {
-          status: ["COMPLETE", "ERROR"],
+          status: ["COMPLETE", "ERROR", "CANCELED"],
           userMetadata: {
             postId: [{ exists: true }],
             // Jobs submitted before the dev upgrade had no bucket identifier.
@@ -353,7 +372,7 @@ export class ApplicationStack extends cdk.Stack {
           }
         }
       },
-      targets: [new LambdaFunction(completeVideo)]
+      targets: [new LambdaFunction(completeVideo, { deadLetterQueue: completionFailures })]
     });
 
     const connectQueue = (
