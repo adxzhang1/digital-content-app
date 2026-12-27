@@ -26,7 +26,7 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --fixture
 
 The fixture builds a separate static export in a temporary directory and starts a one-use server on a random loopback port. It ignores `ORBIT_BASE_URL`, uses Firebase's emulator transport with a local stub for sign-in and account lookup, and restricts browser requests to the same origin. The fixture API returns sample creator data and rejects writes.
 
-The test saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It switches apps and rotates the phone with the keyboard open in both the draft composer and a private support conversation. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears. The test does not send the follow-up or exercise real account verification, uploads, billing or cloud persistence.
+The test saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a separate public preview survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone with the keyboard open in both the draft composer and a private support conversation. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears. The test does not send the follow-up or exercise real account verification, uploads, billing or cloud persistence.
 
 ## Evidence
 

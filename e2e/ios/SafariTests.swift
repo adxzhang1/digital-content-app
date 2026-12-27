@@ -141,14 +141,37 @@ final class SafariTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(close.frame.minY, 0)
         device.orientation = .portrait
         XCTAssertEqual(caption.value as? String, "Unexpected rain")
-        safari.buttons["Save draft"].tap()
+
+        let addPreview = safari.buttons["Add public preview"].firstMatch
+        let preview = safari.textFields["Public preview"].firstMatch
+        let save = safari.buttons["Save draft"].firstMatch
+        reveal(addPreview, above: save)
+        addPreview.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        reveal(preview, above: save)
+        preview.tap()
+        preview.typeText("A city in spring")
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
+        switchApps()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(preview.value as? String, "A city in spring")
+        // Return in the single-line public introduction must only dismiss the keyboard.
+        preview.typeText("\n")
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(preview.exists)
+        XCTAssertTrue(safari.buttons["Review post"].firstMatch.exists)
+        capture("Public preview")
+        save.tap()
 
         let draft = safari.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Unexpected rain")).firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         draft.tap()
         XCTAssertTrue(caption.waitForExistence(timeout: 5))
         XCTAssertEqual(caption.value as? String, "Unexpected rain")
+        XCTAssertEqual(preview.value as? String, "A city in spring")
         safari.switches["Public"].tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(safari.buttons["Publish"].firstMatch.exists)
         caption.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.2)).tap()
         caption.typeText(" again")
         safari.buttons["Done"].firstMatch.tap()
@@ -176,6 +199,15 @@ final class SafariTests: XCTestCase {
         capture("Signed out")
     }
 
+    private func reveal(_ control: XCUIElement, above bar: XCUIElement) {
+        // Safari can report a control as hittable behind fixed navigation or a sticky footer.
+        if control.frame.midY >= bar.frame.minY {
+            let start = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.68))
+            let end = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+    }
+
     private func checkSupportAndSignOut() {
         // Safari exposes the expandable menu trigger as "Other" on some iOS versions.
         let menu = safari.webViews.firstMatch.descendants(matching: .any)
@@ -191,12 +223,7 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
         capture("Private support")
         let message = safari.webViews.firstMatch.textViews.firstMatch
-        // Safari can report the text area as hittable behind the fixed bottom bar.
-        if message.frame.midY >= menu.frame.minY {
-            let start = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.68))
-            let end = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.40))
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
+        reveal(message, above: menu)
         message.tap()
         XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
         message.typeText("Unsent follow-up")
