@@ -27,6 +27,7 @@
 .status { display: grid; gap: 8px; }
 .status > * { margin-bottom: 20px; }
 .status > a, .status button, .note a { color: var(--accent); }
+.note a, .status > a { text-decoration: underline; text-underline-offset: 3px; }
 .target {
   background: var(--surface);
   font-size: 14px;

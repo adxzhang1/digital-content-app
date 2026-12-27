@@ -12,7 +12,7 @@
     "dev": "npm run dev --workspace=web",
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p packages/backend/scripts",
     "test": "npm run test:web && npm run test:backend",
     "test:web": "node --test apps/web/tests/*.test.mjs",
     "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts",
@@ -25,6 +25,7 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^22.10.2",
+    "axe-core": "^4.13.0",
     "typescript": "^5.7.2"
   },
   "engines": {

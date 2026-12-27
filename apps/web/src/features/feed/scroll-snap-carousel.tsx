@@ -3,12 +3,13 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import styles from "./scroll-snap-carousel.module.css";
 
 export type ScrollSnapCarouselItem = {
@@ -30,6 +31,7 @@ export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
   renderItem,
 }: ScrollSnapCarouselProps<TItem>) {
   const carouselRef = useRef<HTMLDivElement | null>(null);
+  const positionId = useId();
   const scrollFrameRef = useRef<number | null>(null);
   const measuredCarouselWidthRef = useRef(0);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -152,14 +154,33 @@ export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
 
     carousel.scrollTo({
       left: clampIndex(index, items.length) * carouselWidth,
-      behavior: "smooth",
+      behavior: Math.abs(index - clampedActiveIndex) > 1 || matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant" : "smooth",
     });
+  }
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (items.length < 2 || event.target !== event.currentTarget ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = new Map([
+      ["ArrowLeft", clampedActiveIndex - 1], ["ArrowRight", clampedActiveIndex + 1],
+      ["Home", 0], ["End", items.length - 1],
+    ]).get(event.key);
+    if (target === undefined) return;
+    event.preventDefault();
+    scrollToIndex(target);
   }
 
   return (
     <>
       <div
+        role={items.length > 1 ? "group" : undefined}
+        aria-roledescription={items.length > 1 ? "carousel" : undefined}
+        aria-label={items.length > 1 ? "Photo set" : undefined}
+        aria-describedby={items.length > 1 ? positionId : undefined}
+        tabIndex={items.length > 1 ? 0 : undefined}
         className={styles.viewer}
+        onKeyDown={navigate}
         onScroll={handleScroll}
         ref={carouselRef}
       >
@@ -175,7 +196,7 @@ export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
             const isPriority = Math.abs(index - clampedActiveIndex) <= 1;
 
             return (
-              <div className={styles.item} key={item.id} style={slideStyle}>
+              <div className={styles.item} key={item.id} style={slideStyle} aria-hidden={index !== clampedActiveIndex}>
                 {renderItem(item, { isPriority })}
               </div>
             );
@@ -184,6 +205,9 @@ export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
       </div>
       {items.length > 1 ? (
         <>
+          <span id={positionId} className={styles.position} role="status" aria-atomic="true">
+            Photo {clampedActiveIndex + 1} of {items.length}
+          </span>
           <button
             aria-label="Previous item"
             className={`${styles.button} ${styles.previous}`}

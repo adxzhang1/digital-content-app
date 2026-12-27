@@ -24,6 +24,28 @@ async function mockDiscovery(page: Page, empty = false) {
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+test("photo sets have keyboard navigation, position feedback and a stable selection on rotation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [] },
+  }));
+  await page.goto("/?post=orbit-1");
+  const photos = page.getByRole("group", { name: "Photo set" });
+  await photos.focus();
+  await expect(photos).toBeFocused();
+  await expect(photos).toHaveAccessibleDescription("Photo 1 of 3");
+  await page.keyboard.press("ArrowRight");
+  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await page.keyboard.press("End");
+  await expect(photos).toHaveAccessibleDescription("Photo 3 of 3");
+  await page.keyboard.press("ArrowLeft");
+  await expect(photos).toHaveAccessibleDescription("Photo 2 of 3");
+  await page.keyboard.press("Home");
+  await expect(photos).toHaveAccessibleDescription("Photo 1 of 3");
+});
+
 test("Spotlight, Contents and Explore display the public preview of a locked post", async ({ page }) => {
   const publicPreview = "A contact sheet and the three exposures that made the cut.";
   const post = {
