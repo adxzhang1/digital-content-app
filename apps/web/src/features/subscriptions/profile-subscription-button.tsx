@@ -7,6 +7,7 @@ import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { SupportButton } from "@/features/billing/membership";
 import { postDetailQueryRoot, postsPageKey, revokePostAccess } from "@/features/profile/post-cache";
+import { postLink } from "@/features/social/editorial";
 import {
   getProfileSubscription,
   profileSubscriptionQueryKey,
@@ -18,6 +19,8 @@ import styles from "./profile-subscription-button.module.css";
 type ProfileSubscriptionButtonProps = {
   profileId: string;
   username: string;
+  /** The locked post that prompted the viewer to follow or join. */
+  postId?: string;
   only?: "follow" | "support";
   compact?: boolean;
   /** The paged Following list already knows the viewer follows this account. */
@@ -27,6 +30,7 @@ type ProfileSubscriptionButtonProps = {
 export function ProfileSubscriptionButton({
   profileId,
   username,
+  postId,
   only,
   compact,
   onUnfollow,
@@ -80,7 +84,10 @@ export function ProfileSubscriptionButton({
 
   function handleClick() {
     if (!account) {
-      router.push(signInLink(window.location.pathname + window.location.search));
+      // The feed URL doesn't identify the selected post. Return to its lock,
+      // or to the creator's Follow button when there is no lock.
+      const destination = postId ? postLink(username, postId) : `/profiles/${encodeURIComponent(username)}/`;
+      router.push(signInLink(destination));
     } else if (retry) {
       void subscription.refetch();
     } else {

@@ -29,6 +29,7 @@ function Locked({ post }: { post: FeedPost }) {
       <ProfileSubscriptionButton
         username={post.profile.username}
         profileId={post.profileId}
+        postId={post.postId}
         only={membership ? "support" : "follow"}
       />
     </div>
