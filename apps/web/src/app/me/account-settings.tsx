@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { KeyRound, LogOut } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authMessage } from "@/features/auth/flow";
 import { requestPasswordReset, signOutCurrentUser } from "@/lib/auth-client";
@@ -32,23 +33,25 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Account settings" onClose={onClose}>
       <div className={styles.account}>
-        <strong>@{account?.username}</strong>
-        <p>{account?.email}</p>
-        {account && (
-          <CopyLink
-            label="Copy profile link"
-            path={"/profiles/" + account.username + "/"}
-          />
-        )}
+        <div className={styles.identity}>
+          <strong>@{account?.username}</strong>
+          <p>{account?.email}</p>
+          {account && (
+            <CopyLink
+              label="Copy profile link"
+              path={"/profiles/" + account.username + "/"}
+            />
+          )}
+        </div>
         {sent ? (
           <p role="status">Check your email for a password reset link.</p>
         ) : (
           <button disabled={pending} onClick={() => void perform("reset")}>
-            Email me a password reset link
+            <KeyRound size={18} aria-hidden="true" /> Email me a password reset link
           </button>
         )}
-        <button disabled={pending} onClick={() => void perform("logout")}>
-          Sign out
+        <button className={styles.logout} disabled={pending} onClick={() => void perform("logout")}>
+          <LogOut size={18} aria-hidden="true" /> Sign out
         </button>
         {error && <p role="alert">{error}</p>}
       </div>

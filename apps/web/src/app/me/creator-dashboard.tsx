@@ -4,8 +4,8 @@ import { useState } from "react";
 import type { User } from "firebase/auth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight, Bell, Camera, ChartColumn, Check, Clapperboard, Crown, FilePenLine, Globe,
-  Heart, Images, Plus, Settings, UsersRound,
+  ArrowUpRight, Asterisk, Bell, Camera, ChartColumn, Check, Crown, FilePenLine,
+  Heart, Images, Plus, Settings,
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
@@ -31,6 +31,20 @@ const StudioInsights = dynamic(() => import("./studio-insights"), {
   loading: () => <p role="status">Loading insights…</p>,
 });
 
+function StudioTitle() {
+  return (
+    <h1 className={styles.title}>
+      Creator{" "}
+      <span>
+        Studio
+        <svg aria-hidden="true" viewBox="0 0 210 15" fill="currentColor">
+          <path d="M1 11C30 2 156-4 207 5L203 10C160 4 61 6 4 14Z" />
+        </svg>
+      </span>
+    </h1>
+  );
+}
+
 export function CreatorDashboard() {
   const { session } = useAuth();
   const params = useSearchParams();
@@ -46,12 +60,12 @@ export function CreatorDashboard() {
   return (
     <main className={styles.welcome}>
       <div className={styles.intro}>
-        <span className={styles.eyebrow}><Clapperboard size={19} /> Orbit for creators</span>
-        <h1>Creator Studio</h1>
-        <p>Share photos and short videos, choose who gets to see them, and track how your posts perform.</p>
+        <span className={styles.eyebrow}><Asterisk aria-hidden="true" size={24} strokeWidth={3} /> Orbit for creators</span>
+        <StudioTitle />
+        <p>Choose who sees your photos and short videos. Track likes and comments.</p>
         <ul>
           <li><Check size={17} /> Save drafts on this device</li>
-          <li><Check size={17} /> Publish to everyone or just your followers</li>
+          <li><Check size={17} /> Post publicly or just for followers</li>
           <li><Check size={17} /> Manage your profile and library</li>
         </ul>
         {session.status === "error" && <p role="alert">{session.message}</p>}
@@ -63,15 +77,14 @@ export function CreatorDashboard() {
         </div>
       </div>
       <div className={styles.showcase} aria-hidden="true">
-        <div className={styles.preview}>
-          <Image src="/editorial/01.webp" alt="" fill sizes="300px" loading="eager" />
-          <span><Images size={18} /> Post preview</span>
-        </div>
-        <div className={styles.sampleAudience}>
-          <strong>Who can see this?</strong>
-          <span><Globe size={16} /> Public</span>
-          <span><UsersRound size={16} /> Followers <Check size={16} /></span>
-        </div>
+        <figure className={styles.print}>
+          <Image src="/editorial/06.webp" alt="" width={412} height={621} loading="eager" />
+          <figcaption>Fig. 01 <span>In the studio</span></figcaption>
+        </figure>
+        <figure className={styles.swatch}>
+          <Image src="/editorial/15.webp" alt="" width={333} height={504} loading="eager" />
+          <figcaption>Fig. 02 <span>Detail</span></figcaption>
+        </figure>
       </div>
     </main>
   );
@@ -137,7 +150,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
   return (
     <main className={styles.dashboard}>
       <header className={styles.header}>
-        <h1>Creator Studio</h1>
+        <StudioTitle />
         <div className={styles.actions}>
           <button className={styles.icon} aria-label="Account settings" onClick={() => setPanel("settings")}>
             <Settings size={20} />

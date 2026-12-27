@@ -3,19 +3,43 @@
   gap: 12px;
   overflow-wrap: anywhere;
 }
+.identity {
+  background: var(--surface-muted);
+  padding: 20px;
+  border-radius: 14px;
+}
+.identity strong {
+  font: 550 1.4rem var(--font-display);
+  letter-spacing: -.035em;
+}
 .account p {
+  margin-top: 4px;
   color: var(--text-muted);
+  font-size: .9rem;
+  line-height: 1.55;
 }
 .account button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface-muted);
+  background: var(--surface);
   color: var(--foreground);
   padding: 14px;
+  font-size: .93rem;
+  text-align: left;
   font-weight: 600;
-  cursor: pointer;
 }
-.account button:last-of-type,
-.account [role="alert"] {
-  color: var(--danger);
+.identity button {
+  margin-top: 16px;
+  padding: 10px 16px;
+  border-radius: 99px;
+  border-color: transparent;
+  color: var(--accent);
+}
+.account .logout, .account [role="alert"] { color: var(--danger); }
+.account button:disabled { opacity: .55; }
+@media (hover: hover) {
+  .account button:enabled:hover { border-color: currentColor; }
 }
