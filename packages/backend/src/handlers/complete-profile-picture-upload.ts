@@ -111,15 +111,25 @@ export async function handler(
     });
   }
 
-  await sqsClient.send(
-    new SendMessageCommand({
+  try {
+    await sqsClient.send(new SendMessageCommand({
       QueueUrl: profilePictureProcessingQueueUrl,
-      MessageBody: JSON.stringify({
-        profileId: authenticatedUser.profileId,
-        imageId
-      })
-    })
-  );
+      MessageBody: JSON.stringify({ profileId: authenticatedUser.profileId, imageId })
+    }));
+  } catch {
+    await documentClient.send(new UpdateCommand({
+      TableName: profilesTableName,
+      Key: { PK: `PROFILE_IMAGE#${imageId}`, SK: "METADATA" },
+      ConditionExpression: "#status = :processing AND profileId = :owner",
+      UpdateExpression: "SET #status = :failed, updatedAt = :now",
+      ExpressionAttributeNames: { "#status": "status" },
+      ExpressionAttributeValues: {
+        ":processing": "PROCESSING", ":owner": authenticatedUser.profileId,
+        ":failed": "FAILED", ":now": new Date().toISOString()
+      }
+    }));
+    return json(503, { code: "QUEUE_UNAVAILABLE", message: "Please retry the profile picture upload." });
+  }
 
   return json(202, {
     profilePicture

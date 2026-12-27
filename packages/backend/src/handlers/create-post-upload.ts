@@ -2,6 +2,9 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
+import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { documentClient } from "../lib/dynamodb.js";
+import { maxImageBytes, maxVideoBytes, quotaError, uploadQuotas } from "../lib/upload-quota.js";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
@@ -15,7 +18,6 @@ import { s3Client } from "../lib/s3.js";
 import { json, parseJsonBody } from "../lib/http.js";
 
 const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
-const maxVideoBytes = 50 * 1024 * 1024;
 
 const imageContentTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp"]);
 const videoContentTypeSchema = z.enum([
@@ -43,6 +45,13 @@ const uploadRequestSchema = z
       context.addIssue({
         code: "custom",
         message: "A video must be the only media item in a post."
+      });
+    }
+
+    if (value.media.some(item => item.contentType.startsWith("image/") && item.sizeBytes > maxImageBytes)) {
+      context.addIssue({
+        code: "custom",
+        message: "Each image must be 10 MB or smaller."
       });
     }
 
@@ -115,43 +124,60 @@ export async function handler(
   }
 
   const postId = `post_${uuidv7()}`;
-  const media = await Promise.all(
-    mediaItems.map(async (item, position) => {
-      const mediaId = `m_${uuidv7()}`;
-      const originalKey = `posts/original/${profileId}/${postId}/${position}-${mediaId}.${
-        extensionByContentType[item.contentType]
-      }`;
-      const upload = await createPresignedPost(
-        s3Client,
-        {
-          Bucket: mediaBucketName,
-          Key: originalKey,
-          Conditions: [
-            ["content-length-range", 1, item.sizeBytes],
-            ["eq", "$Content-Type", item.contentType]
-          ],
-          Fields: {
-            "Content-Type": item.contentType
-          },
-          Expires: 900
-        }
-      );
-
-      return {
-        mediaId,
-        position,
-        type: videoContentTypeSchema.safeParse(item.contentType).success
-          ? "VIDEO"
-          : "IMAGE",
-        contentType: item.contentType,
-        originalKey,
-        upload
-      };
-    })
-  );
-
-  return json(200, {
-    postId,
-    media
+  const reserved = mediaItems.map(({ contentType }, position) => {
+    const mediaId = `m_${uuidv7()}`;
+    const extension = extensionByContentType[contentType];
+    return {
+      mediaId,
+      position,
+      contentType,
+      type: contentType.startsWith("video/") ? "VIDEO" : "IMAGE",
+      originalKey: `posts/original-v2/${profileId}/${postId}/${position}-${mediaId}.${extension}`
+    };
   });
+
+  // Finalization must match this exact one-use reservation. A caller cannot
+  // invent post IDs, switch from image to video or reference another upload.
+  try {
+    await documentClient.send(new TransactWriteCommand({
+      TransactItems: [
+        {
+          Put: {
+            TableName: requireEnv("POSTS_TABLE_NAME"),
+            Item: {
+              PK: `POST#${postId}`,
+              SK: "METADATA",
+              postId,
+              profileId,
+              status: "UPLOADING",
+              media: reserved,
+              expiresAt: Math.floor(Date.now() / 1000) + 3600
+            },
+            ConditionExpression: "attribute_not_exists(PK)"
+          }
+        },
+        ...uploadQuotas(profileId, reserved[0].type === "VIDEO" ? "VIDEO" : "POST")
+      ]
+    }));
+  } catch (error) {
+    const limited = quotaError(error, 1);
+    if (limited) return limited;
+    throw error;
+  }
+
+  const media = await Promise.all(reserved.map(async item => ({
+    ...item,
+    upload: await createPresignedPost(s3Client, {
+      Bucket: mediaBucketName,
+      Key: item.originalKey,
+      Conditions: [
+        ["content-length-range", 1, mediaItems[item.position].sizeBytes],
+        ["eq", "$Content-Type", item.contentType]
+      ],
+      Fields: { "Content-Type": item.contentType },
+      Expires: 900
+    })
+  })));
+
+  return json(200, { postId, media });
 }

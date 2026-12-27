@@ -11,6 +11,7 @@ import {
   requireOnboardedUser
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
+import { maxImageBytes, quotaError, uploadQuotas } from "../lib/upload-quota.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { s3Client } from "../lib/s3.js";
@@ -20,7 +21,7 @@ const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
 const uploadSchema = z.object({
   contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-  sizeBytes: z.number().int().positive()
+  sizeBytes: z.number().int().positive().max(maxImageBytes, "Image must be 10 MB or smaller.")
 });
 
 const extensionByContentType = {
@@ -69,7 +70,7 @@ export async function handler(
 
   const { contentType, sizeBytes } = parsedBody.data;
   const imageId = `img_${uuidv7()}`;
-  const originalKey = `profiles/original/${authenticatedUser.profileId}/${imageId}.${
+  const originalKey = `profiles/original-v2/${authenticatedUser.profileId}/${imageId}.${
     extensionByContentType[contentType]
   }`;
   const createdAt = new Date().toISOString();
@@ -107,11 +108,14 @@ export async function handler(
               },
               ConditionExpression: "attribute_exists(PK)"
             }
-          }
+          },
+          ...uploadQuotas(authenticatedUser.profileId, "AVATAR")
         ]
       })
     );
   } catch (error) {
+    const limited = quotaError(error, 2);
+    if (limited) return limited;
     if (
       error instanceof Error &&
       error.name === "TransactionCanceledException"

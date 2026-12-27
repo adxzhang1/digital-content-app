@@ -2,7 +2,7 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
-import { PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { z } from "zod";
 import {
@@ -12,6 +12,8 @@ import {
 } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
+import { publishAudiences } from "../lib/post-visibility.js";
+import { canSellMembership } from "../lib/entitlements.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { sqsClient } from "../lib/sqs.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -38,66 +40,13 @@ const videoMediaSchema = z.object({
 
 const mediaSchema = z.union([imageMediaSchema, videoMediaSchema]);
 
-const extensionByContentType = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "video/mp4": "mp4",
-  "video/quicktime": "mov",
-  "video/webm": "webm"
-} as const;
-
-const getExpectedOriginalKey = ({
-  mediaId,
-  position,
-  postId,
-  profileId,
-  contentType
-}: {
-  mediaId: string;
-  position: number;
-  postId: string;
-  profileId: string;
-  contentType: keyof typeof extensionByContentType;
-}) =>
-  `posts/original/${profileId}/${postId}/${position}-${mediaId}.${
-    extensionByContentType[contentType]
-  }`;
-
-const finalizePostSchema = z
-  .object({
-    postId: z.string().trim().min(1, "Post id is required."),
-    profileId: z.string().trim().min(1, "Profile id is required."),
-    caption: z.string().trim().max(2200).default(""),
-    media: z.array(mediaSchema).min(1).max(10)
-  })
-  .superRefine((value, context) => {
-    const hasVideo = value.media.some((item) => item.type === "VIDEO");
-
-    if (hasVideo && value.media.length !== 1) {
-      context.addIssue({
-        code: "custom",
-        message: "A video must be the only media item in a post."
-      });
-    }
-
-    value.media.forEach((item, index) => {
-      const expectedOriginalKey = getExpectedOriginalKey({
-        contentType: item.contentType,
-        mediaId: item.mediaId,
-        position: item.position,
-        postId: value.postId,
-        profileId: value.profileId
-      });
-
-      if (item.position !== index || item.originalKey !== expectedOriginalKey) {
-        context.addIssue({
-          code: "custom",
-          message: "Invalid media item."
-        });
-      }
-    });
-  });
+const finalizePostSchema = z.object({
+  postId: z.string().trim().regex(/^post_[a-f0-9-]{36}$/),
+  profileId: z.string().trim().min(1).max(100),
+  caption: z.string().trim().max(2200).default(""),
+  visibility: z.enum(publishAudiences),
+  media: z.array(mediaSchema).min(1).max(10)
+});
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -122,7 +71,7 @@ export async function handler(
     });
   }
 
-  const { postId, profileId, caption, media } = parsedBody.data;
+  const { postId, profileId, caption, visibility, media } = parsedBody.data;
   let authenticatedUser;
 
   try {
@@ -144,39 +93,54 @@ export async function handler(
     });
   }
 
+  if (visibility === "MEMBERS" && !await canSellMembership(profileId)) {
+    return json(403, {
+      code: "MEMBERSHIPS_UNAVAILABLE",
+      message: "Connect your payment account before publishing members-only content."
+    });
+  }
+
   const createdAt = new Date().toISOString();
   const post = {
     postId,
     profileId,
     caption,
+    visibility,
     status: "PROCESSING",
-    media: media.map((item) => ({
-      mediaId: item.mediaId,
-      position: item.position,
-      type: item.type,
-      originalKey: item.originalKey
-    })),
+    media,
     createdAt,
     updatedAt: createdAt,
     likeCount: 0
   };
 
   try {
-    await documentClient.send(
-      new PutCommand({
-        TableName: postsTableName,
-        Item: {
-          PK: `POST#${postId}`,
-          SK: "METADATA",
-          ...post,
-          version: 1
-        },
-        ConditionExpression: "attribute_not_exists(PK)"
-      })
-    );
-
-  } catch {
-    return json(500, { code: "POST_SAVE_FAILED", message: "Could not save post." });
+    // Match the full ordered list issued by the server. Comparing just a
+    // filename prefix would allow invented uploads to bypass video budgets.
+    await documentClient.send(new UpdateCommand({
+      TableName: postsTableName,
+      Key: { PK: `POST#${postId}`, SK: "METADATA" },
+      ConditionExpression:
+        "#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now",
+      UpdateExpression:
+        "SET #status = :processing, #visibility = :visibility, caption = :caption, " +
+        "createdAt = :created, updatedAt = :created, version = :one, likeCount = :zero REMOVE expiresAt",
+      ExpressionAttributeNames: {
+        "#status": "status", "#visibility": "visibility", "#media": "media"
+      },
+      ExpressionAttributeValues: {
+        ":uploading": "UPLOADING", ":owner": profileId, ":media": media,
+        ":now": Math.floor(Date.now() / 1000), ":processing": "PROCESSING",
+        ":visibility": visibility, ":caption": caption, ":created": createdAt, ":one": 1, ":zero": 0
+      }
+    }));
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+      return json(409, {
+        code: "INVALID_RESERVATION",
+        message: "Upload details changed, expired or have already been submitted."
+      });
+    }
+    throw error;
   }
 
   try {
