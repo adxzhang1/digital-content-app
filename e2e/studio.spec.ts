@@ -12,6 +12,9 @@ async function services(page: Page, baseURL?: string) {
     sent: 0,
     refreshed: 0,
     uploaded: 0,
+    failUpload: false,
+    failSubmit: false,
+    submissions: [] as string[],
     deleted: false,
     permanent: false,
     visibility: "",
@@ -25,6 +28,7 @@ async function services(page: Page, baseURL?: string) {
     const send = (json: unknown, status = 200) => route.fulfill({ json, status, headers: cors });
     if (url.origin === origin && url.pathname === "/__mock_upload") {
       state.uploaded++;
+      if (state.failUpload) return route.abort();
       return send({});
     }
     if (url.origin === origin) return route.continue();
@@ -68,15 +72,17 @@ async function services(page: Page, baseURL?: string) {
           postId,
           media: request.postDataJSON().media.map(({ contentType }: { contentType: string }, position: number) => ({
             position, contentType, type: "IMAGE", mediaId: String(position), originalKey: String(position),
-            upload: { url: origin + "/__mock_upload", fields: {} },
+            upload: { url: origin + "/__mock_upload", fields: { "fake-signature": "test-upload-grant" } },
           })),
         });
       case "/posts":
+        state.submissions.push(request.postData() ?? "");
+        if (state.failSubmit) return send({}, 503);
         state.visibility = request.postDataJSON().visibility;
         state.caption = request.postDataJSON().caption;
         return send({ post: { postId, status: "PROCESSING" } }, 201);
       case "/posts/post_test":
-        return send({ post: { postId, status: "READY" } });
+        return send({ post: { postId, status: state.visibility ? "READY" : "UPLOADING" } });
       case "/profiles/tester/posts/post_test":
         if (request.method() === "DELETE") {
           state.deleted = true;
@@ -234,4 +240,69 @@ test("Insights compares publication windows in UTC with lifetime interactions an
   state.insights.partial = false;
   await report.getByRole("button", { name: "Refresh insights" }).click();
   await expect(report.getByText("No posts in this period")).toBeVisible();
+});
+
+test("interrupted uploads keep a recovery draft with caption, files and audience after reload", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failUpload = true;
+  await login(page);
+  const editor = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await editor.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await editor.getByRole("textbox").fill("Recovered after network loss");
+  await editor.getByRole("button", { name: "Publish" }).click();
+  await expect(editor.getByRole("alert")).toContainText("Media upload failed");
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await page.getByText("Recovered after network loss").click();
+  await expect(editor.getByRole("img")).toHaveAttribute("alt", "01.webp");
+  await expect(editor.getByRole("button", { name: "Followers" })).toHaveAttribute("aria-pressed", "true");
+  await editor.getByRole("textbox").fill("Recovered in landscape");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(editor.getByRole("textbox")).toBeInViewport();
+  await editor.getByRole("button", { name: "Close edit draft" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Recovered in landscape")).toBeVisible();
+});
+
+test("a lost submit response can resume the same reservation without uploading the media twice", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failSubmit = true;
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/02.webp");
+  await dialog.getByRole("textbox").fill("Once only");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByRole("button", { name: "Finish publishing" })).toBeVisible();
+  // A fresh tab cannot rely on sessionStorage to find the reservation.
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await page.getByText("Once only").click();
+  state.failSubmit = false;
+  await dialog.getByRole("button", { name: "Finish publishing" }).click();
+  await expect(dialog.getByText("Your post is live.")).toBeVisible();
+  expect(state.uploaded).toBe(1);
+  expect(state.visibility).toBe("FOLLOWERS");
+  expect(state.submissions).toHaveLength(2);
+  expect(state.submissions[0]).toBe(state.submissions[1]);
+  expect(state.submissions[0]).not.toContain("test-upload-grant");
+});
+
+test("creators on shared devices can opt out of recovery before publishing", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failUpload = true;
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await dialog.getByRole("checkbox", { name: /recovery draft/ }).uncheck();
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Media upload failed");
+  await dialog.getByRole("button", { name: "Close new post" }).click();
+  await dialog.getByRole("button", { name: "Discard changes" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await expect(page.getByText("No drafts yet")).toBeVisible();
 });

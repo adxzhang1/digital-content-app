@@ -4,9 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Crown, Globe, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  createPost, createPostUpload, PostRejectedError, uploadFile,
+  createPost, createPostUpload, PostRejectedError, submissionFor, uploadFile,
 } from "@/features/create-post/create-post-api";
-import { draftsKey, saveDraft, type Draft } from "@/features/create-post/drafts";
+import { draftsKey, saveDraft, setSubmission, type Draft } from "@/features/create-post/drafts";
 import { mediaError, uploadInBatches } from "@/features/create-post/media";
 import { audiences, canPublish, type PublishAudience } from "@/features/create-post/studio";
 import { Modal } from "../modal";
@@ -43,6 +43,9 @@ function Editor({
   profileId, username, draft, onSaved, setPending, onClose, paymentsReady, emailVerified,
 }: Props) {
   const client = useQueryClient();
+  const [snapshot, setSnapshot] = useState(draft);
+  const [recovery, setRecovery] = useState(true);
+  const [leaving, setLeaving] = useState(false);
   const [files, setFiles] = useState<File[]>(draft?.files ?? []);
   const [caption, setCaption] = useState(draft?.caption ?? "");
   const [visibility, setVisibility] = useState<PublishAudience>(draft?.visibility ?? "FOLLOWERS");
@@ -52,10 +55,11 @@ function Editor({
   const [progress, setProgress] = useState(0);
   const upload = useRef<AbortController | null>(null);
   const busy = phase !== "editing";
-  const dirty = draft
-    ? draft.caption !== caption || draft.files !== files || draft.visibility !== visibility
+  const dirty = snapshot
+    ? snapshot.caption !== caption || snapshot.files !== files || snapshot.visibility !== visibility
     : Boolean(files.length || caption);
   const allowed = emailVerified && canPublish(visibility, paymentsReady);
+  const canSave = dirty && Boolean(caption.trim() || files.length);
 
   useEffect(() => () => upload.current?.abort(), []);
 
@@ -78,18 +82,28 @@ function Editor({
       );
       return;
     }
-    if (!dirty || window.confirm("Discard your unsaved changes?")) onClose();
+    if (dirty) setLeaving(true);
+    else if (snapshot) onSaved();
+    else onClose();
+  }
+
+  async function persist() {
+    if (snapshot && !dirty) return snapshot;
+    const saved = await saveDraft({ profileId, id: snapshot?.id, visibility, caption, files });
+    setSnapshot(saved);
+    void client.invalidateQueries({ queryKey: draftsKey(profileId) });
+    return saved;
   }
 
   async function save() {
-    if (busy || !dirty) return;
+    if (busy || !canSave) return;
     setPhase("saving");
     setError("");
     try {
-      await saveDraft({ profileId, id: draft?.id, visibility, caption, files });
-      await client.invalidateQueries({ queryKey: draftsKey(profileId) });
+      await persist();
       onSaved();
     } catch {
+      setLeaving(false);
       setError("Couldn’t save on this device. Check available storage or allow site data.");
       setPhase("editing");
     }
@@ -107,6 +121,15 @@ function Editor({
     setProgress(0);
     setPhase("preparing");
     try {
+      let saved: Draft | undefined;
+      if (recovery) {
+        try {
+          saved = await persist();
+        } catch {
+          throw new Error("Can’t save a recovery copy. Free up storage or turn off recovery to publish without one.");
+        }
+      }
+      signal.throwIfAborted();
       const prepared = await createPostUpload({ files, profileId, signal });
       signal.throwIfAborted();
       setPhase("uploading");
@@ -120,15 +143,24 @@ function Editor({
       );
       signal.throwIfAborted();
       setPhase("publishing");
-      const pending = { postId: prepared.postId, draftId: draft?.id };
+      const submission = submissionFor(prepared.postId, prepared.media);
+      if (saved) {
+        await setSubmission(profileId, saved.id, { attach: submission });
+        void client.invalidateQueries({ queryKey: draftsKey(profileId) });
+      }
+      const pending = { postId: submission.postId, draftId: saved?.id ?? snapshot?.id, recovery: Boolean(saved) };
       storePending(profileId, pending);
       try {
-        await createPost({ ...prepared, profileId, caption: caption.trim(), visibility });
+        await createPost({ ...submission, profileId, caption: caption.trim(), visibility });
       } catch (error) {
         // An interrupted request may already have committed. Poll the exact
         // post ID before allowing a second upload unless rejection is certain.
         if (error instanceof PostRejectedError) {
           storePending(profileId, null);
+          if (saved) {
+            await setSubmission(profileId, saved.id, { clear: submission.postId });
+            void client.invalidateQueries({ queryKey: draftsKey(profileId) });
+          }
           throw error;
         }
       }
@@ -144,6 +176,23 @@ function Editor({
     } finally {
       upload.current = null;
     }
+  }
+
+  if (leaving) {
+    return (
+      <Modal title="Leave editor?" onClose={() => { if (!busy) setLeaving(false); }}>
+        <div className={styles.composer}>
+          <div className={styles.result}>
+            <p>Drafts are saved on this device and remain here after you sign out.</p>
+            {canSave && <button className={styles.primary} disabled={busy} onClick={save}>
+              {busy ? "Saving…" : "Save draft"}
+            </button>}
+            <button disabled={busy} onClick={() => setLeaving(false)}>Continue editing</button>
+            <button className={styles.discard} disabled={busy} onClick={onClose}>Discard changes</button>
+          </div>
+        </div>
+      </Modal>
+    );
   }
 
   return (
@@ -211,12 +260,18 @@ function Editor({
                 aria-label="Upload progress" />
             </div>
           ) : (
-            <p>Posting as <strong>@{username}</strong>. Drafts stay on this device, even after you sign out.</p>
+            <div>
+              <label className={styles.recovery}>
+                <input type="checkbox" checked={recovery} onChange={event => setRecovery(event.target.checked)} />
+                Save a recovery draft before uploading
+              </label>
+              <p>Posting as <strong>@{username}</strong>. Drafts stay on this device after sign-out. Studio removes the copy when it confirms your post is live.</p>
+            </div>
           )}
           <footer>
             {!busy && (
-              <button type="button" disabled={!dirty || !(caption.trim() || files.length)} onClick={save}>
-                Save draft
+              <button type="button" disabled={!canSave} onClick={save}>
+                {snapshot && !dirty ? "Draft saved" : "Save draft"}
               </button>
             )}
             {(phase === "preparing" || phase === "uploading") && (

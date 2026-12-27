@@ -15,6 +15,7 @@ type Props = {
 export function DraftList({ drafts, onOpen, blocked }: Props) {
   const client = useQueryClient();
   const action = useMutation({
+    networkMode: "always",
     mutationFn: async ({ draft, remove }: { draft: DraftSummary; remove?: boolean }) => {
       if (!remove) return loadDraft(draft.profileId, draft.id);
       await removeDraft(draft.profileId, draft.id);
@@ -49,13 +50,14 @@ export function DraftList({ drafts, onOpen, blocked }: Props) {
               <span className={styles.thumb}>{draft.video ? <Film size={22} /> : <ImageIcon size={22} />}</span>
               <span className={styles.summary}>
                 <strong>{draft.caption || "Untitled draft"}</strong>
-                <small>{new Date(draft.savedAt).toLocaleDateString()} · {audiences[draft.visibility]} · {draft.video
+                <small>{draft.submission ? "Check post status" : new Date(draft.savedAt).toLocaleDateString()} · {audiences[draft.visibility]} · {draft.video
                   ? "Video" : draft.count + (draft.count === 1 ? " photo" : " photos")}</small>
               </span>
             </button>
             <button disabled={blocked || action.isPending} className={styles.icon} aria-label="Delete draft"
               onClick={() => {
-                if (window.confirm("Delete this draft and its attachments from this device?")) {
+                const warning = draft.submission ? " This will not stop publication of an uploaded post." : "";
+                if (window.confirm("Delete this draft and its attachments from this device?" + warning)) {
                   action.mutate({ draft, remove: true });
                 }
               }}>

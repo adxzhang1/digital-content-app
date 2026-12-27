@@ -24,6 +24,20 @@ export type UploadMedia = {
   };
 };
 
+export type Submission = {
+  postId: string;
+  media: Omit<UploadMedia, "upload">[];
+};
+
+// Only persist the reservation metadata, never S3 credentials or signed fields.
+export function submissionFor(postId: string, media: UploadMedia[]): Submission {
+  return {
+    postId,
+    media: media.map(({ mediaId, position, type, originalKey, contentType }) =>
+      ({ mediaId, position, type, originalKey, contentType })),
+  };
+}
+
 export type PostStatus = {
   postId: string;
   profileId: string;
@@ -129,16 +143,15 @@ export async function createPost({
   media,
   postId,
   profileId,
-}: {
+}: Submission & {
   caption: string;
   visibility: PublishAudience;
-  media: UploadMedia[];
-  postId: string;
   profileId: string;
 }) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(`${apiBaseUrl}/posts`, {
     method: "POST",
+    signal: AbortSignal.timeout(30_000),
     headers: {
       authorization: `Bearer ${idToken}`,
       "content-type": "application/json",
@@ -148,13 +161,7 @@ export async function createPost({
       profileId,
       caption,
       visibility,
-      media: media.map((mediaItem) => ({
-        mediaId: mediaItem.mediaId,
-        position: mediaItem.position,
-        type: mediaItem.type,
-        originalKey: mediaItem.originalKey,
-        contentType: mediaItem.contentType,
-      })),
+      media,
     }),
   });
   const data = (await response.json()) as {

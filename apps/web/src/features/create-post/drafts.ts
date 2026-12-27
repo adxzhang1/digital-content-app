@@ -1,4 +1,5 @@
 import type { PublishAudience } from "./studio";
+import type { Submission } from "./create-post-api";
 
 export type DraftSummary = {
   id: string;
@@ -8,6 +9,7 @@ export type DraftSummary = {
   visibility: PublishAudience;
   count: number;
   video: boolean;
+  submission?: Submission;
 };
 
 export type Draft = DraftSummary & { files: File[] };
@@ -90,17 +92,56 @@ export async function saveDraft(
   };
   await access("readwrite", (summaries, media) => {
     if (draft.id) {
-      summaries.delete([profileId, draft.id]);
-      media.delete([profileId, draft.id]);
+      const previous = [profileId, draft.id];
+      const current = summaries.get(previous);
+      current.onsuccess = () => {
+        // A concurrent tab started publishing this revision. Preserve its
+        // recovery data while the new copy receives a different key.
+        if (current.result?.submission) return;
+        summaries.delete(previous);
+        media.delete(previous);
+      };
     }
     media.put(files, [profileId, summary.id]);
     return summaries.put(summary);
   });
+  return { ...summary, files };
 }
 
-export async function removeDraft(profileId: string, id: string) {
+// A saved copy bridges the gap between uploading files and receiving a
+// response from POST /posts. Keep the metadata update in one transaction
+// and never recreate a draft already removed by a different tab.
+export async function setSubmission(
+  profileId: string,
+  id: string,
+  change: { attach: Submission } | { clear: string },
+) {
+  const submission = "attach" in change ? change.attach : undefined;
+  const expected = "clear" in change ? change.clear : change.attach.postId;
+  const found = await access<DraftSummary | undefined>("readwrite", summaries => {
+    const request = summaries.get([profileId, id]);
+    request.onsuccess = () => {
+      const draft = request.result;
+      if (draft?.submission && draft.submission.postId !== expected) return;
+      if (draft) summaries.put({ ...draft, submission });
+    };
+    return request;
+  });
+  if (submission && (!found || (found.submission && found.submission.postId !== expected))) {
+    throw new Error("Draft changed in another tab. Reopen it and try again.");
+  }
+}
+
+export async function removeDraft(profileId: string, id: string, publishedPostId?: string) {
   await access("readwrite", (summaries, media) => {
-    media.delete([profileId, id]);
-    return summaries.delete([profileId, id]);
+    const key = [profileId, id];
+    const request = summaries.get(key);
+    request.onsuccess = () => {
+      const pending = request.result?.submission;
+      if (publishedPostId && pending && pending.postId !== publishedPostId) return;
+      media.delete(key);
+      summaries.delete(key);
+    };
+    return request;
   });
 }

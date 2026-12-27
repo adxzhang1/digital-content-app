@@ -1,14 +1,14 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getPostStatus, insightsKey, MissingPostError } from "@/features/create-post/create-post-api";
-import { draftsKey, removeDraft } from "@/features/create-post/drafts";
+import { createPost, getPostStatus, insightsKey, MissingPostError } from "@/features/create-post/create-post-api";
+import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
 import { Modal } from "../modal";
 import styles from "./create-post.module.css";
 
-export type PendingPost = { postId: string; draftId?: string };
+export type PendingPost = { postId: string; draftId?: string; recovery?: boolean };
 
 export function readPending(profileId: string): PendingPost | null {
   try {
@@ -44,12 +44,13 @@ type Props = {
   onOpen: () => void;
   onClose: () => void;
   onPublished: () => void;
+  onSaved: () => void;
 };
 
 const maxChecks = 60;
 
 export function PendingView({
-  profileId, username, pending, setPending, open, onOpen, onClose, onPublished,
+  profileId, username, pending, setPending, open, onOpen, onClose, onPublished, onSaved,
 }: Props) {
   const { postId, draftId } = pending;
   const client = useQueryClient();
@@ -71,6 +72,22 @@ export function PendingView({
   const failed = hidden || status.data?.status === "FAILED" ||
     status.data?.status === "DELETED" || status.error instanceof MissingPostError;
   const stalled = status.isError || (client.getQueryState(queryKey)?.dataUpdateCount ?? 0) >= maxChecks;
+  const uploading = status.data?.status === "UPLOADING";
+
+  const resume = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      if (!draftId || !uploading) throw new Error("Check post status again.");
+      const draft = await loadDraft(profileId, draftId);
+      if (draft.submission?.postId !== postId) throw new Error("No recovery copy found.");
+      // Use the same one-use reservation. Retrying must never create a new
+      // post, request another upload grant or broaden the original audience.
+      await createPost({
+        ...draft.submission, profileId, caption: draft.caption.trim(), visibility: draft.visibility,
+      });
+    },
+    onSettled: () => status.refetch(),
+  });
 
   useEffect(() => {
     if (!ready) return;
@@ -80,26 +97,40 @@ export function PendingView({
     void client.invalidateQueries({ queryKey: ["feed"] });
     void client.invalidateQueries({ queryKey: insightsKey(profileId) });
     if (draftId) {
-      void removeDraft(profileId, draftId)
+      void removeDraft(profileId, draftId, postId)
         .then(() => client.invalidateQueries({ queryKey: draftsKey(profileId) }))
         .catch(() => setCleanupError(true));
     }
-  }, [ready, client, username, profileId, draftId]);
+  }, [ready, client, username, profileId, draftId, postId]);
+
+  const finish = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      if (!ready && draftId && pending.recovery) {
+        await setSubmission(profileId, draftId, { clear: postId });
+        await client.invalidateQueries({ queryKey: draftsKey(profileId) });
+      }
+    },
+    onSettled: () => {
+      storePending(profileId, null);
+      setPending(null);
+      if (ready) onPublished();
+      else if (draftId) onSaved();
+      else onClose();
+    },
+  });
+  const busy = resume.isPending || finish.isPending;
 
   function dismiss() {
-    if (!ready && !failed) {
-      onClose();
-      return;
-    }
-    storePending(profileId, null);
-    setPending(null);
-    if (ready) onPublished();
+    if (busy) return;
+    if (ready || failed) finish.mutate();
     else onClose();
   }
 
   const message = ready ? "Your post is live."
     : hidden ? "This post was hidden by moderation."
     : failed ? "This post couldn’t be published."
+    : uploading ? "Your upload hasn’t been published yet."
       : stalled ? "Check your post status." : "Processing your post…";
   const Icon = ready ? CircleCheck : failed ? TriangleAlert : Clock;
 
@@ -128,23 +159,38 @@ export function PendingView({
           )}
           {!ready && !failed && (
             <>
-              <p>{stalled ? "Processing can take a few minutes. You can check again here."
-                : "You can close this window. We’ll keep checking while Studio is open."}</p>
+              {uploading && pending.recovery ? (
+                <>
+                  <p>Finish this post with the files you already uploaded.</p>
+                  <button className={styles.primary} disabled={busy} onClick={() => resume.mutate()}>
+                    {resume.isPending ? "Publishing…" : "Finish publishing"}
+                  </button>
+                  {resume.isError && (
+                    <p role="alert">
+                      {resume.error instanceof TypeError ? "Check your connection and retry." : resume.error.message}
+                      {" "}If the upload expired, stop tracking and reopen your draft.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p>{stalled ? "Processing can take a few minutes. You can check again here."
+                  : "You can close this window. We’ll keep checking while Studio is open."}</p>
+              )}
               {stalled && (
                 <button disabled={status.isFetching} onClick={() => void status.refetch()}>
                   Check again
                 </button>
               )}
-              <button onClick={() => {
+              <button disabled={busy} onClick={() => {
                 if (window.confirm("Stop tracking this post? It may still publish.")) {
-                  storePending(profileId, null);
-                  setPending(null);
-                  onClose();
+                  finish.mutate();
                 }
               }}>Stop tracking</button>
             </>
           )}
-          <button onClick={dismiss}>{ready ? "Back to posts" : "Close"}</button>
+          <button disabled={busy} onClick={dismiss}>
+            {ready ? "Back to posts" : failed && draftId ? "Back to drafts" : "Close"}
+          </button>
         </div>
       </div>
     </Modal>

@@ -19,6 +19,7 @@ import { getProfile, type Profile, profileQueryKey } from "@/features/profile/pr
 import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts";
 import { AccountSettings } from "./account-settings";
 import { CreatePostForm, readPending } from "./create-post-form";
+import { storePending } from "./pending-post";
 import { EditProfileForm } from "./profile-editor/edit-profile-form";
 import { EditProfilePicture } from "./profile-editor/edit-profile-picture";
 import { StudioLibrary } from "./studio-library";
@@ -102,6 +103,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
   const drafts = useQuery({
     queryKey: draftsKey(profileId),
     queryFn: () => listDrafts(profileId),
+    networkMode: "always",
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
@@ -122,7 +124,13 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
   }
 
   function compose(selected?: Draft) {
-    if (!pending) setDraft(selected);
+    if (!pending && selected?.submission) {
+      const resume = { postId: selected.submission.postId, draftId: selected.id, recovery: true };
+      storePending(profileId, resume);
+      setPending(resume);
+    } else if (!pending) {
+      setDraft(selected);
+    }
     setPanel("composer");
   }
 

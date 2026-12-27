@@ -229,3 +229,39 @@
   .composer p { font-size: .8rem; }
   .composer footer { padding-top: 6px; }
 }
+.composer .recovery {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 5px;
+  font-size: .86rem;
+}
+.recovery input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.composer .discard { color: var(--danger); }
+.composer textarea { scroll-margin-block: 16px 82px; }
+
+@media (max-height: 520px) {
+  .composer footer { position: static; box-shadow: none; padding-top: 0; }
+  .composer form, .composer fieldset { gap: 12px; }
+  .composer textarea { scroll-margin-block: 16px; min-height: 72px; }
+  .picker { padding: 10px; }
+  .composer p, .picker span { font-size: .8rem; }
+}
+@media (min-width: 640px) and (max-height: 520px) {
+  dialog:has(.composer) {
+    width: min(760px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    padding: 12px 18px 18px;
+    max-height: calc(100svh - 24px);
+    overflow-y: auto;
+  }
+  dialog:has(.composer) header { margin-bottom: 10px; }
+  .composer fieldset { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 12px 20px; }
+  .media { grid-row: span 2; align-content: start; }
+  .picker:only-child { padding: 24px 10px; }
+  .audience button { gap: 6px; padding: 8px 0; }
+}
