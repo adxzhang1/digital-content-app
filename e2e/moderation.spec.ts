@@ -252,6 +252,8 @@ test("a post review fetches media only on request, uses its new token, and can b
   await expect(page.locator('img[src*="review-photo"]')).toHaveCount(0);
   expect(state.writes).toEqual([{ reviewToken: "review-2", action: "hide-post", rationale: "unsafe", confirm: true }]);
   await button(page, "Decisions").click();
+  await page.getByText("Case details").click();
+  await expect(page.getByText(state.history[0].caseId, { exact: true })).toBeVisible();
   await button(page, /^Review hidden post/).click();
   await expect(page.getByText(caption)).toBeVisible();
   expect(state.reviews[2]).toEqual({ caseId: state.history[0].caseId });
@@ -303,6 +305,9 @@ test("losing moderator privileges immediately clears sensitive review text and p
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(button(page, /^Review post/)).toHaveCount(0);
   expect(state.history).toEqual([]);
+  await more(page).click();
+  await expect(button(page, "Sign out")).toBeVisible();
+  await expect(entry(page)).toHaveCount(0);
 });
 
 for (const offline of [true, false]) {

@@ -118,6 +118,9 @@ function startVideo(video: HTMLVideoElement, url: string, update: (state: Playba
   }
 
   document.addEventListener("visibilitychange", () => { if (document.hidden) hide(); }, { signal });
+  document.addEventListener("orbit:dialogchange", () => {
+    if (document.querySelector("dialog[open]")) video.pause();
+  }, { signal });
   window.addEventListener("pagehide", hide, { signal });
   video.addEventListener("error", fail, { signal });
   video.addEventListener("loadedmetadata", () => update("ready"), { signal });

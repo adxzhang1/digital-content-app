@@ -3,6 +3,7 @@ import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 
 export type AppAccount = {
+  canModerate?: boolean;
   userId: string;
   profileId: string;
   username: string;

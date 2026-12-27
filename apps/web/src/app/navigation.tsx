@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Bell, Bookmark, CircleUserRound, Compass, Feather, House, Orbit,
-  CircleHelp, Info, Crown, LayoutDashboard, LogIn, LogOut, Menu, VolumeX, type LucideIcon,
+  CircleHelp, Info, Crown, LayoutDashboard, LogIn, LogOut, Menu, ShieldCheck, VolumeX, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
@@ -48,6 +48,9 @@ function More({ close }: { close: () => void }) {
         <Link onClick={close} href="/activity/"><Bell size={20}/> Activity</Link>
         <Link onClick={close} href="/orbits/"><Orbit size={20}/> My orbits</Link>
         <Link onClick={close} href="/me/"><LayoutDashboard size={20} /> Creator Studio</Link>
+        {account?.canModerate && (
+          <Link onClick={close} href="/moderation/" prefetch={false}><ShieldCheck size={20} /> Moderation</Link>
+        )}
         <Link onClick={close} href="/me/subscriptions/"><Crown size={20} /> Following &amp; memberships</Link>
         {account && <a href={`/profiles/${account.username}/`}><CircleUserRound size={20} /> My public profile</a>}
         <button type="button" onClick={() => manage(true)}><VolumeX size={20} /> Muted creators</button>
