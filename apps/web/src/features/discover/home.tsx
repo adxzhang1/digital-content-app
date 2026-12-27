@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Orbit as Planet, Search, UsersRound } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BookOpen, Orbit as Planet, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useFeed } from "./use-feed";
+import { Contents, folio } from "./contents";
 import { Post } from "./post";
 import { starters, type Orbit } from "@/features/orbits/orbit-api";
 import { useOrbits } from "@/features/orbits/use-orbits";
@@ -19,7 +20,7 @@ function Tabs({ following, orbit }: { following: boolean; orbit?: Orbit }) {
   );
   return (
     <nav className={styles.tabs} aria-label="Feed">
-      <Link href="/" aria-current={!following ? "page" : undefined}>For you</Link>
+      <Link href="/" aria-current={!following ? "page" : undefined}>Spotlight</Link>
       <Link href="/?tab=following" aria-current={following ? "page" : undefined}>Following</Link>
       <Link aria-label="Search" className={styles.search} href="/explore/?search=1"><Search size={22} /></Link>
     </nav>
@@ -69,6 +70,7 @@ function OrbitFeed({ id }: { id: string }) {
 function Timeline({ following, first, orbit }: { following: boolean; first: string | null; orbit?: Orbit }) {
   const { account } = useAuth();
   const { posts, feed, waiting } = useFeed({ following, firstId: first, orbit });
+  const [open, setOpen] = useState(false);
   const [selected, select] = useState<string | null>(first);
   const index = Math.max(0, posts.findIndex(post => post.postId === selected));
   const viewer = useRef<HTMLDivElement>(null);
@@ -150,11 +152,14 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
           <Tabs following={following} orbit={orbit} />
           {posts.length > 1 && (
             <div className={styles.arrows}>
-              <span className={styles.counter}>
-                <b>{String(index + 1).padStart(2, "0")}</b>
-                <progress value={index + 1} max={posts.length} aria-label="Posts viewed" />
-                {String(posts.length).padStart(2, "0")}{hasNextPage && "+"}
-              </span>
+              <button type="button" aria-label="Open contents" title="Contents" aria-haspopup="dialog"
+                className={styles.counter} onClick={() => setOpen(true)}>
+                <BookOpen size={18} />
+                <b>{folio(index+1)}</b>
+                <progress value={index + 1} max={posts.length} aria-label="Post position" />
+                <span>{folio(posts.length)}{hasNextPage && "+"}</span>
+              </button>
+              {open && <Contents posts={posts} index={index} step={step} close={() => setOpen(false)} />}
               <button aria-label="Previous post" disabled={!index} onClick={() => step(-1)}><ArrowUp size={18} /></button>
               <button aria-label="Next post" disabled={remaining === 1} onClick={() => step(1)}><ArrowDown size={18} /></button>
             </div>

@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
+import { Modal } from "@/app/modal";
+import { Avatar } from "./creator";
+import type { FeedPost } from "./catalog";
+import styles from "./contents.module.css";
+
+const pageSize = 12;
+export const folio = (value: number) => String(value).padStart(2, "0");
+
+export function Contents({ posts, index, step, close }: {
+  posts: FeedPost[];
+  index: number;
+  step: (count: number) => void;
+  close: () => void;
+}) {
+  const [start, setStart] = useState(() => index - index % pageSize);
+  const list = useRef<HTMLDivElement>(null);
+  const offset = start >= posts.length ? 0 : start;
+  const end = Math.min(offset + pageSize, posts.length);
+
+  useEffect(() => {
+    const el = list.current!;
+    const current = el.querySelector<HTMLElement>("[aria-current]");
+    el.scrollTop = current ? current.offsetTop - (el.clientHeight - current.clientHeight) / 2 : 0;
+  }, [offset]);
+
+  return (
+    <Modal title="Contents" onClose={close}>
+      <div ref={list} className={styles.list}>
+        {posts.slice(offset, end).map((post, position) => {
+          const number = offset + position;
+          const restricted = post.visibility === "MEMBERS" ? "Members only" : "Followers only";
+          return (
+            <button
+              className={styles.row} type="button" key={post.postId}
+              aria-current={number === index ? "true" : undefined}
+              onClick={() => { close(); step(number - index); }}
+            >
+              <b>{folio(number + 1)}</b>
+              <Avatar creator={post.profile} size={37} />
+              <span>
+                <strong>{post.profile.displayName}</strong>
+                <small>{post.locked ? restricted : post.caption || "@" + post.profile.username}</small>
+              </span>
+              {post.locked ? <LockKeyhole size={16} /> : <ArrowRight size={16} />}
+            </button>
+          );
+        })}
+      </div>
+      {posts.length > pageSize && (
+        <div className={styles.paging}>
+          <button type="button" aria-label="Previous contents page" disabled={!offset}
+            onClick={() => setStart(offset - pageSize)}><ArrowLeft size={18} /></button>
+          <span aria-live="polite">{folio(offset+1)} – {folio(end)} of {posts.length} loaded</span>
+          <button type="button" aria-label="Next contents page" disabled={end === posts.length}
+            onClick={() => setStart(end)}><ArrowRight size={18} /></button>
+        </div>
+      )}
+    </Modal>
+  );
+}

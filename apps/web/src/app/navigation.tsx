@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Bell, Bookmark, CircleUserRound, Compass, Feather, House, Orbit,
@@ -60,6 +60,19 @@ function More({ close }: { close: () => void }) {
   );
 }
 
+function Destinations({ current }: { current: string }) {
+  return destinations.map(([path, label, Icon]) => (
+    <Link key={path} href={path} aria-label={label} aria-current={current === path ? "page" : undefined}>
+      <Icon size={22} aria-hidden /><span>{label}</span>
+    </Link>
+  ));
+}
+
+function CurrentSection({ pathname }: { pathname: string }) {
+  const params = useSearchParams();
+  return <Destinations current={pathname === "/" && params.get("orbit") ? "/orbits/" : pathname} />;
+}
+
 export function Navigation() {
   const pathname = usePathname();
   const { session, account } = useAuth();
@@ -79,11 +92,11 @@ export function Navigation() {
     orientation.addEventListener("change", dismissKeyboard);
     return () => orientation.removeEventListener("change", dismissKeyboard);
   }, []);
-  const links = destinations.map(([path, label, Icon]) => (
-    <Link key={path} href={path} aria-label={label} aria-current={pathname === path ? "page" : undefined}>
-      <Icon size={22} aria-hidden /><span>{label}</span>
-    </Link>
-  ));
+  const links = (
+    <Suspense fallback={<Destinations current={pathname} />}>
+      <CurrentSection pathname={pathname} />
+    </Suspense>
+  );
   const menu = (
     <button type="button" onClick={() => setOpen(true)} aria-label="More" aria-expanded={open} aria-haspopup="dialog">
       <Menu aria-hidden size={22} /><span>More</span>

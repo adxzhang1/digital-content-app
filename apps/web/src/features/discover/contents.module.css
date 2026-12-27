@@ -1,0 +1,23 @@
+.list { position: relative; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; max-height: min(60dvh, 554px); }
+.row {
+  display: grid; grid-template-columns: 22px 37px minmax(0,1fr) auto; align-items: center; gap: 11px;
+  border: 0; border-bottom: 1px solid var(--border); background: none;
+  width: 100%; text-align: left; padding: 14px 10px; color: var(--foreground);
+}
+.row[aria-current], .row:hover { background: var(--surface-muted); }
+.row[aria-current] b { color: var(--accent); }
+.row:focus-visible { outline-offset: -3px; }
+.row b { font: 520 17px var(--font-display); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.row strong, .row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row strong { font-size: 14px; font-weight: 620; }
+.row small { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+.paging {
+  display: flex; align-items: center; justify-content: space-between; margin-top: 12px;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.paging button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--button-muted); }
+.paging button:disabled { opacity: .45; }
+@media (max-height: 500px) {
+  .list { max-height: max(78px, 100dvh - 195px); }
+  .row { padding-block: 8px; }
+}

@@ -139,3 +139,27 @@ test("a failed discovery request recovers on explicit retry without a refresh lo
   await expect(retry).toHaveCount(0);
   expect(attempts).toBe(2);
 });
+
+test("Spotlight contents can skip posts and pause a playing clip while browsing", async ({ page }) => {
+  await page.route("**/discover*", route => route.fulfill({
+    headers: { "access-control-allow-origin": "*" }, json: { posts: [] },
+  }));
+  await page.goto("/?post=orbit-motion");
+  const video = page.getByRole("article").locator("video");
+  const contents = page.getByRole("button", { name: "Open contents" });
+  await expect(video).toHaveJSProperty("paused", false);
+  await contents.tap();
+  await expect(video).toHaveJSProperty("paused", true);
+  const dialog = page.getByRole("dialog", { name: "Contents" });
+  await expect(dialog.locator('[aria-current="true"]')).toContainText("Nia James");
+  await page.keyboard.press("Escape");
+  await expect(video).toHaveJSProperty("paused", false);
+  await contents.tap();
+  await page.getByRole("button", { name: "Next contents page" }).tap();
+  await dialog.getByRole("button", { name: /Kai Ellis/ }).tap();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("article", {name: "Post by Kai Ellis"})).toBeInViewport({ratio:.98});
+  await expect(page.getByRole("article")).toContainText("First ones in the water");
+  await contents.tap();
+  await expect(dialog.locator('[aria-current="true"]')).toContainText("Kai Ellis");
+});
