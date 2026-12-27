@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -12,7 +13,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import Hls from "hls.js";
+import type HlsPlayer from "hls.js";
 import { bindVideoPlayback } from "./bind-video-playback";
 import { createPlaybackLoader, playbackResource } from "./hls-authorization";
 import styles from "./post-feed.module.css";
@@ -30,6 +31,27 @@ export type ActiveVideo = {
 };
 
 type Host = { postId: string; element: HTMLDivElement };
+
+type PlaybackEngine =
+  | { mode: "native" }
+  | { mode: "managed"; Hls: typeof HlsPlayer }
+  | { mode: "unsupported" };
+
+// Keep the player library off the photo-only path. Browsers without Media
+// Source Extensions can still use native HLS and the signed playlist URLs.
+async function loadEngine(video: HTMLVideoElement): Promise<PlaybackEngine> {
+  const canPlayNative = Boolean(video.canPlayType("application/vnd.apple.mpegurl"));
+  if ("MediaSource" in window || "ManagedMediaSource" in window) {
+    try {
+      const { default: Hls } = await import("hls.js");
+      if (Hls.isSupported()) return { mode: "managed", Hls };
+    } catch {
+      // Native playback can also recover from a failed chunk download.
+    }
+  }
+  return { mode: canPlayNative ? "native" : "unsupported" };
+}
+
 const PostMediaVideoHostContext = createContext<
   ((host: Host | null) => void) | null
 >(null);
@@ -81,7 +103,8 @@ const VideoManager = memo(function VideoManager({
   const hostedActiveVideo = activeVideo && activeHost ? activeVideo : null;
   const activeVideoUrl = activeVideo?.hlsUrl;
   const activeMediaItemId = activeVideo?.mediaItemId;
-  const [native, setNative] = useState<boolean | null>(null);
+  const [engine, setEngine] = useState<PlaybackEngine | null>(null);
+  const native = engine?.mode === "native";
   const resource = useMemo(
     () => activeVideoUrl ? playbackResource(activeVideoUrl) : null,
     [activeVideoUrl],
@@ -101,9 +124,10 @@ const VideoManager = memo(function VideoManager({
     if (!videoRef.current) {
       const video = document.createElement("video");
       video.playsInline = true;
+      video.muted = true;
+      video.loop = true;
       video.preload = "auto";
       videoRef.current = video;
-      setNative(!Hls.isSupported() && Boolean(video.canPlayType("application/vnd.apple.mpegurl")));
     }
 
     return () => {
@@ -111,6 +135,16 @@ const VideoManager = memo(function VideoManager({
       videoRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeVideoUrl || engine) return;
+    let canceled = false;
+    void loadEngine(video).then(result => {
+      if (!canceled) setEngine(result);
+    });
+    return () => { canceled = true; };
+  }, [activeVideoUrl, engine]);
 
   // Move the video node into the active row host, or park it when unavailable.
   useLayoutEffect(() => {
@@ -139,7 +173,7 @@ const VideoManager = memo(function VideoManager({
     setPlaybackError(null);
     setReadySource(null);
     setVideoDimensions(null);
-    if (native === null || !playback || !source) {
+    if (!engine || !playback || !source) {
       lastPlayback.current = null;
       return;
     }
@@ -155,7 +189,7 @@ const VideoManager = memo(function VideoManager({
       onReady: () => setReadySource(playerKey),
     });
 
-    let hls: Hls | undefined;
+    let hls: HlsPlayer | undefined;
     const fail = () => {
       if (signal.aborted) return;
       events.abort();
@@ -163,10 +197,11 @@ const VideoManager = memo(function VideoManager({
       setReadySource(null);
       setPlaybackError("Video unavailable. Reopen the post to try again.");
     };
-    if (native) {
+    if (engine.mode === "native") {
       video.addEventListener("error", fail, { signal });
       video.src = source;
-    } else if (Hls.isSupported()) {
+    } else if (engine.mode === "managed") {
+      const { Hls } = engine;
       const access = createPlaybackLoader(
         Hls.DefaultConfig.loader, playback.hlsUrl, playback.renew, signal, fail
       );
@@ -193,7 +228,7 @@ const VideoManager = memo(function VideoManager({
       video.removeAttribute("src");
       video.load();
     };
-  }, [native, playerKey, source, videoKey]);
+  }, [engine, playerKey, source, videoKey]);
 
   // Rotating a folder policy must not detach MediaSource or clear buffered data.
   useLayoutEffect(() => {

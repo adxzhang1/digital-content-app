@@ -10,6 +10,28 @@ export function bindVideoPlayback(
   video: HTMLVideoElement,
   { signal, resume, onDimensions, onReady }: PlaybackOptions,
 ) {
+  const page = video.ownerDocument;
+  let playWhenVisible = false;
+
+  function play() {
+    if (page?.hidden) {
+      playWhenVisible = true;
+      return;
+    }
+    // If autoplay is blocked, the user can still start playback with a tap.
+    void video.play().catch(() => {});
+  }
+
+  function onVisibilityChange() {
+    if (page.hidden && !video.paused) {
+      playWhenVisible = true;
+      video.pause();
+    } else if (!page.hidden && playWhenVisible) {
+      playWhenVisible = false;
+      play();
+    }
+  }
+
   function updateDimensions() {
     if (video.videoHeight) {
       onDimensions({ width: video.videoWidth, height: video.videoHeight });
@@ -21,8 +43,7 @@ export function bindVideoPlayback(
     if (resume && resume.time > 0 && resume.time < video.duration) {
       video.currentTime = resume.time;
     }
-    // If autoplay is blocked, the user can still start playback with a tap.
-    if (!resume?.paused) void video.play().catch(() => {});
+    if (!resume?.paused) play();
   }
 
   let frame: number | undefined;
@@ -56,6 +77,7 @@ export function bindVideoPlayback(
     cancelReveal();
     video.pause();
   }, { once: true });
+  page?.addEventListener("visibilitychange", onVisibilityChange, { signal });
   video.addEventListener("resize", updateDimensions, { signal });
   video.addEventListener("loadedmetadata", startPlayback, { once: true, signal });
   // Paused videos may only emit loadeddata. Mobile data saving can skip it.

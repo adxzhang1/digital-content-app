@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Volume2, VolumeX } from "lucide-react";
 import styles from "./post-feed.module.css";
 import type { RefObject } from "react";
 
@@ -98,6 +99,13 @@ export function VideoControlButton({
   videoDimensions: VideoDimensions | null;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
+  const subscribe = useCallback((notify: () => void) => {
+    const video = videoRef.current;
+    video?.addEventListener("volumechange", notify);
+    return () => video?.removeEventListener("volumechange", notify);
+  }, [videoRef]);
+  const muted = useSyncExternalStore(subscribe, () => videoRef.current?.muted ?? true, () => true);
+
   const [controlState, setControlState] = useState<{
     control: "pause" | "play";
     isVisible: boolean;
@@ -148,29 +156,42 @@ export function VideoControlButton({
   }
 
   return (
-    <button
-      aria-label="Play or pause video"
-      className={styles.videoOverlay}
-      onClick={toggleVideoPlayback}
-      type="button"
-    >
-      <span
-        className={`${styles.videoControlIcon} ${
-          controlState.isVisible ? styles.videoControlIconVisible : ""
-        }`}
+    <>
+      <button
+        type="button"
+        className={styles.soundButton}
+        aria-label={muted ? "Unmute video" : "Mute video"}
+        onClick={() => {
+          const video = videoRef.current;
+          if (video) video.muted = !video.muted;
+        }}
+      >
+        {muted ? <VolumeX size={20} aria-hidden /> : <Volume2 size={20} aria-hidden />}
+      </button>
+      <button
+        aria-label="Play or pause video"
+        className={styles.videoOverlay}
+        onClick={toggleVideoPlayback}
+        type="button"
       >
         <span
-          className={
-            controlState.control === "play"
-              ? styles.videoPlayIcon
-              : styles.videoPauseIcon
-          }
+          className={`${styles.videoControlIcon} ${
+            controlState.isVisible ? styles.videoControlIconVisible : ""
+          }`}
+        >
+          <span
+            className={
+              controlState.control === "play"
+                ? styles.videoPlayIcon
+                : styles.videoPauseIcon
+            }
+          />
+        </span>
+        <VideoPlaybackInfo
+          videoDimensions={videoDimensions}
+          videoRef={videoRef}
         />
-      </span>
-      <VideoPlaybackInfo
-        videoDimensions={videoDimensions}
-        videoRef={videoRef}
-      />
-    </button>
+      </button>
+    </>
   );
 }

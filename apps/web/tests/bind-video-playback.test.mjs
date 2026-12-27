@@ -4,6 +4,8 @@ import { bindVideoPlayback } from "../src/features/post-feed/bind-video-playback
 
 function player() {
   const video = new EventTarget();
+  video.ownerDocument = new EventTarget();
+  video.ownerDocument.hidden = false;
   const calls = [];
   video.duration = 60;
   video.videoWidth = 1280;
@@ -23,6 +25,34 @@ function player() {
   };
   return { bind, calls, fire, video };
 }
+
+test("hidden tabs pause active media without restarting a manually paused video", () => {
+  const { bind, calls, fire, video } = player();
+  const show = visible => {
+    video.ownerDocument.hidden = !visible;
+    video.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+  };
+  bind();
+  fire("loadedmetadata");
+  show(false);
+  show(true);
+  video.paused = true;
+  show(false);
+  show(true);
+  assert.deepEqual(calls, ["dimensions", "play", "pause", "play"]);
+});
+
+test("hidden startup defers autoplay and cannot restart a replaced source", () => {
+  const { bind, calls, fire, video } = player();
+  video.ownerDocument.hidden = true;
+  const source = bind();
+  fire("loadedmetadata");
+  assert.deepEqual(calls, ["dimensions"]);
+  source.abort();
+  video.ownerDocument.hidden = false;
+  video.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(calls, ["dimensions", "pause"]);
+});
 
 test("leaving during startup cancels pending playback on the shared element", () => {
   const { bind, calls, fire } = player();
