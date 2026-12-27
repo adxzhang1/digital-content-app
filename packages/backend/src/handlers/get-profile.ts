@@ -32,30 +32,43 @@ export async function handler(
     });
   }
 
-  // Only published posts are indexed. Include posts created before counters existed.
+  // Include legacy posts without walking an entire creator's history on every
+  // profile view. A truncated count is a lower bound, displayed with a "+".
+  const limit = 100;
   let posts = 0;
   let likes = 0;
   let cursor: QueryCommandOutput["LastEvaluatedKey"];
-  do {
-    const page: QueryCommandOutput = await documentClient.send(new QueryCommand({
+  let partial = false;
+  // DynamoDB can stop at 1 MB before hitting the item limit.
+  for (let page = 0; page < 2; page++) {
+    const result: QueryCommandOutput = await documentClient.send(new QueryCommand({
       TableName: requireEnv("POSTS_TABLE_NAME"),
       IndexName: "GSI1",
       KeyConditionExpression: "GSI1PK = :profile",
       ExpressionAttributeValues: { ":profile": `PROFILE#${profile.profileId}` },
       ProjectionExpression: "likeCount",
-      ExclusiveStartKey: cursor
+      ScanIndexForward: false,
+      ExclusiveStartKey: cursor,
+      Limit: limit + 1 - posts
     }));
-    for (const item of page.Items ?? []) {
+    const items = result.Items ?? [];
+    cursor = result.LastEvaluatedKey;
+    partial = posts + items.length > limit || Boolean(cursor);
+    for (const item of items.slice(0, limit - posts)) {
       posts++;
       likes += Number(item.likeCount ?? 0);
     }
-    cursor = page.LastEvaluatedKey;
-  } while (cursor);
+    if (!cursor || posts === limit) break;
+  }
 
   return json(200, {
     profile: {
       ...await toProfileResponse(profile, getMediaSigningConfig()),
-      counts: { posts, likes: likes.toLocaleString("en") }
+      counts: {
+        posts,
+        likes: likes.toLocaleString("en"),
+        ...(partial && { partial: true })
+      }
     }
   });
 }

@@ -11,6 +11,7 @@ type SubscriptionStatusResponse = {
 
 type SubscriptionsResponse = {
   profiles?: Profile[];
+  nextCursor?: string;
   message?: string;
 };
 
@@ -69,13 +70,23 @@ export async function updateProfileSubscription({
   return data.subscribed;
 }
 
-export async function getSubscriptions() {
-  const response = await authorizedRequest("/me/subscriptions");
+export async function getSubscriptionsPage(cursor?: string): Promise<{
+  profiles: Profile[];
+  nextCursor?: string;
+}> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const response = await authorizedRequest(`/me/subscriptions${query}`, {
+    cache: "no-store",
+  });
   const data = (await response.json()) as SubscriptionsResponse;
 
   if (!response.ok || !Array.isArray(data.profiles)) {
     throw new Error(data.message ?? "Could not load subscriptions.");
   }
 
-  return data.profiles;
+  return { profiles: data.profiles, nextCursor: data.nextCursor };
+}
+
+export async function getSubscriptions() {
+  return (await getSubscriptionsPage()).profiles;
 }
