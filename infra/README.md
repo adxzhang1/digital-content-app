@@ -69,11 +69,13 @@ The report compares the deployed home page and up to 10,000 web bucket objects a
 
 After a release, verify `GET /health`, `GET /discover`, a profile deep link, a paid-content denial without entitlement, and an authenticated upload. Wait for the posts table's `GSI2` index to become active before assessing the feed. A first deployment to an empty account has no creator posts.
 
-## Billing and budget alerts during deployment
+## Deployment checks for upload limits, billing and budget alerts
 
 Use `npm run deploy` or `npm run cdk -- deploy` with this project's CDK app. If Stripe mode is omitted, these commands check both deployed billing Lambdas in the account and region selected by CDK. If budget settings are omitted, the commands check for an existing budget in the target stack. New stacks can proceed. The check stops deployments that would disable existing billing, remove budget alerts, cannot verify the deployed configuration, or use a different AWS CLI account. Pass `--profile` to select a named profile for both CDK and the check.
 
-The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStackResources` and, when checking Stripe mode, `lambda:GetFunctionConfiguration`. It never retrieves Stripe secrets or existing budget recipient addresses. Local synth and diff remain independent of this check. Running the CDK executable directly, replacing the app with a prebuilt assembly, or executing a prepared change set skips the check. Review those releases for continuity of billing and alerts before execution.
+Repeat custom upload limits on each deployment. If a limit is omitted, the check compares the default against the deployed post upload function and, for images, the avatar upload function. It stops if either limit would increase, even when billing and budget flags are present. For example, pass `-c videoUploadsPerDay=0` to keep video grants paused or `-c videoUploadsPerDay=20` to explicitly restore the default. Each limit is independent. Omitting a higher limit lowers it to the default. First deployments and older functions without these variables use the defaults.
+
+The check uses AWS CLI v2 with `sts:GetCallerIdentity`, `cloudformation:ListStackResources` and, when checking Stripe mode or upload limits, `lambda:GetFunctionConfiguration`. It never retrieves Stripe secrets or existing budget recipient addresses. Local synth and diff remain independent of this check. Running the CDK executable directly, replacing the app with a prebuilt assembly, or executing a prepared change set skips the check. Review upload limits, billing and alerts before executing those releases.
 
 ## Operations and cost
 

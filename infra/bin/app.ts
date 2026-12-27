@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from "aws-cdk-lib";
 import { ApplicationStack } from "../lib/application-stack.js";
-import { checkDeployment } from "../scripts/check-deployment.js";
+import { checkDeployment, resolveUploadLimits } from "../scripts/check-deployment.js";
 
 const app = new cdk.App();
 const stage = app.node.tryGetContext("stage") ?? "dev";
@@ -15,15 +15,10 @@ if (stripeMode !== undefined && stripeMode !== "test" && stripeMode !== "live") 
 if (stripeMode && stripeMode !== (stage === "dev" ? "test" : "live")) {
   throw new Error("Use Stripe test mode in dev, live mode in prod, or leave billing disabled.");
 }
-const videoUploadsPerDay = Number(app.node.tryGetContext("videoUploadsPerDay") ?? 20);
-if (!Number.isSafeInteger(videoUploadsPerDay) || videoUploadsPerDay < 0) {
-  throw new Error("videoUploadsPerDay must be a non-negative integer.");
-}
-const imageUploadMiBPerDay = Number(app.node.tryGetContext("imageUploadMiBPerDay") ?? 1024);
-if (!Number.isSafeInteger(imageUploadMiBPerDay) ||
-    imageUploadMiBPerDay < 0 || imageUploadMiBPerDay > 2 ** 31) {
-  throw new Error("imageUploadMiBPerDay must be an integer between 0 and 2147483648.");
-}
+const uploads = resolveUploadLimits({
+  videoUploadsPerDay: app.node.tryGetContext("videoUploadsPerDay"),
+  imageUploadMiBPerDay: app.node.tryGetContext("imageUploadMiBPerDay")
+});
 
 const stackName = `DigitalContentApp-${stage}`;
 const recipient = app.node.tryGetContext("budgetEmail");
@@ -38,6 +33,7 @@ if (deployProfile !== undefined) {
     stackName,
     budgetConfigured,
     billingConfigured: stripeMode !== undefined,
+    uploads,
     profile: deployProfile,
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION
@@ -47,8 +43,8 @@ if (deployProfile !== undefined) {
 const stack = new ApplicationStack(app, stackName, {
   stage,
   stripeMode,
-  videoUploadsPerDay,
-  imageUploadMiBPerDay,
+  videoUploadsPerDay: uploads.videoUploadsPerDay,
+  imageUploadMiBPerDay: uploads.imageUploadMiBPerDay,
   terminationProtection: stage === "prod",
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
