@@ -1,161 +1,100 @@
 "use client";
 
-import { Modal } from "@/app/modal";
 import { useCallback, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  isAuthSessionLoading,
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
-import { AuthFlow } from "@/app/auth/auth-flow";
-import {
-  fetchProfilePosts,
-  profilePostsQueryKey,
-} from "@/features/profile/profile-post-api";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/auth-provider";
+import { detailOptions } from "@/features/profile/profile-post-api";
+import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import {
   PostFeedViewer,
   type PostFeedPost,
 } from "@/features/post-feed/post-feed-viewer";
+import { ProfileLoading, ProfileRoute, ProfileUnavailable } from "../../../profile-route";
 import styles from "./post-feed-page.module.css";
-import profileStyles from "../../page.module.css";
-import type { ProfilePostSummary } from "@/features/profile/profile-data";
 
-type PostFeedPageProps = {
-  initialPostId: string;
-  username: string;
-};
-
-export function PostFeedPage({ initialPostId, username }: PostFeedPageProps) {
-  const auth = useAuth();
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const isAccountPending = isAuthSessionLoading(auth.session);
-  const postsQuery = useQuery({
-    refetchOnReconnect: false,
-    refetchOnMount: (query) =>
-      query.state.data?.some((post) => post.postId === initialPostId)
-        ? false
-        : "always",
-    enabled: isAccountReady,
-    queryKey: profilePostsQueryKey(username),
-    queryFn: () => fetchProfilePosts(username),
-  });
-  const posts = postsQuery.data ?? [];
-  const feedPosts = useMemo<PostFeedPost[]>(
-    () =>
-      (postsQuery.data ?? []).map((post) => ({
-        ...post,
-        username,
-      })),
-    [postsQuery.data, username],
+export function PostFeedPage() {
+  return (
+    <div data-post-viewer>
+      <ProfileRoute>
+        {({ username, postId }) => postId
+          ? <PostFeed initialPostId={postId} username={username} />
+          : <ProfileUnavailable />}
+      </ProfileRoute>
+    </div>
   );
-  const hasInitialPost = posts.some((post) => post.postId === initialPostId);
+}
+
+function PostFeed({ initialPostId, username }: { initialPostId: string; username: string }) {
+  const { account } = useAuth();
+  const query = useProfilePosts(username, true);
+  const posts = useMemo<PostFeedPost[]>(() =>
+    query.data?.pages.flatMap(page => page.posts.map(post => ({ ...post, username }))) ?? [],
+    [query.data, username],
+  );
+  const listed = posts.some(post => post.postId === initialPostId);
+
+  // A shared URL may name a post older than the first page. Resolve that
+  // single post directly rather than reading the creator's entire archive.
+  const direct = useQuery({
+    ...detailOptions(username, initialPostId, account?.userId),
+    enabled: !listed && !query.isPending,
+  });
+  const directPosts = useMemo<PostFeedPost[]>(() => direct.data
+    ? [{ ...direct.data, username, thumbnail: null }]
+    : [], [direct.data, username]);
 
   const closeFeed = useCallback(() => {
-    // Direct links may have no same-origin entry to return to.
-    const navigation = (
-      window as Window & { navigation?: { canGoBack: boolean } }
-    ).navigation;
-    if (navigation?.canGoBack) router.back();
-    else router.replace("/profiles/" + encodeURIComponent(username));
-  }, [router, username]);
+    const profile = `/profiles/${encodeURIComponent(username)}/`;
+    const referrer = document.referrer && new URL(document.referrer);
+    if (referrer && referrer.origin === location.origin &&
+        referrer.pathname === profile && history.length > 1) {
+      history.back();
+    } else {
+      location.replace(profile);
+    }
+  }, [username]);
 
   useEffect(() => {
-    if (!isAccountReady) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") closeFeed();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!document.querySelector('dialog[open], [role="dialog"]')) closeFeed();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isAccountReady, closeFeed]);
+  }, [closeFeed]);
 
-  const removePost = useCallback(
-    (postId: string) => {
-      queryClient.setQueryData<ProfilePostSummary[]>(
-        profilePostsQueryKey(username),
-        (currentPosts = []) =>
-          currentPosts.filter((currentPost) => currentPost.postId !== postId),
-      );
-      router.replace("/me");
-    },
-    [queryClient, router, username],
-  );
+  if (query.isPending || (!listed && direct.isPending)) return <ProfileLoading />;
 
-  const handleActivePostChange = useCallback((post: PostFeedPost) => {
-    const postPath = `/profiles/${encodeURIComponent(post.username)}/posts/${encodeURIComponent(post.postId)}`;
-
-    if (postPath === `${window.location.pathname}${window.location.search}`) {
-      return;
-    }
-
-    window.history.replaceState(window.history.state, "", postPath);
-  }, []);
-
-  const handleAuthReady = useCallback(() => {
-    void queryClient.invalidateQueries({
-      queryKey: profilePostsQueryKey(username),
-    });
-  }, [queryClient, username]);
-
-  if (
-    isAccountPending ||
-    (isAccountReady &&
-      (postsQuery.isPending || (!hasInitialPost && postsQuery.isFetching)))
-  ) {
+  if (!listed && !direct.data) {
     return (
-      <div className={styles.pageBackdrop}>
-        <div className={profileStyles.loadingPosts} role="status">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="9" />
-          </svg>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAccountReady) {
-    return (
-      <Modal title="Sign in to view this post" onClose={closeFeed}>
-        <AuthFlow onReady={handleAuthReady} />
-      </Modal>
-    );
-  }
-
-  if (postsQuery.isError || !hasInitialPost) {
-    return (
-      <div className={styles.pageBackdrop}>
-        <div className={styles.unavailable}>
-          <p role="alert">
-            {postsQuery.isError
-              ? "Couldn’t load this post."
-              : "This post is unavailable."}
-          </p>
-          {postsQuery.isError && (
-            <button
-              className={profileStyles.authLink}
-              onClick={() => void postsQuery.refetch()}
-            >
-              Try again
-            </button>
-          )}
-          <button className={profileStyles.authLink} onClick={closeFeed}>
-            Close
-          </button>
-        </div>
-      </div>
+      <main className={styles.unavailable}>
+        <p role="alert">{direct.error?.message ?? "This post is unavailable."}</p>
+        <button onClick={() => void direct.refetch()}>Try again</button>
+        <button onClick={closeFeed}>View profile</button>
+      </main>
     );
   }
 
   return (
-    <PostFeedViewer
-      initialPostId={initialPostId}
-      onActivePostChange={handleActivePostChange}
-      onClose={closeFeed}
-      onPostDeleted={removePost}
-      posts={feedPosts}
-    />
+    <>
+      <title>{`Posts by @${username} • Orbit`}</title>
+      <PostFeedViewer
+        initialPostId={initialPostId}
+        onActivePostChange={(post) => {
+          const path = `/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}/`;
+          if (path !== location.pathname) history.replaceState(history.state, "", path);
+        }}
+        onClose={closeFeed}
+        onPostDeleted={() => location.replace(`/profiles/${encodeURIComponent(username)}/`)}
+        posts={listed ? posts : directPosts}
+        loadMore={listed && query.hasNextPage && !query.isFetching && !query.isFetchNextPageError
+          ? query.fetchNextPage : undefined}
+      />
+      {listed && query.isFetchNextPageError && (
+        <button className={styles.retry} onClick={() => void query.fetchNextPage()}>
+          Retry loading more posts
+        </button>
+      )}
+    </>
   );
 }

@@ -15,6 +15,7 @@ export type Profile = {
   counts: {
     posts: number;
     likes: string;
+    partial?: boolean;
   };
 };
 
@@ -38,6 +39,8 @@ export type ProfilePostMedia = {
   height: number;
 };
 
+export type PostVisibility = "PUBLIC" | "FOLLOWERS" | "MEMBERS" | "SIGNED_IN";
+
 export type ProfilePostSummary = {
   postId: string;
   profileId: string;
@@ -47,6 +50,9 @@ export type ProfilePostSummary = {
   mediaCount: number;
   createdAt: string;
   likeCount: number;
+  commentCount?: number;
+  visibility?: PostVisibility;
+  locked?: boolean;
 };
 
 export type ProfilePostDetail = Omit<ProfilePostSummary, "thumbnail"> & {

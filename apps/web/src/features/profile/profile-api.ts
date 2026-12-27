@@ -47,7 +47,7 @@ export async function getProfile(
   username: string,
   init?: RequestInit
 ): Promise<Profile | null> {
-  const response = await fetch(`${apiBaseUrl}/profiles/${username}`, init);
+  const response = await fetch(`${apiBaseUrl}/profiles/${encodeURIComponent(username)}`, init);
 
   if (response.status === 404) {
     return null;
@@ -166,7 +166,14 @@ export function uploadProfilePictureFile(
     request.addEventListener("error", () =>
       reject(new Error("Profile picture upload failed."))
     );
+    request.addEventListener("timeout", () =>
+      reject(new Error("Profile picture upload timed out. Please try again."))
+    );
+    request.addEventListener("abort", () =>
+      reject(new Error("Profile picture upload was canceled."))
+    );
     request.open("POST", upload.url);
+    request.timeout = 120_000;
     request.send(formData);
   });
 }
@@ -229,9 +236,9 @@ export async function waitForProfilePicture({
     const profilePicture = await getProfilePictureStatus(imageId);
 
     if (profilePicture.status === "READY") {
-      const profile = await getProfile(username);
-
-      if (profile) {
+      // The public profile lookup can lag behind the worker's status update.
+      const profile = await getProfile(username, { cache: "no-store" });
+      if (profile?.image?.imageId === imageId) {
         return profile;
       }
     }

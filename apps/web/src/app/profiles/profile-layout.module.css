@@ -1,139 +1,182 @@
 .page {
-  background: var(--background);
-  color: var(--foreground);
-  margin-left: env(safe-area-inset-left);
-  margin-right: env(safe-area-inset-right);
-  min-height: 100dvh;
-  padding: 0 20px 56px;
+  padding: 0 clamp(20px, 5vw, 72px) 60px;
+  margin-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
 
 .content {
-  margin: 0 auto;
-  max-width: 935px;
+  margin-inline: auto;
+  max-width: 960px;
 }
 
 .profile {
+  display: grid;
+  grid-template-columns: clamp(116px, 12vw, 150px) minmax(0, 1fr);
+  gap: 18px clamp(28px, 4vw, 50px);
   align-items: center;
+  padding: clamp(36px, 5vw, 68px) 6px 36px;
   border-bottom: 1px solid var(--border);
-  display: grid;
-  column-gap: 44px;
-  grid-template-areas:
-    "avatar main"
-    "avatar bio";
-  grid-template-columns: 170px 1fr;
-  row-gap: 6px;
-  padding: 34px 0 42px;
-}
-
-.avatarColumn {
-  display: flex;
-  grid-area: avatar;
-  justify-content: center;
-}
-
-.avatar {
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  align-items: center;
-  box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--border);
-  color: var(--accent);
-  display: flex;
-  font-size: 2rem;
-  font-weight: 700;
-  justify-content: center;
-  height: 154px;
-  overflow: hidden;
-  position: relative;
-  width: 154px;
-}
-
-.avatar img {
-  display: block;
-  height: 100%;
-  object-fit: cover;
-  width: 100%;
-}
-
-.profileMain {
-  display: grid;
-  gap: 12px;
-  grid-area: main;
-  min-width: 0;
-}
-
-.profileMain h1 {
-  font-size: 1.65rem;
-  font-weight: 700;
-  letter-spacing: -.04em;
   overflow-wrap: anywhere;
 }
 
-.counts {
-  display: flex;
-  gap: 28px;
-  flex-wrap: wrap;
+.avatar {
+  grid-row: 1 / span 3;
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  background: linear-gradient(140deg, #fed092, var(--accent) 50%, #a57aff);
+  padding: 3px;
 }
 
-.counts div {
-  display: flex;
-  gap: 5px;
+.avatar > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  border: 4px solid var(--background);
+  background: var(--surface-muted);
 }
 
-.counts dd {
-  font-weight: 800;
+.avatar span {
+  display: grid;
+  place-items: center;
+  font-size: 2.5rem;
+  font-weight: 700;
 }
 
+.identity,
+.actions,
+.bio {
+  grid-column: 2;
+}
+
+.identity {
+  display: grid;
+  gap: 4px;
+}
+
+.identity h1 {
+  font-size: clamp(1.5rem, 3.4vw, 2rem);
+  line-height: 1.15;
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+
+.identity > span,
 .counts dt {
   color: var(--text-muted);
 }
 
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 9px;
+  font-size: .9375rem;
+}
+
+.counts div {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 5px;
+}
+
+.counts dd {
+  font-weight: 700;
+}
+
 .bio {
-  display: grid;
-  gap: 4px;
-  grid-area: bio;
-  margin-top: 8px;
-  overflow-wrap: anywhere;
   max-width: 560px;
+  font-size: .95rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }
 
-.bio p {
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding-inline: 18px;
+  background: var(--surface-muted);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: .875rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.status {
+  min-height: 60dvh;
+  padding: 32px 16px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  gap: 18px;
+}
+
+.status h1 {
+  font-size: 1.35rem;
+  letter-spacing: -.03em;
+}
+
+.status svg {
   color: var(--text-muted);
-  line-height: 1.45;
 }
 
-@media (max-width: 720px) {
+.loader {
+  animation: spin .85s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 760px) {
   .page {
-    padding: 0 0 40px;
+    padding: 0 0 36px;
   }
 
   .profile {
-    gap: 20px;
-    grid-template-areas:
-      "avatar main"
-      "bio bio";
-    grid-template-columns: auto 1fr;
-    padding: 26px 20px;
-  }
-
-  .avatarColumn {
-    align-self: start;
+    gap: 16px;
+    grid-template-columns: clamp(80px, 22vw, 116px) minmax(0, 1fr);
+    padding: calc(28px + env(safe-area-inset-top)) 18px 22px;
   }
 
   .avatar {
-    height: 82px;
-    width: 82px;
+    grid-row: 1;
+    padding: 2px;
   }
 
-  .profileMain h1 {
-    font-size: 1.2rem;
+  .avatar > * {
+    border-width: 3px;
+  }
+
+  .identity h1 {
+    font-size: 1.325rem;
+  }
+
+  .identity > span, .counts {
+    font-size: .875rem;
   }
 
   .counts {
-    gap: 14px;
+    gap: 6px 14px;
   }
 
-  .counts div {
-    gap: 2px;
+  .actions, .bio {
+    grid-column: 1 / -1;
   }
 }

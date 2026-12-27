@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Crown, Heart, Images, LockKeyhole, Play } from "lucide-react";
 import { memo, useCallback, useState } from "react";
 import { observeThumbnail } from "@/features/profile/observe-thumbnail";
 import { isMediaExpired } from "@/features/profile/media-refresh";
@@ -12,16 +12,35 @@ type Props = {
 };
 
 export const PostThumbnail = memo(function PostThumbnail({ post, username, renew }: Props) {
+  const audience = post.visibility === "MEMBERS" ? "Members only"
+    : post.visibility === "FOLLOWERS" ? "Followers only" : "Sign in";
+  const video = post.thumbnail?.type === "VIDEO";
+  const label = post.locked ? audience : post.caption || (video ? "Play video" : "Open post");
+
   return (
-    <Link
-      aria-label={post.caption || "Open post"}
+    <a
+      aria-label={label}
       className={styles.post}
-      href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}`}
-      prefetch={false}
-      scroll={false}
+      href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}/`}
     >
-      <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
-    </Link>
+      {post.locked ? (
+        <span className={styles.locked}>
+          <LockKeyhole size={24} aria-hidden />
+          {audience}
+        </span>
+      ) : (
+        <>
+          <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
+          <span className={styles.meta} aria-hidden>
+            {post.visibility === "MEMBERS" && <Crown size={18} className={styles.crown} />}
+            {video ? <Play size={17} fill="currentColor" /> : post.mediaCount > 1 && <Images size={18} />}
+          </span>
+          <span className={styles.likes} aria-hidden>
+            <Heart size={15} fill="currentColor" /> {post.likeCount.toLocaleString("en")}
+          </span>
+        </>
+      )}
+    </a>
   );
 });
 

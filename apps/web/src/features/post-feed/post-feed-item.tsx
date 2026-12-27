@@ -1,139 +1,65 @@
 import { memo, useState } from "react";
-import { CopyLink } from "@/app/copy-link";
 import Link from "next/link";
+import { Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
+import { useAuth } from "@/features/auth/auth-provider";
+import { signInLink } from "@/features/auth/flow";
+import { ActionRail } from "@/features/social/action-rail";
+import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
+import type { ProfilePostDetail, ProfilePostSummary } from "@/features/profile/profile-data";
 import { PostMedia } from "./post-media";
 import styles from "./post-feed.module.css";
-import type {
-  ProfilePostDetail,
-  ProfilePostSummary,
-} from "@/features/profile/profile-data";
 
 export type DeleteMode = "soft" | "force";
 
-export type PostFeedItemProps = {
+type Post = ProfilePostSummary | ProfilePostDetail;
+type PostFeedItemProps = {
   thumbnail: ProfilePostSummary["thumbnail"];
   canManagePost: boolean;
   isImageCover: boolean;
   isDeletingPost: boolean;
   isActive: boolean;
-  isLiked: boolean;
-  likeDisabled: boolean;
-  likeCount: number;
   onImageError?: () => void;
   username: string;
   onDelete: (username: string, post: ProfilePostDetail, deleteMode?: DeleteMode) => void;
   onToggleImageFit: () => void;
-  onLike: (username: string, postId: string) => void;
-  post: ProfilePostSummary | ProfilePostDetail;
+  post: Post;
   postError: string | null;
+  retry?: () => void;
 };
 
-const formatCount = new Intl.NumberFormat("en").format;
-const postDateFormatter = new Intl.DateTimeFormat("en", {
+const dateFormatter = new Intl.DateTimeFormat("en", {
   day: "numeric",
   month: "short",
   year: "numeric",
 });
 
-const formatPostDate = (value: string) => {
-  const date = new Date(value);
+function LockedPost({ username, post }: { username: string; post: Post }) {
+  const { account } = useAuth();
+  const members = post.visibility === "MEMBERS";
+  const followers = post.visibility === "FOLLOWERS";
 
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  return postDateFormatter.format(date);
-};
-
-function PostContent({
-  username,
-  post,
-  postError,
-}: {
-  username: string;
-  post: ProfilePostSummary | ProfilePostDetail;
-  postError: string | null;
-}) {
   return (
-    <div className={styles.postContent}>
-      <div className={styles.byline}>
-        <Link href={"/profiles/"+encodeURIComponent(username)}>@{username}</Link>
-        <CopyLink label="Copy link" path={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}`} />
-      </div>
-      <time className={styles.postDate} dateTime={post.createdAt}>
-        {formatPostDate(post.createdAt)}
-      </time>
-      {post.caption ? (
-        <p className={styles.caption}>{post.caption}</p>
-      ) : null}
-      {postError ? <p className={styles.postError}>{postError}</p> : null}
-    </div>
-  );
-}
-
-function PostActions({
-  isImageCover,
-  isLiked,
-  likeDisabled,
-  likeCount,
-  onToggleImageFit,
-  onLike,
-}: {
-  isImageCover: boolean;
-  isLiked: boolean;
-  likeDisabled: boolean;
-  likeCount: number;
-  onToggleImageFit: () => void;
-  onLike: () => void;
-}) {
-  return (
-    <div className={styles.postActions}>
-      <button
-        className={isLiked ? styles.likeButtonActive : styles.likeButton}
-        aria-label={isLiked ? "Unlike post" : "Like post"}
-        aria-pressed={isLiked}
-        disabled={likeDisabled}
-        onClick={onLike}
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          className={styles.likeIcon}
-          fill={isLiked ? "currentColor" : "none"}
-          viewBox="0 0 24 24"
-        >
-          <path
-            d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="2"
-          />
-        </svg>
-      </button>
-      <strong>{formatCount(likeCount)}</strong>
-      <button
-        aria-label={isImageCover ? "Contain image" : "Cover image"}
-        aria-pressed={isImageCover}
-        className={styles.fitButton}
-        onClick={onToggleImageFit}
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          className={styles.fitIcon}
-          fill="none"
-          viewBox="0 0 24 24"
-        >
-          <path
-            d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="2"
-          />
-        </svg>
-      </button>
+    <div className={styles.locked}>
+      <LockKeyhole aria-hidden size={32} />
+      <h2>{members ? "Members only" : followers ? "Followers only" : "Sign in to view"}</h2>
+      <p>
+        {members
+          ? `This post is exclusive to @${username}’s members.`
+          : followers
+            ? `Follow @${username} for free to see this post.`
+            : "This post is only visible to signed-in viewers."}
+      </p>
+      {account && (members || followers) ? (
+        <ProfileSubscriptionButton
+          username={username}
+          profileId={post.profileId}
+          only={members ? "support" : "follow"}
+        />
+      ) : (
+        <Link href={signInLink(`/profiles/${username}/posts/${post.postId}/`)}>
+          {members ? "Sign in to join" : followers ? "Sign in to follow" : "Sign in"}
+        </Link>
+      )}
     </div>
   );
 }
@@ -148,40 +74,27 @@ function PostOwnerMenu({
   post: ProfilePostDetail;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-
   return (
     <div className={styles.postMenu}>
       <button
         aria-expanded={isOpen}
-        aria-label="Post options"
+        aria-label="Manage post"
         className={styles.postMenuButton}
-        onClick={() => setIsOpen((currentValue) => !currentValue)}
+        onClick={() => setIsOpen(value => !value)}
         type="button"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <circle cx="5" cy="12" r="1.8" />
-          <circle cx="12" cy="12" r="1.8" />
-          <circle cx="19" cy="12" r="1.8" />
-        </svg>
+        <Ellipsis size={22} aria-hidden />
       </button>
-      {isOpen ? (
+      {isOpen && (
         <div className={styles.postMenuPanel}>
-          <button
-            disabled={isDeletingPost}
-            onClick={() => onDelete(post)}
-            type="button"
-          >
-            {isDeletingPost ? "Deleting..." : "Delete"}
+          <button disabled={isDeletingPost} onClick={() => onDelete(post)} type="button">
+            {isDeletingPost ? "Removing…" : "Remove from profile"}
           </button>
-          <button
-            disabled={isDeletingPost}
-            onClick={() => onDelete(post, "force")}
-            type="button"
-          >
+          <button disabled={isDeletingPost} onClick={() => onDelete(post, "force")} type="button">
             Delete permanently
           </button>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -193,18 +106,14 @@ export const PostFeedItem = memo(function PostFeedItem({
   isImageCover,
   isDeletingPost,
   isActive,
-  isLiked,
-  likeDisabled,
-  likeCount,
   onDelete,
   onImageError,
   onToggleImageFit,
-  onLike,
   post,
   postError,
+  retry,
 }: PostFeedItemProps) {
-  const ownerPost =
-    isActive && canManagePost && "media" in post ? post : null;
+  const date = new Date(post.createdAt);
 
   return (
     <section className={styles.feedItem}>
@@ -214,29 +123,60 @@ export const PostFeedItem = memo(function PostFeedItem({
           if (event.target instanceof HTMLImageElement) onImageError?.();
         }}
       >
-        <PostMedia
-          thumbnail={thumbnail}
-          isActive={isActive}
-          isImageCover={isImageCover}
-          post={post}
-        />
+        {retry ? (
+          <div className={styles.locked}>
+            <p role="alert">Couldn’t load this post.</p>
+            <button type="button" onClick={retry}>Try again</button>
+          </div>
+        ) : post.locked ? (
+          isActive && <LockedPost post={post} username={username} />
+        ) : (
+          <PostMedia
+            thumbnail={thumbnail}
+            isActive={isActive}
+            isImageCover={isImageCover}
+            post={post}
+          />
+        )}
       </div>
-      <PostContent username={username} post={post} postError={postError} />
-      <PostActions
-        isImageCover={isImageCover}
-        likeDisabled={likeDisabled}
-        isLiked={isLiked}
-        likeCount={likeCount}
-        onToggleImageFit={onToggleImageFit}
-        onLike={() => onLike(username, post.postId)}
-      />
-      {ownerPost ? (
+      <div className={styles.postContent}>
+        <div className={styles.byline}>
+          <a href={`/profiles/${encodeURIComponent(username)}/`}>@{username}</a>
+          {!Number.isNaN(date.getTime()) && (
+            <time dateTime={post.createdAt}>{dateFormatter.format(date)}</time>
+          )}
+        </div>
+        {!post.locked && !retry && post.caption && <p className={styles.caption}>{post.caption}</p>}
+        {postError && <p className={styles.postError} role="alert">{postError}</p>}
+      </div>
+      {!post.locked && !retry && (
+        <button
+          aria-label={isImageCover ? "Fit media" : "Fill screen"}
+          aria-pressed={isImageCover}
+          className={styles.fitButton}
+          onClick={onToggleImageFit}
+          type="button"
+        >
+          {isImageCover ? <Minimize size={19} aria-hidden /> : <Maximize size={19} aria-hidden />}
+        </button>
+      )}
+      {isActive && !retry && ("media" in post || post.locked) && (
+        <div className={styles.postActions}>
+          <ActionRail
+            post={post}
+            profile={{ username, displayName: username }}
+            locked={Boolean(post.locked)}
+            active={isActive}
+          />
+        </div>
+      )}
+      {isActive && canManagePost && "media" in post && (
         <PostOwnerMenu
           isDeletingPost={isDeletingPost}
           onDelete={(detail, mode) => onDelete(username, detail, mode)}
-          post={ownerPost}
+          post={post}
         />
-      ) : null}
+      )}
     </section>
   );
 });

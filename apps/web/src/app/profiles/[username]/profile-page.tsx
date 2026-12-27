@@ -1,0 +1,37 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { getProfile, profileQueryKey } from "@/features/profile/profile-api";
+import { ProfileHeader } from "../profile-header";
+import { ProfileLayout } from "../profile-layout";
+import { ProfileLoading, ProfileRoute, ProfileUnavailable } from "../profile-route";
+import { ProfilePostGrid } from "./profile-post-grid";
+
+export function ProfilePage() {
+  return (
+    <ProfileLayout>
+      <ProfileRoute>
+        {({ username }) => <Creator username={username} />}
+      </ProfileRoute>
+    </ProfileLayout>
+  );
+}
+
+function Creator({ username }: { username: string }) {
+  const query = useQuery({
+    queryKey: profileQueryKey(username),
+    queryFn: ({ signal }) => getProfile(username, { cache: "no-store", signal }),
+  });
+
+  if (query.isPending) return <ProfileLoading />;
+  if (query.isError) return <ProfileUnavailable retry={() => void query.refetch()} />;
+  if (!query.data) return <ProfileUnavailable />;
+
+  return (
+    <>
+      <title>{`${query.data.displayName} (@${username}) • Orbit`}</title>
+      <ProfileHeader profile={query.data} />
+      <ProfilePostGrid username={username} />
+    </>
+  );
+}

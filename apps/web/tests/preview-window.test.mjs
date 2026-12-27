@@ -11,6 +11,18 @@ const posts = Array.from({ length: 12 }, (_, index) => ({
 }));
 const expired = (url) => url === "expired";
 
+test("locked neighbors never cause a detail or media prefetch", () => {
+  const feed = posts.map((post) => ({
+    ...post,
+    thumbnail: null,
+    locked: post.postId === 1 || post.postId === 3,
+  }));
+  assert.deepEqual(
+    previewQueries(feed, 2, expired).map(query => query.post.postId),
+    [4],
+  );
+});
+
 test("preload two ahead and one behind, including after reversing direction", () => {
   const missing = posts.map((post) => ({ ...post, thumbnail: null }));
   assert.deepEqual(previewWindow, { ahead: 2, behind: 1 });

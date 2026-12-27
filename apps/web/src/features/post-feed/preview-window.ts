@@ -17,7 +17,7 @@ export function previewQueries<T extends ProfilePostSummary>(
     if (index === active) continue;
     const distance = Math.abs(index - active);
     const post = posts[index];
-    if (!post) continue;
+    if (!post || post.locked) continue;
     const preview = post.thumbnail;
     const needsPreview = !preview?.url || expired(preview.url);
     if (distance === 1 || needsPreview) {

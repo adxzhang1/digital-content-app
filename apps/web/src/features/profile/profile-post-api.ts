@@ -1,12 +1,11 @@
 import { fetchFreshMedia } from "./media-refresh";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
-import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
+import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 const apiBaseUrl = publicConfig.apiBaseUrl;
 
 export const profilePostsQueryRoot = ["profile-posts"];
-
 export const postDetailQueryRoot = ["post-detail"];
 
 export const profilePostsQueryKey = (username: string) => [
@@ -20,33 +19,57 @@ export const postDetailQueryKey = (username: string, postId: string) => [
   postId,
 ];
 
-export async function fetchProfilePosts(username: string) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/profiles/${username}/posts`, {
-    cache: "no-store",
-    headers: {
-      authorization: `Bearer ${idToken}`,
-    },
-  });
-  const data = (await response.json()) as {
-    posts?: ProfilePostSummary[];
-    message?: string;
-  };
+export type PostsPage = {
+  posts: ProfilePostSummary[];
+  nextCursor?: string;
+};
 
-  if (!response.ok || !data.posts) {
+export const postsPageKey = (username: string, userId?: string) => [
+  ...profilePostsQueryKey(username),
+  "pages",
+  userId ?? null,
+];
+
+async function requestPosts(
+  username: string,
+  suffix: string,
+  authenticated: boolean,
+  signal?: AbortSignal,
+) {
+  const prefix = authenticated ? "" : "/public";
+  const url = `${apiBaseUrl}${prefix}/profiles/${encodeURIComponent(username)}/posts${suffix}`;
+  return fetch(url, {
+    cache: "no-store",
+    signal,
+    headers: authenticated
+      ? { authorization: `Bearer ${await getCurrentIdToken()}` }
+      : undefined,
+  });
+}
+
+export async function fetchProfilePostsPage(
+  username: string,
+  authenticated: boolean,
+  cursor?: string,
+  signal?: AbortSignal,
+): Promise<PostsPage> {
+  const suffix = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+  const response = await requestPosts(username, suffix, authenticated, signal);
+  const data = await response.json() as PostsPage & { message?: string };
+  if (!response.ok || !Array.isArray(data.posts)) {
     throw new Error(data.message ?? "Could not load posts.");
   }
 
-  return data.posts;
+  return data;
 }
 
-export async function fetchThumbnails(username: string, ids: string[]) {
-  const idToken = await getCurrentIdToken();
+export async function fetchProfilePosts(username: string) {
+  return (await fetchProfilePostsPage(username, true)).posts;
+}
+
+export async function fetchThumbnails(username: string, ids: string[], authenticated: boolean) {
   const params = new URLSearchParams({ thumbnailIds: ids.join(",") });
-  const response = await fetch(`${apiBaseUrl}/profiles/${username}/posts?${params}`, {
-    cache: "no-store",
-    headers: { authorization: `Bearer ${idToken}` },
-  });
+  const response = await requestPosts(username, `?${params}`, authenticated);
   if (!response.ok) throw new Error("Could not renew previews.");
 
   const { thumbnails } = await response.json() as {
@@ -59,28 +82,51 @@ export async function fetchThumbnails(username: string, ids: string[]) {
   return urls;
 }
 
-export function fetchPostDetail(username: string, postId: string) {
-  return fetchFreshMedia(() => loadPostDetail(username, postId));
+export function detailOptions(username: string, postId: string, userId?: string) {
+  return {
+    queryKey: [...postDetailQueryKey(username, postId), userId ?? null],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      fetchFreshMedia(() => loadPostDetail(username, postId, Boolean(userId), signal)),
+  };
 }
 
-async function loadPostDetail(username: string, postId: string) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(
-    `${apiBaseUrl}/profiles/${username}/posts/${postId}`,
-    {
-      cache: "no-store",
-      headers: {
-        authorization: `Bearer ${idToken}`,
-      },
-    }
-  );
-  const data = (await response.json()) as {
-    post?: ProfilePostDetail;
-    message?: string;
-  };
+export function fetchPostDetail(username: string, postId: string) {
+  return fetchFreshMedia(() => loadPostDetail(username, postId, true));
+}
 
+async function loadPostDetail(
+  username: string,
+  postId: string,
+  authenticated: boolean,
+  signal?: AbortSignal,
+): Promise<ProfilePostDetail> {
+  const response = await requestPosts(username, `/${encodeURIComponent(postId)}`, authenticated, signal);
+  const data = await response.json() as {
+    post?: ProfilePostDetail;
+    code?: string;
+    message?: string;
+    visibility?: PostVisibility;
+    profileId?: string;
+  };
+  if (response.status === 403 && data.code === "POST_LOCKED" && data.profileId) {
+    // Returning a redacted value also replaces any previously cached media
+    // when a viewer loses access while this post is open.
+    return {
+      postId,
+      profileId: data.profileId,
+      visibility: data.visibility,
+      locked: true,
+      status: "READY",
+      caption: "",
+      createdAt: "",
+      mediaCount: 0,
+      media: [],
+      liked: false,
+      likeCount: 0,
+    };
+  }
   if (!response.ok || !data.post) {
-    throw new Error(data.message ?? "Could not load post.");
+    throw new Error(response.status === 404 ? "This post is unavailable." : "Could not load this post.");
   }
 
   return data.post;
@@ -89,15 +135,13 @@ async function loadPostDetail(username: string, postId: string) {
 export async function setPostLike(username: string, postId: string, liked: boolean) {
   const idToken = await getCurrentIdToken();
   const response = await fetch(
-    `${apiBaseUrl}/profiles/${username}/posts/${postId}/like`,
+    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}/like`,
     {
       method: liked ? "POST" : "DELETE",
-      headers: {
-        authorization: `Bearer ${idToken}`,
-      },
-    }
+      headers: { authorization: `Bearer ${idToken}` },
+    },
   );
-  const data = (await response.json()) as { liked?: boolean; likeCount?: number };
+  const data = await response.json() as { liked?: boolean; likeCount?: number };
   if (!response.ok || typeof data.liked !== "boolean" || typeof data.likeCount !== "number") {
     throw new Error("Could not update like.");
   }
@@ -110,23 +154,21 @@ export async function deletePost({
   username,
 }: {
   deleteMode?: "soft" | "force";
-  post: ProfilePostDetail;
+  post: Pick<ProfilePostDetail, "postId">;
   username: string;
 }) {
   const idToken = await getCurrentIdToken();
-  const forceDeleteQuery = deleteMode === "force" ? "?deleteMode=force" : "";
+  const query = deleteMode === "force" ? "?deleteMode=force" : "";
   const response = await fetch(
-    `${apiBaseUrl}/profiles/${username}/posts/${post.postId}${forceDeleteQuery}`,
+    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}${query}`,
     {
       method: "DELETE",
-      headers: {
-        authorization: `Bearer ${idToken}`,
-      },
-    }
+      headers: { authorization: `Bearer ${idToken}` },
+    },
   );
-  const data = (await response.json()) as { message?: string };
 
   if (!response.ok) {
+    const data = await response.json() as { message?: string };
     throw new Error(data.message ?? "Could not delete post.");
   }
 }

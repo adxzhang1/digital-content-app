@@ -1,22 +1,27 @@
 import { useMemo } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/auth-provider";
 import { createThumbnailBatch, replaceThumbnails } from "./thumbnail-batch";
-import { fetchThumbnails, profilePostsQueryKey } from "./profile-post-api";
-import type { ProfilePostSummary } from "./profile-data";
+import { fetchThumbnails, postsPageKey, type PostsPage } from "./profile-post-api";
 
 export function useThumbnailRefresh(username: string) {
   const client = useQueryClient();
+  const userId = useAuth().account?.userId;
 
   return useMemo(() => {
-    const key = profilePostsQueryKey(username);
+    const key = postsPageKey(username, userId);
     return createThumbnailBatch(async (ids) => {
-      const urls = await fetchThumbnails(username, ids);
+      const urls = await fetchThumbnails(username, ids, Boolean(userId));
       if (urls.size) {
-        client.setQueryData<ProfilePostSummary[]>(key, (posts) =>
-          posts && replaceThumbnails(posts, urls)
-        );
+        client.setQueryData<InfiniteData<PostsPage>>(key, (data) => data && ({
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            posts: replaceThumbnails(page.posts, urls),
+          })),
+        }));
       }
       return urls;
     });
-  }, [client, username]);
+  }, [client, username, userId]);
 }

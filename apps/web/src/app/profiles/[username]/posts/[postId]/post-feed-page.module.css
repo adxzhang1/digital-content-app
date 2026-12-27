@@ -1,15 +1,25 @@
-.pageBackdrop {
-  background: #000000;
-  inset: 0;
-  position: fixed;
-  z-index: 20;
-}
-
 .unavailable {
   display: grid;
   justify-items: center;
   align-content: center;
-  color: white;
-  height: 100%;
+  height: 100dvh;
   gap: 16px;
+}
+
+.unavailable button, .retry {
+  min-height: 44px;
+  padding-inline: 18px;
+  background: var(--surface-muted);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.retry {
+  z-index: 21;
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 25%;
 }

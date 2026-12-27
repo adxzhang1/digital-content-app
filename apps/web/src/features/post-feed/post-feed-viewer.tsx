@@ -1,33 +1,24 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { X } from "lucide-react";
 import { activePostRefreshOptions, isMediaExpired } from "@/features/profile/media-refresh";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
-import {
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
+import { useAuth } from "@/features/auth/auth-provider";
 import {
   deletePost,
-  fetchPostDetail,
-  setPostLike,
+  detailOptions,
   postDetailQueryKey,
   postDetailQueryRoot,
+  profilePostsQueryKey,
 } from "@/features/profile/profile-post-api";
 import { profileQueryKey } from "@/features/profile/profile-api";
+import type { ProfilePostDetail, ProfilePostSummary } from "@/features/profile/profile-data";
 import { PostFeedItem, type DeleteMode } from "./post-feed-item";
-import {
-  PostMediaVideoManager,
-  type ActiveVideo,
-} from "./post-media-video-manager";
-import styles from "./post-feed.module.css";
-import type {
-  ProfilePostDetail,
-  ProfilePostSummary,
-} from "@/features/profile/profile-data";
-
+import { PostMediaVideoManager, type ActiveVideo } from "./post-media-video-manager";
 import { previewQueries, previewWindow } from "./preview-window";
+import styles from "./post-feed.module.css";
 
 type PostFeedViewerProps = {
   initialPostId: string;
@@ -35,18 +26,10 @@ type PostFeedViewerProps = {
   onClose: () => void;
   onPostDeleted: (postId: string) => void;
   posts: PostFeedPost[];
+  loadMore?: () => void;
 };
 
-export type PostFeedPost = ProfilePostSummary & {
-  username: string;
-};
-
-function postDetailQuery({ username, postId }: PostFeedPost) {
-  return {
-    queryKey: postDetailQueryKey(username, postId),
-    queryFn: () => fetchPostDetail(username, postId),
-  };
-}
+export type PostFeedPost = ProfilePostSummary & { username: string };
 
 export function PostFeedViewer({
   initialPostId,
@@ -54,33 +37,37 @@ export function PostFeedViewer({
   onClose,
   onPostDeleted,
   posts,
+  loadMore,
 }: PostFeedViewerProps) {
-  const auth = useAuth();
+  const { account } = useAuth();
+  const userId = account?.userId;
   const queryClient = useQueryClient();
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const currentProfileId = isAccountReady ? auth.account?.profileId : undefined;
   const [activePostId, setActivePostId] = useState(initialPostId);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isImageCover, setIsImageCover] = useState(false);
-  const activeIndex = useMemo(
-    () => posts.findIndex((post) => post.postId === activePostId),
-    [activePostId, posts]
-  );
+  const activeIndex = useMemo(() => {
+    const index = posts.findIndex(post => post.postId === activePostId);
+    return index >= 0 ? index : posts.findIndex(post => post.postId === initialPostId);
+  }, [activePostId, initialPostId, posts]);
   const activePost = posts[activeIndex];
   const activePostDetailQuery = useQuery({
     ...activePostRefreshOptions,
-    enabled: isAccountReady && Boolean(activePost),
+    enabled: Boolean(activePost && !activePost.locked),
     ...(activePost
-      ? postDetailQuery(activePost)
+      ? detailOptions(activePost.username, activePost.postId, userId)
       : { queryKey: postDetailQueryRoot, queryFn: skipToken }),
   });
-  const activePostDetail = activePostDetailQuery.data ?? null;
+  const activePostDetail = activePost?.locked ? null : activePostDetailQuery.data;
+
+  useEffect(() => {
+    if (activeIndex >= 0 && posts.length - activeIndex <= 4) loadMore?.();
+  }, [activeIndex, posts.length, loadMore]);
 
   const neighbors = previewQueries(posts, activeIndex, isMediaExpired);
   const adjacent = useQueries({
     queries: neighbors.map(({ post, fetchDetail }) => ({
-      ...postDetailQuery(post),
-      enabled: isAccountReady && fetchDetail,
+      ...detailOptions(post.username, post.postId, userId),
+      enabled: fetchDetail,
       refetchOnMount: activePostRefreshOptions.refetchOnMount,
     })),
   });
@@ -104,7 +91,7 @@ export function PostFeedViewer({
           // Pin renewal to this post, even if the viewer scrolls mid-request.
           renew: async () => {
             const detail = await queryClient.fetchQuery({
-              ...postDetailQuery(activePost),
+              ...detailOptions(activePost.username, activePost.postId, userId),
               staleTime: 0,
             });
             const item = detail.media.find(item => item.mediaId === video.mediaId);
@@ -114,52 +101,21 @@ export function PostFeedViewer({
           },
         }
       : null,
-    [activePost, hlsUrl, queryClient, video]
+    [activePost, hlsUrl, queryClient, video, userId],
   );
-  const like = useMutation({
-    mutationFn: ({ username, postId, liked }: { username: string; postId: string; liked: boolean }) =>
-      setPostLike(username, postId, liked),
-    onSuccess: (result, { username, postId }) => {
-      queryClient.setQueryData<ProfilePostDetail>(
-        postDetailQueryKey(username, postId),
-        current => current && { ...current, ...result }
-      );
-      void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
-    },
-    onError: (_, { username, postId }) => {
-      void queryClient.invalidateQueries({ queryKey: postDetailQueryKey(username, postId) });
-    }
-  });
-  const postError = deleteError ??
-    (like.isError && like.variables.postId === activePostId ? "Couldn’t update your like. Try again." :
-      activePostDetailQuery.isError ? "Couldn’t load this post." : null);
+
   const { isPending: isDeletingPost, mutate: mutateDeletePost } = useMutation({
-    mutationFn: ({
-      deleteMode,
-      post,
-      username,
-    }: {
-      deleteMode?: DeleteMode;
-      post: ProfilePostDetail;
-      username: string;
-    }) => deletePost({ deleteMode, post, username }),
+    mutationFn: deletePost,
     onSuccess: (_data, { post, username }) => {
       void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
-      queryClient.removeQueries({
-        queryKey: postDetailQueryKey(username, post.postId),
-      });
-
+      void queryClient.invalidateQueries({ queryKey: profilePostsQueryKey(username) });
+      queryClient.removeQueries({ queryKey: postDetailQueryKey(username, post.postId) });
       onPostDeleted(post.postId);
     },
-    onError: (error) => {
-      setDeleteError(
-        error instanceof Error ? error.message : "Could not delete post."
-      );
-    },
+    onError: (error) => setDeleteError(error.message || "Could not delete post."),
   });
-  const handleToggleImageFit = useCallback(() => {
-    setIsImageCover((currentValue) => !currentValue);
-  }, []);
+
+  const handleToggleImageFit = useCallback(() => setIsImageCover(value => !value), []);
 
   function handleActivePostChange(post: PostFeedPost) {
     retriedImage.current = false;
@@ -169,57 +125,38 @@ export function PostFeedViewer({
   }
 
   const handleDeletePost = useCallback(
-    (
-      username: string,
-      detailPost: ProfilePostDetail,
-      deleteMode: DeleteMode = "soft"
-    ) => {
-      if (!isAccountReady || auth.account?.profileId !== detailPost.profileId) {
-        return;
-      }
+    (username: string, post: ProfilePostDetail, deleteMode: DeleteMode = "soft") => {
+      if (account?.profileId !== post.profileId) return;
 
       const question = deleteMode === "force"
         ? "Permanently delete this post and its media? This cannot be undone."
         : "Remove this post from your profile?";
       if (!window.confirm(question)) return;
       setDeleteError(null);
-      mutateDeletePost({
-        deleteMode,
-        post: detailPost,
-        username,
-      });
+      mutateDeletePost({ deleteMode, post, username });
     },
-    [auth.account?.profileId, isAccountReady, mutateDeletePost]
+    [account?.profileId, mutateDeletePost],
   );
 
   function renderFeedPost(post: PostFeedPost, isActive: boolean) {
-    const detailPost = isActive
+    const detail = isActive
       ? activePostDetail
       : adjacent[neighbors.findIndex(entry => entry.post === post)]?.data;
-    const resolvedPost = detailPost ?? post;
-    const canManagePost =
-      detailPost && currentProfileId === detailPost.profileId;
-    const pending = like.isPending && like.variables.postId === post.postId;
-    const isLiked = pending ? like.variables.liked : Boolean(detailPost?.liked);
-    const likeCount = resolvedPost.likeCount + (pending && isLiked !== detailPost?.liked ? (isLiked ? 1 : -1) : 0);
 
     return (
       <PostFeedItem
-        canManagePost={Boolean(canManagePost)}
+        canManagePost={account?.profileId === post.profileId}
         isImageCover={isImageCover}
         isDeletingPost={isDeletingPost}
         isActive={isActive}
-        isLiked={isLiked}
-        likeCount={likeCount}
         username={post.username}
         onDelete={handleDeletePost}
-        onImageError={isActive && detailPost ? retryActiveImage : undefined}
+        onImageError={isActive && detail ? retryActiveImage : undefined}
         onToggleImageFit={handleToggleImageFit}
-        likeDisabled={!detailPost || like.isPending}
-        onLike={(username, postId) => like.mutate({ username, postId, liked: !isLiked })}
         thumbnail={post.thumbnail}
-        post={resolvedPost}
-        postError={isActive ? postError : null}
+        post={detail ?? post}
+        postError={isActive ? deleteError : null}
+        retry={isActive && activePostDetailQuery.isError ? () => void refetch() : undefined}
       />
     );
   }
@@ -227,11 +164,8 @@ export function PostFeedViewer({
   if (!activePost) return null;
 
   return (
-    <main aria-label="Feed" className={styles.viewer}>
-      <PostMediaVideoManager
-        activeVideo={activeVideo}
-        isImageCover={isImageCover}
-      >
+    <main aria-label="Post viewer" className={styles.viewer}>
+      <PostMediaVideoManager activeVideo={activeVideo} isImageCover={isImageCover}>
         <ScrollSnapFeed
           activeIndex={activeIndex}
           ariaLabel="Post feed"
@@ -241,13 +175,8 @@ export function PostFeedViewer({
           renderItem={renderFeedPost}
         />
       </PostMediaVideoManager>
-      <button
-        aria-label="Close post"
-        className={styles.closeButton}
-        onClick={onClose}
-        type="button"
-      >
-        ×
+      <button aria-label="Close post" className={styles.closeButton} onClick={onClose} type="button">
+        <X aria-hidden size={22} />
       </button>
     </main>
   );

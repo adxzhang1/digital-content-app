@@ -1,97 +1,60 @@
 "use client";
 
-import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import {
-  isAuthSessionLoading,
-  isAuthSessionReady,
-  useAuth,
-} from "@/features/auth/auth-provider";
-import { signInLink } from "@/features/auth/flow";
-import styles from "./page.module.css";
-import {
-  fetchProfilePosts,
-  profilePostsQueryKey,
-} from "@/features/profile/profile-post-api";
+import { useState } from "react";
+import { Crown, Grid3X3, Images, LoaderCircle } from "lucide-react";
+import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
+import styles from "./page.module.css";
 import { PostThumbnail } from "./post-thumbnail";
 
-type ProfilePostGridProps = {
-  username: string;
-};
-
-export function ProfilePostGrid({ username }: ProfilePostGridProps) {
-  const auth = useAuth();
-  const isAccountReady = isAuthSessionReady(auth.session);
-  const isAccountPending = isAuthSessionLoading(auth.session);
+export function ProfilePostGrid({ username }: { username: string }) {
+  const [membersOnly, setMembersOnly] = useState(false);
   const renew = useThumbnailRefresh(username);
-  const postsQuery = useQuery({
-    refetchOnMount: true,
-    refetchOnReconnect: false,
-    enabled: isAccountReady,
-    queryKey: profilePostsQueryKey(username),
-    queryFn: () => fetchProfilePosts(username),
-  });
-  const posts = postsQuery.data ?? [];
+  const query = useProfilePosts(username, true);
+  const posts = query.data?.pages.flatMap(page => page.posts) ?? [];
+  const visible = membersOnly ? posts.filter(post => post.visibility === "MEMBERS") : posts;
 
-  const showPostsLoading =
-    isAccountPending || (isAccountReady && postsQuery.isPending);
-  const needsAccount = !isAccountReady;
-  const postsError =
-    postsQuery.error instanceof Error ? postsQuery.error.message : "";
-  const postsMessage = needsAccount ? "Sign in to view posts" : postsError;
   return (
-    <>
-      {showPostsLoading ? (
-        <div
-          aria-label="Loading posts"
-          className={styles.loadingPosts}
-          role="status"
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="9" />
-          </svg>
+    <section aria-label="Posts">
+      <div className={styles.feedTabs} role="group" aria-label="Filter posts">
+        <button type="button" aria-pressed={!membersOnly} onClick={() => setMembersOnly(false)}>
+          <Grid3X3 size={17} aria-hidden /> Posts
+        </button>
+        <button type="button" aria-pressed={membersOnly} onClick={() => setMembersOnly(true)}>
+          <Crown size={18} aria-hidden /> Members only
+        </button>
+      </div>
+      {query.isPending ? (
+        <div className={styles.empty} role="status" aria-label="Loading posts">
+          <LoaderCircle className={styles.loader} aria-hidden />
         </div>
-      ) : postsMessage ? (
-        <div className={styles.locked}>
-          {needsAccount ? (
-            <Link
-              className={styles.authLink}
-              href={signInLink("/profiles/" + username)}
-            >
-              {auth.firebaseUser ? "Continue to account" : postsMessage}
-            </Link>
-          ) : (
-            <>
-              <p role="alert">Could not load posts.</p>
-              <button
-                type="button"
-                className={styles.authLink}
-                onClick={() => void postsQuery.refetch()}
-              >
-                Try again
-              </button>
-            </>
-          )}
-        </div>
-      ) : null}
-
-      {!showPostsLoading && !postsMessage && posts.length === 0 ? (
-        <p className={styles.empty}>No posts yet.</p>
-      ) : null}
-
-      {!postsMessage ? (
+      ) : visible.length > 0 ? (
         <div className={styles.grid}>
-          {posts.map((post) => (
-            <PostThumbnail
-              key={post.postId}
-              post={post}
-              username={username}
-              renew={renew}
-            />
+          {visible.map((post) => (
+            <PostThumbnail key={post.postId} post={post} username={username} renew={renew} />
           ))}
         </div>
+      ) : !query.isError ? (
+        <div role="status" className={styles.empty}>
+          <Images size={32} aria-hidden />
+          {query.hasNextPage
+            ? "No matches in the posts loaded so far."
+            : membersOnly ? "No members-only posts yet." : "No posts yet."}
+        </div>
       ) : null}
-    </>
+      {(query.isError || query.hasNextPage) && (
+        <div className={styles.footer}>
+          {query.isError && <p role="alert">Couldn’t load {query.isFetchNextPageError && "more "}posts.</p>}
+          <button
+            type="button"
+            className={styles.load}
+            disabled={query.isFetching}
+            onClick={() => query.hasNextPage ? void query.fetchNextPage() : void query.refetch()}
+          >
+            {query.isFetching ? "Loading…" : query.isError ? "Try again" : "Load more posts"}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
