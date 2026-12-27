@@ -45,6 +45,12 @@ export type Reviewed = { post?: Post; comment?: Comment };
 export type Decision = "resolve" | "hide-post" | "remove-comment" | "clear-preview";
 type Items = NonNullable<TransactWriteCommandInput["TransactItems"]>;
 
+// Legacy post reports may refer only to the preview. Web reviewers must
+// neither read the restricted caption nor test its value in a transaction.
+export function webTarget(row: ReviewTarget): ReviewTarget {
+  return row.target || row.commentId ? row : { ...row, target: "preview" };
+}
+
 function checkOwner(report: ReviewTarget, post: Post) {
   if (post.postId !== report.postId || post.profileId !== report.profileId) {
     throw new Error("Unexpected post owner");
@@ -197,9 +203,12 @@ function postAction(
 // under the same key can have a different target, reason or creation time.
 export function decisionItems(
   TableName: string, report: Report, { post, comment }: Reviewed,
-  operation: Decision, archive: Record<string, unknown>, now: string
+  operation: Decision, archive: Record<string, unknown>, now: string,
+  scope: "operator" | "web" = "operator"
 ): Items {
   reportRow.parse(report);
+  const ambiguous = scope === "web" && !report.target && !report.commentId;
+  if (ambiguous && operation !== "resolve") throw new Error("Ambiguous report target");
   if (archive.PK !== "MODERATION#CLOSED" || typeof archive.SK !== "string" || !archive.SK) {
     throw new Error("Invalid moderation archive");
   }
@@ -221,7 +230,8 @@ export function decisionItems(
       }
     } },
     { Put: { TableName, Item: archive, ConditionExpression: "attribute_not_exists(PK)" } },
-    postAction(TableName, report, post, operation, now),
+    ambiguous ? { ConditionCheck: postGuard(TableName, webTarget(report), post) }
+      : postAction(TableName, report, post, operation, now),
     ...commentActions(TableName, report, comment, operation === "remove-comment")
   ];
 }
