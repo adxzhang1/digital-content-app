@@ -13,6 +13,7 @@ import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
 import { getProfileByUsername } from "../lib/profiles.js";
+import { publicPreviewOf } from "../lib/public-preview.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
@@ -64,6 +65,7 @@ const toPostSummaryResponse = async (post: RawPost, allowed: boolean) => ({
   postId: String(post.postId),
   profileId: String(post.profileId),
   caption: allowed ? String(post.caption ?? "") : "",
+  publicPreview: publicPreviewOf(post),
   status: String(post.status ?? "READY"),
   thumbnail: allowed ? await toThumbnailResponse(post.media) : null,
   mediaCount: Array.isArray(post.media) ? post.media.length : 0,

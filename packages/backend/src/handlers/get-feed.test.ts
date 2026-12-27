@@ -107,7 +107,8 @@ test("discovery ignores viewer context and never signs locked, deleted or legacy
   assert.equal(feedIndexKeys(post("a", "SIGNED_IN")), undefined);
   assert.equal(feedIndexKeys(post("b", "invalid")), undefined);
   const send = mockStore(t, [
-    post("a", "PUBLIC"), post("b", "FOLLOWERS"), post("c", "MEMBERS", "self"),
+    post("a", "PUBLIC"), { ...post("b", "FOLLOWERS"), publicPreview: "Inside the studio" },
+    post("c", "MEMBERS", "self"),
     { ...post("d", "PUBLIC"), status: "DELETED" }, legacy
   ], [follow("creator")]);
   const response = await handler(event("GET /discover"));
@@ -116,6 +117,9 @@ test("discovery ignores viewer context and never signs locked, deleted or legacy
   assert.deepEqual(posts.map((row: Row) => row.postId), ["c", "b", "a"]);
   assert.deepEqual(posts.map((row: Row) => row.locked), [true, true, false]);
   assert.deepEqual(posts[0].media, []);
+  assert.equal("publicPreview" in posts[0], false);
+  assert.equal(posts[1].publicPreview, "Inside the studio");
+  assert.deepEqual(posts[1].media, []);
   assert.equal(posts[1].caption, "");
   assert.equal(posts[1].commentCount, 0);
   assert.match(posts[2].media[0].url, /^https:\/\/cdn\.test\/processed\/a\?/);
@@ -127,7 +131,8 @@ test("discovery ignores viewer context and never signs locked, deleted or legacy
 
 test("authenticated feed checks current grants, owner access, likes and saves", async t => {
   mockStore(t, [
-    post("c", "MEMBERS", "self"), post("b", "FOLLOWERS"), post("a", "MEMBERS"),
+    post("c", "MEMBERS", "self"), post("b", "FOLLOWERS"),
+    { ...post("a", "MEMBERS"), publicPreview: "Limited edition" },
     { PK: "POST#b", SK: "LIKE#viewer" }, { PK: "USER#viewer", SK: "SAVED#b" }
   ], [follow("creator")]);
   const response = await handler(event("GET /feed"));
@@ -138,6 +143,8 @@ test("authenticated feed checks current grants, owner access, likes and saves", 
   assert.equal(posts[1].saved, true);
   assert.equal(posts[1].commentCount, 2);
   assert.equal(posts[2].caption, "");
+  assert.equal(posts[2].publicPreview, "Limited edition");
+  assert.deepEqual(posts[2].media, []);
 });
 
 test("a cursor merges shards with equal timestamps without skips or repeats", async t => {

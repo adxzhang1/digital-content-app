@@ -124,6 +124,7 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
     assert.ok(command instanceof UpdateCommand);
     assert.match(command.input.ConditionExpression!, /#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now/);
     assert.match(command.input.UpdateExpression!, /REMOVE expiresAt/);
+    assert.doesNotMatch(command.input.UpdateExpression!, /publicPreview/);
     const values = command.input.ExpressionAttributeValues!;
     assert.equal(values[":visibility"], "FOLLOWERS");
     assert.equal(values[":owner"], "creator");
@@ -151,9 +152,39 @@ test("finalization accepts only the exact unexpired reservation and a valid audi
   assert.equal((await finalize(request({ ...entry, visibility: "MEMBERS" }))).statusCode, 403);
   const changed = { ...entry, media: [{ ...media[0], originalKey: "posts/original/creator/old.mp4" }] };
   assert.equal((await finalize(request(changed))).statusCode, 409);
-  assert.equal((await finalize(request(entry))).statusCode, 201);
+  const resultWithoutPreview = await finalize(request(entry));
+  assert.equal(resultWithoutPreview.statusCode, 201);
+  assert.equal("publicPreview" in JSON.parse(resultWithoutPreview.body!).post, false);
   assert.equal((await finalize(request(entry))).statusCode, 409);
   assert.equal(queued, 1);
+});
+
+test("finalization stores an explicit preview only for exclusive posts", async t => {
+  const { handler } = await import("./finalize-post.js");
+  const payload = {
+    postId: "post_0193ee1b-036f-7f97-895f-6d1279c17539", profileId: "creator", visibility: "FOLLOWERS",
+    caption: "Secret details", publicPreview: " First look ",
+    media: [{ position: 0, type: "IMAGE", mediaId: "id", contentType: "image/jpeg", originalKey: "key" }]
+  };
+  const send = t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
+    assert.ok(command instanceof UpdateCommand);
+    assert.match(command.input.UpdateExpression!, /publicPreview = :publicPreview/);
+    assert.equal(command.input.ExpressionAttributeValues?.[":publicPreview"], "First look");
+    assert.equal(command.input.ExpressionAttributeValues?.[":caption"], payload.caption);
+    return {};
+  });
+  const queued = t.mock.method(sqsClient, "send", async () => ({}));
+  for (const change of [
+    { visibility: "PUBLIC" }, { publicPreview: "a\nb" }, { publicPreview: "x".repeat(101) }, { publicPreview: null }
+  ]) {
+    assert.equal((await handler(request({ ...payload, ...change }))).statusCode, 400);
+  }
+  assert.equal(send.mock.callCount(), 0);
+  const result = await handler(request(payload));
+  assert.equal(result.statusCode, 201);
+  assert.equal(JSON.parse(result.body!).post.publicPreview, "First look");
+  assert.equal(queued.mock.callCount(), 1);
 });
 
 test("one shared image budget debits the maximum size of every signed upload and retries conflicts only", async t => {

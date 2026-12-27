@@ -7,6 +7,7 @@ import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { visibilityOf } from "../lib/post-visibility.js";
+import { publicPreviewOf } from "../lib/public-preview.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
 import { hasActiveOwner } from "../lib/profiles.js";
 
@@ -75,6 +76,7 @@ async function insight(post: Post) {
     createdAt: post.createdAt,
     visibility: visibilityOf(post),
     caption: String(post.caption ?? ""),
+    publicPreview: publicPreviewOf(post),
     mediaType: cover?.type === "VIDEO" ? "VIDEO" : "IMAGE",
     likeCount: Number(post.likeCount ?? 0),
     commentCount: Number(post.commentCount ?? 0),

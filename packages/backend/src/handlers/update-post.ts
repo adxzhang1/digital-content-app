@@ -6,8 +6,14 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { getProfileByUsername } from "../lib/profiles.js";
+import { publicPreviewOf, publicPreviewSchema } from "../lib/public-preview.js";
 
-const editSchema = z.strictObject({ caption: z.string().trim().max(2200) });
+const editSchema = z.strictObject({
+  caption: z.string().trim().max(2200, "Caption must be at most 2,200 characters.").optional(),
+  publicPreview: publicPreviewSchema.optional()
+}).refine(edit => edit.caption !== undefined || edit.publicPreview !== undefined, {
+  message: "Supply a caption or a public preview."
+});
 
 export async function handler(event: APIGatewayProxyEventV2) {
   let viewer;
@@ -29,7 +35,9 @@ export async function handler(event: APIGatewayProxyEventV2) {
   const username = event.pathParameters?.username?.trim().toLowerCase();
   const postId = event.pathParameters?.postId;
   if (!username || !postId || !parsed.success) {
-    return json(400, { code: "INVALID_POST", message: "Supply a caption of up to 2,200 characters." });
+    return json(400, {
+      code: "INVALID_POST", message: parsed.error?.issues[0]?.message ?? "Invalid post."
+    });
   }
 
   const profile = await getProfileByUsername(requireEnv("PROFILES_TABLE_NAME"), username);
@@ -37,25 +45,41 @@ export async function handler(event: APIGatewayProxyEventV2) {
     return json(403, { code: "EDIT_DENIED", message: "Only the creator can edit this post." });
   }
 
-  const { caption } = parsed.data;
+  const { caption, publicPreview } = parsed.data;
   const updatedAt = new Date().toISOString();
+  const changes = ["updatedAt = :now"];
+  if (caption !== undefined) changes.push("caption = :caption");
+  if (publicPreview) changes.push("publicPreview = :publicPreview");
+  const remove = publicPreview === "" ? " REMOVE publicPreview" : "";
+
+  // Check the stored audience in the same write. Omitting either field
+  // leaves it untouched, including edits from older caption-only clients.
   try {
-    await documentClient.send(new UpdateCommand({
+    const { Attributes: post } = await documentClient.send(new UpdateCommand({
       TableName: requireEnv("POSTS_TABLE_NAME"),
       Key: { PK: `POST#${postId}`, SK: "METADATA" },
-      ConditionExpression: "profileId = :owner AND #status = :ready",
-      UpdateExpression: "SET caption = :caption, updatedAt = :now ADD version :one",
-      ExpressionAttributeNames: { "#status": "status" },
+      ConditionExpression: "profileId = :owner AND #status = :ready" +
+        (publicPreview ? " AND #visibility IN (:followers, :members)" : ""),
+      UpdateExpression: "SET " + changes.join(", ") + remove + " ADD version :one",
+      ExpressionAttributeNames: { "#status": "status", ...(publicPreview && { "#visibility": "visibility" }) },
       ExpressionAttributeValues: {
-        ":owner": viewer.profileId, ":ready": "READY", ":caption": caption,
-        ":now": updatedAt, ":one": 1
-      }
+        ":owner": viewer.profileId, ":ready": "READY", ":now": updatedAt, ":one": 1,
+        ...(caption !== undefined && { ":caption": caption }),
+        ...(publicPreview && { ":publicPreview": publicPreview, ":followers": "FOLLOWERS", ":members": "MEMBERS" })
+      },
+      ReturnValues: "ALL_NEW"
     }));
+    return json(200, { post: {
+      postId, updatedAt, caption: String(post?.caption ?? caption ?? ""),
+      publicPreview: post && publicPreviewOf(post)
+    } });
   } catch (error) {
     if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+      if (publicPreview) return json(400, {
+        code: "INVALID_POST", message: "Only your published follower and member posts can have a public preview."
+      });
       return json(404, { code: "POST_NOT_FOUND", message: "Post not found." });
     }
     throw error;
   }
-  return json(200, { post: { postId, caption, updatedAt } });
 }

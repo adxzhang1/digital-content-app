@@ -12,6 +12,7 @@ import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { toPostResponse } from "../lib/posts.js";
 import { getProfileByUsername } from "../lib/profiles.js";
+import { publicPreviewOf } from "../lib/public-preview.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
@@ -90,7 +91,8 @@ export async function handler(
       code: "POST_LOCKED",
       message: "This post is restricted to its selected audience.",
       profileId,
-      visibility: visibilityOf(post)
+      visibility: visibilityOf(post),
+      publicPreview: publicPreviewOf(post)
     });
   }
 

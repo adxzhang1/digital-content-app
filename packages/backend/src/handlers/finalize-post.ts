@@ -13,6 +13,7 @@ import {
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { publishAudiences } from "../lib/post-visibility.js";
+import { publicPreviewSchema, supportsPublicPreview } from "../lib/public-preview.js";
 import { canSellMembership } from "../lib/entitlements.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { sqsClient } from "../lib/sqs.js";
@@ -45,8 +46,11 @@ const finalizePostSchema = z.object({
   postId: z.string().trim().regex(/^post_[a-f0-9-]{36}$/),
   profileId: z.string().trim().min(1).max(100),
   caption: z.string().trim().max(2200).default(""),
+  publicPreview: publicPreviewSchema.optional(),
   visibility: z.enum(publishAudiences),
   media: z.array(mediaSchema).min(1).max(10)
+}).refine(post => !post.publicPreview || supportsPublicPreview(post.visibility), {
+  message: "Only follower and member posts can have a public preview."
 });
 
 export async function handler(
@@ -72,7 +76,7 @@ export async function handler(
     });
   }
 
-  const { postId, profileId, caption, visibility, media } = parsedBody.data;
+  const { postId, profileId, caption, publicPreview, visibility, media } = parsedBody.data;
   let authenticatedUser;
 
   try {
@@ -110,6 +114,7 @@ export async function handler(
     postId,
     profileId,
     caption,
+    publicPreview,
     visibility,
     status: "PROCESSING",
     media,
@@ -128,6 +133,7 @@ export async function handler(
         "#status = :uploading AND profileId = :owner AND #media = :media AND expiresAt > :now",
       UpdateExpression:
         "SET #status = :processing, #visibility = :visibility, caption = :caption, " +
+        (publicPreview ? "publicPreview = :publicPreview, " : "") +
         "createdAt = :created, updatedAt = :created, version = :one, likeCount = :zero REMOVE expiresAt",
       ExpressionAttributeNames: {
         "#status": "status", "#visibility": "visibility", "#media": "media"
@@ -135,6 +141,7 @@ export async function handler(
       ExpressionAttributeValues: {
         ":uploading": "UPLOADING", ":owner": profileId, ":media": media,
         ":now": Math.floor(Date.now() / 1000), ":processing": "PROCESSING",
+        ...(publicPreview && { ":publicPreview": publicPreview }),
         ":visibility": visibility, ":caption": caption, ":created": createdAt, ":one": 1, ":zero": 0
       }
     }));

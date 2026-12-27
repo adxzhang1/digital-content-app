@@ -1,4 +1,5 @@
 import { visibilityOf } from "./post-visibility.js";
+import { publicPreviewOf } from "./public-preview.js";
 import { manifestQuery } from "./hls-playback.js";
 import {
   getSignedCloudFrontUrl,
@@ -157,6 +158,7 @@ export const toPostResponse = async (
   postId: String(post.postId),
   profileId: String(post.profileId),
   caption: String(post.caption ?? ""),
+  publicPreview: publicPreviewOf(post),
   locked: false,
   visibility: visibilityOf(post),
   commentCount: Number(post.commentCount ?? 0),

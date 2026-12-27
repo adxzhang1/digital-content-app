@@ -69,7 +69,7 @@ test("insights recheck base rows, preserve published order and expose only owner
       { ...other, profileId: "other", caption: "hidden" },
       { ...stale, GSI1SK: "moved", caption: "hidden" },
       {
-        ...video, caption: "Private", visibility: "MEMBERS", likeCount: 8, commentCount: 2,
+        ...video, caption: "Private", publicPreview: "A first look", visibility: "MEMBERS", likeCount: 8, commentCount: 2,
         media: [{ type: "VIDEO", previewImage: { key: "poster.webp" }, originalKey: "original.mov" }]
       }
     ] } };
@@ -81,7 +81,7 @@ test("insights recheck base rows, preserve published order and expose only owner
   const [first, second] = posts;
   assert.deepEqual({ ...first, thumbnailUrl: undefined }, {
     postId: video.postId, createdAt: video.createdAt, visibility: "MEMBERS", caption: "Private",
-    mediaType: "VIDEO", likeCount: 8, commentCount: 2, thumbnailUrl: undefined
+    publicPreview: "A first look", mediaType: "VIDEO", likeCount: 8, commentCount: 2, thumbnailUrl: undefined
   });
   assert.equal(new URL(first.thumbnailUrl).pathname, "/poster.webp");
   assert.ok(new URL(first.thumbnailUrl).searchParams.get("Signature"));
