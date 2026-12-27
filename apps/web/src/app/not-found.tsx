@@ -1,11 +1,9 @@
 import Link from "next/link";
-import { TopNav } from "./top-nav";
 import styles from "./page.module.css";
 
 export default function NotFound() {
   return (
     <main>
-      <TopNav />
       <section className={styles.library}>
         <div className={styles.intro}>
           <h1>Page not found</h1>
