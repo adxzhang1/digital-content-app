@@ -4,10 +4,10 @@ import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
 import { reportRow, type Report } from "./moderation.js";
 import type { Moderator } from "./moderator.js";
-import { openReports, reportReason } from "./reports.js";
+import { caseKey, closedReports, openReports, reportReason } from "./reports.js";
 import { readReference, reference, revision, StaleReview } from "./review-reference.js";
 
-export const closedReports = "MODERATION#CLOSED";
+export { caseKey, closedReports };
 export const token = z.string().min(1).max(4096);
 const target = z.enum(["post", "comment", "preview"]);
 const cursorData = z.object({ sk: z.string().min(1), filter: z.string() });
@@ -111,8 +111,6 @@ export async function currentReport(table: string, mod: Moderator, source: z.inf
       !independentReviewer(report, mod)) throw new StaleReview();
   return report;
 }
-
-export const caseKey = (caseId: string) => ({ PK: closedReports, SK: "REVIEW#" + caseId });
 
 function independentDecision(row: z.infer<typeof storedDecision>, mod: Moderator) {
   const source = row.action === "restore-post" ? row.sourceCaseId : row.caseId;

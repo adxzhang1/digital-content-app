@@ -95,7 +95,7 @@ export async function decide(
   if (entry.kind === "restore" && input.action === "restore-post" && post) {
     items = restoreItems(table, post, entry.row, archive);
   } else if (entry.kind === "report" && input.action !== "restore-post") {
-    items = decisionItems(table, entry.row, reviewed, input.action, archive, decidedAt, "web");
+    items = decisionItems(table, entry.row, reviewed, input.action, archive, decidedAt);
   } else {
     throw new StaleReview();
   }

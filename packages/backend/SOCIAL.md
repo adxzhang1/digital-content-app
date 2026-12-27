@@ -29,7 +29,7 @@ List requests return at most 24 items. Pass `nextCursor` back as `?cursor=…` t
 | Open report | MODERATION#OPEN | POST#postId#USER#userId |
 | Open comment report | MODERATION#OPEN | POST#postId#COMMENT#commentId#USER#userId |
 | Web decision | MODERATION#CLOSED | REVIEW#uuidv7 |
-| Operator CLI decision | MODERATION#CLOSED | CASE#caseId#uuid |
+| Historical terminal decision (retired) | MODERATION#CLOSED | CASE#caseId#uuid |
 
 Comment creation and removal update the post's `commentCount` in the same transaction. Bookmark resolution reads the metadata and current viewer entitlements before signing thumbnail URLs. No media URLs are persisted in bookmarks.
 
@@ -57,23 +57,31 @@ For a locked post, **More options → Report preview** is available when the cre
 
 An explicit post report requires access to the full post. For older clients that omit the target, the server chooses preview when one is visible and otherwise checks full access. The first open report from the same account for a post or preview keeps its original target and reason. Each comment has an independent report key.
 
-### Web reviewers
+### Reviewers
+
+Use the web workspace for **all decisions**, including dismissals. Every action checks the moderator grant, conflicts of interest, target and reviewed revision. The decision and any required notice commit together. Reviewers do not need AWS credentials or direct table access.
 
 An operator first [grants moderator access](MODERATOR-ACCESS.md) to an approved account. Sign in with a verified email and open **More → Moderation** or `/moderation/`. After a recent access change, wait up to a minute and reload to refresh the menu. The static page contains no report data.
 
 1. Filter **Open reports** by type or reason. Each page reads at most 20 reports in target key order. A filtered or ineligible page can be empty while a next page is available.
 2. Open one report. Read the current content, which may have changed since the report. Only full post reports and eligible hidden posts offer **Show media**. Media links expire in about five minutes. Use **Reload media** to request fresh links. A comment review shows only that comment. A preview review shows only the public line.
-3. Select an action, choose a reason and confirm. Dismissing a report changes no content. Each decision closes one report. Other reports stay open. A missing or inactive target allows dismissal only. Older post reports with an ambiguous target allow only preview inspection and dismissal in the web app.
-4. Check **Decisions** for the latest eligible web actions. Paste an appeal reference into **Find by case ID** to look up one decision. Expand **Case details** to match a case, post, comment or linked restoration. Consult the restricted operator log for CLI actions. Keep appeal correspondence in the [support workflow](SUPPORT.md).
+3. Select an action, choose a reason and confirm. Dismissing a report changes no content. Each decision closes one report. Other reports stay open. A missing or inactive target allows dismissal only. Older reports that do not distinguish the public preview from the full post allow only public preview inspection and dismissal. A new, explicit full-post report requires an eligible viewer.
+4. Check **Decisions** for the latest eligible web actions. Paste an appeal reference into **Find by case ID** to look up one decision. Expand **Case details** to match a case, post, comment or linked restoration. Keep correspondence in the [support workflow](SUPPORT.md). Before sharing a result, have an authorized operator [verify the recipient](VERIFY-APPEAL.md).
 
 | Action | Effect |
 | --- | --- |
 | Hide post | Withdraws the post from both indexes and blocks normal viewing. Existing signed links may work until expiry. The media remains stored. |
-| Restore post | Reopens the matching web hide for inspection before a separate decision. Restoration requires the same hidden revision, publication date and audience and an active creator. It preserves the original date and discovery eligibility. |
+| Restore post | Reopens the matching web hide for inspection before a separate decision. Restoration requires the same hidden revision, publication date and audience and an active creator. A creator deletion prevents restoration. It preserves the original date and discovery eligibility. |
 | Clear preview | Permanently removes the public line. The underlying post and audience are unchanged. |
 | Remove comment | Permanently deletes the comment, updates the count and withdraws its matching notification in one transaction. |
 
 If a review expires or the content changes, refresh and inspect it again. If a write loses its response, check **Decisions** and the current report before taking any further action. There is no automatic offline replay. Switching apps drops the open review and refreshes the list on return. An unattended review clears after 15 minutes without polling the API.
+
+### Retired terminal workflow
+
+The direct DynamoDB moderation tool has been removed. Revoke its old queue and decision permissions on any operator roles that still have them. Leave the deployed moderation service role intact. The separate access administration, support and appeal verification tools do not decide reports.
+
+The old tool stored decisions under `CASE#` keys without an Activity notice or a reversible web case. These records stay outside **Decisions**. For an older incident, escalate through private support to the authorized operator who maintains the historical case log. Verify the affected account independently before disclosing a result. Never use a historical case ID as proof of ownership or promise an automatic restoration.
 
 ### Protected API
 
@@ -89,63 +97,3 @@ The API rechecks the current private grant, verified sign-in and active profile 
 Decision records keep a private reviewer ID, target IDs, times, reason, rationale, reviewed state, per-case conflict markers and any linked case IDs. The browser receives neither reporter nor reviewer IDs. No decision copies captions, comments, media URLs or grant keys. Limit access to the database, set a retention policy and avoid logs of credentials, request bodies or media. Revocation prevents further authorized requests. It cannot recall material already viewed or signed.
 
 Run `npm test`, `npm run test:e2e -- e2e/moderation.spec.ts`, the [DynamoDB Local transaction check](scripts/moderation-local.md) and the [iPhone Safari moderator fixture](../../e2e/ios/README.md#moderator-fixture) before a release. These checks use synthetic data.
-
-### Operator CLI
-
-Assign a reviewer before launch. The operator CLI uses the AWS SDK's normal credential provider chain. Run from the repository root in a private terminal after signing in to the appropriate AWS profile. Set `POSTS_TABLE_NAME` to the **physical name** of the stack's PostsTable. Check the target account, region and table before reviewing reports.
-
-```sh
-export AWS_PROFILE=orbit-reviewer
-export AWS_REGION=us-west-2
-export POSTS_TABLE_NAME=replace-with-the-actual-table-name
-node --import tsx packages/backend/src/ops/moderate.ts
-```
-
-The default `list` operation reads up to 20 open reports in key order. Type `n` when prompted to load the next page. Press Enter to stop. The list shows the post ID, optional comment ID, report time and reason. Each comment and its parent post have separate reports. Reports about a preview and its post share a single target. Repeated reports from a viewer preserve the first reason for that target while its report is open. Open and closed records contain no copies of previews, captions or comments.
-
-### Decide one report
-
-Investigate the reported content with authorized review tools and record the reviewer and rationale in a restricted case log. For a full or legacy post report the CLI displays the current public preview and caption separately. For an explicit preview report the CLI reads only the public line and allows dismissal. A decision checks the post revision and exact preview value or its absence. A comment report displays only the selected comment text. The CLI does not retrieve media, grant membership, sign URLs, or reveal reporter IDs. Avoid recording terminal sessions. Both input and output must be interactive.
-
-Run **one** of these commands depending on the outcome.
-
-```sh
-node --import tsx packages/backend/src/ops/moderate.ts resolve
-node --import tsx packages/backend/src/ops/moderate.ts hide-post
-node --import tsx packages/backend/src/ops/moderate.ts remove-comment
-```
-
-1. Select the report by number from the current page. Review the target ID, post status, reason and selected text.
-2. Enter a non-sensitive internal case ID of up to 64 letters, digits, underscores or hyphens.
-3. Enter the full confirmation shown in the terminal. Press Enter without confirming to cancel.
-
-`resolve` closes just this report without changing the post. `hide-post` changes a published post to `HIDDEN` and removes it from both profile and discovery indexes. Other open reports remain in the inbox. No files are deleted. Existing signed media URLs may continue to work until expiry. Urgent media revocation and any later restoration require separate operations review.
-
-`remove-comment` permanently deletes only the reviewed comment on a published post. The transaction checks the exact text and author, decrements the post counter once and withdraws any matching notification. It leaves the post published and the retry receipt in place. The confirmation must include the comment ID. For a comment that has already been removed, use `resolve`. A comment report never authorizes hiding the parent post.
-
-A single DynamoDB transaction checks the selected report and reviewed post revision, removes that report, records a decision under `MODERATION#CLOSED`, and applies the optional hide. If the record changes or another reviewer acts first, refresh the inbox and reassess. After an ambiguous network failure, check the case log and current report state before retrying. Closed decisions keep the case reference, post ID, timestamps, reason, decision and reviewed state. Set the retention policy for those records before public operation.
-
-### Operator permissions
-
-Restrict the role's resource to the exact PostsTable ARN in the intended account and region. No web API, S3, signing key or billing permissions are needed. Use separate read-only and decision roles where appropriate.
-
-| Use | DynamoDB permission | Intended partition |
-| --- | --- | --- |
-| List | `Query` | `MODERATION#OPEN` |
-| Inspect | `GetItem` | `POST#*` |
-| Decide | `DeleteItem` | `MODERATION#OPEN` |
-| Decide | `PutItem` | `MODERATION#CLOSED` |
-| Resolve | `ConditionCheckItem` | `POST#*` |
-| Hide | `UpdateItem` | `POST#*` |
-| Remove comment | `UpdateItem` | `POST#*` for the counter |
-| Remove comment | `DeleteItem` | `POST#*` for the comment and `PROFILE#*` for its activity |
-
-Use the [DynamoDB transaction IAM guidance](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) to require `dynamodb:EnclosingOperation = TransactWriteItems` on `PutItem`, `UpdateItem` and `DeleteItem`. Omit that condition on [`ConditionCheckItem`](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html), where it can block legitimate checks. Restrict each permission to its intended partition and disallow returning item contents from writes and checks. Review the actual policy before use. CLI prompts apply only to this workflow. The role's grants also determine which direct AWS operations an operator can perform.
-
-### Local tests
-
-```sh
-node --import tsx --test packages/backend/src/ops/moderation.test.ts
-```
-
-Tests use an in-process mock of the document client. They require no credentials and make no AWS requests.

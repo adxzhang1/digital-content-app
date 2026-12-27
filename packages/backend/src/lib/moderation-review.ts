@@ -2,7 +2,7 @@ import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
-import { readTarget, webTarget, type Reviewed } from "./moderation.js";
+import { readTarget, type Reviewed } from "./moderation.js";
 import { reviewAssets, signReviewMedia } from "./moderation-media.js";
 import {
   action, caseKey, currentReport, eligibleDecisions, hiddenCase, selection, subject, token
@@ -54,7 +54,7 @@ export async function loadReview(
     ? { kind: "restore" as const, row: await hiddenCase(table, mod, selected.caseId) }
     : { kind: "report" as const, row: await currentReport(table, mod, selected) };
   const row = entry.row;
-  const reviewed = await readTarget(documentClient, table, webTarget(row), withMedia);
+  const reviewed = await readTarget(documentClient, table, row, withMedia);
   const { post, comment } = reviewed;
   if (comment?.profileId === mod.user.profileId) throw new StaleReview();
   const details = entry.kind === "report" ? subject(entry.row) : {
@@ -62,8 +62,9 @@ export async function loadReview(
     reason: entry.row.reason, reportedAt: entry.row.reportedAt
   };
   const profiles = requireEnv("PROFILES_TABLE_NAME");
+  const previewOnly = !row.commentId && row.target !== "post";
   const visibleState = post?.status === (entry.kind === "restore" ? "HIDDEN" : "READY") &&
-    (row.target !== "preview" || Boolean(publicPreviewOf(post)));
+    (!previewOnly || Boolean(publicPreviewOf(post)));
   const creator = visibleState && (!row.commentId || comment)
     ? await getProfileById(profiles, row.profileId) : undefined;
   const author = creator && comment && comment.profileId !== row.profileId
@@ -110,7 +111,7 @@ export async function inspect(
     ...(available && post && !entry.row.commentId && {
       visibility: visibilityOf(post), publicPreview: publicPreviewOf(post),
       // A legacy report does not prove that the reporter could see the
-      // content behind a paywall. Leave those to the restricted CLI.
+      // content behind a paywall.
       ...(target === "post" && { caption: post.caption }),
       ...(withMedia && { media: await signReviewMedia(post) })
     }),

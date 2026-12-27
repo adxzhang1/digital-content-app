@@ -4,7 +4,7 @@ import {
 import { z } from "zod";
 import { activityIdPattern, inboxKey } from "./activity.js";
 import { publicPreviewOf } from "./public-preview.js";
-import { openReports, reportKey, reportReason } from "./reports.js";
+import { caseKey, openReports, reportKey, reportReason } from "./reports.js";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const targetRow = z.object({
@@ -45,22 +45,10 @@ export type Reviewed = { post?: Post; comment?: Comment };
 export type Decision = "resolve" | "hide-post" | "remove-comment" | "clear-preview";
 type Items = NonNullable<TransactWriteCommandInput["TransactItems"]>;
 
-// Legacy post reports may refer only to the preview. Web reviewers must
-// neither read the restricted caption nor test its value in a transaction.
-export function webTarget(row: ReviewTarget): ReviewTarget {
-  return row.target || row.commentId ? row : { ...row, target: "preview" };
-}
-
 function checkOwner(report: ReviewTarget, post: Post) {
   if (post.postId !== report.postId || post.profileId !== report.profileId) {
     throw new Error("Unexpected post owner");
   }
-}
-
-export async function readReview(
-  db: DynamoDBDocumentClient, table: string, report: Report, includeMedia = false
-): Promise<Reviewed> {
-  return readTarget(db, table, reportRow.parse(report), includeMedia);
 }
 
 export async function readTarget(
@@ -68,7 +56,9 @@ export async function readTarget(
 ): Promise<Reviewed> {
   const report = reviewTarget.parse(target);
   const PK = "POST#" + report.postId;
-  const previewOnly = report.target === "preview";
+  // Only an explicit full-post report or a reversible hide authorizes
+  // inspection of restricted content. Older reports may refer to a preview.
+  const previewOnly = report.target !== "post";
   const media = report.target === "post" && includeMedia;
   // Constrain the read and parse only the same fields. A report about the
   // public preview never authorizes reading a restricted caption or media.
@@ -122,7 +112,7 @@ export function postGuard(TableName: string, report: ReviewTarget, post: Post | 
     names["#visibility"] = "visibility";
     match("#visibility", ":visibility", post.visibility);
     match("publicPreview", ":preview", post.publicPreview);
-    if (report.target !== "preview") {
+    if (report.target === "post") {
       match("caption", ":caption", post.caption);
       if (post.media !== undefined) {
         names["#media"] = "media";
@@ -184,7 +174,7 @@ function postAction(
       ExpressionAttributeValues: { ...guard.ExpressionAttributeValues, ":one": 1, ":delta": -1 }
     } };
   }
-  const hide = operation === "hide-post" && !report.commentId && report.target !== "preview";
+  const hide = operation === "hide-post" && report.target === "post";
   const clear = operation === "clear-preview" && report.target === "preview" && publicPreviewOf(post);
   if (!hide && !clear) throw new Error("Decision does not match the selected report");
   return { Update: {
@@ -203,13 +193,12 @@ function postAction(
 // under the same key can have a different target, reason or creation time.
 export function decisionItems(
   TableName: string, report: Report, { post, comment }: Reviewed,
-  operation: Decision, archive: Record<string, unknown>, now: string,
-  scope: "operator" | "web" = "operator"
+  operation: Decision, archive: Record<string, unknown>, now: string
 ): Items {
   reportRow.parse(report);
-  const ambiguous = scope === "web" && !report.target && !report.commentId;
-  if (ambiguous && operation !== "resolve") throw new Error("Ambiguous report target");
-  if (archive.PK !== "MODERATION#CLOSED" || typeof archive.SK !== "string" || !archive.SK) {
+  if (!report.target && !report.commentId && operation !== "resolve") throw new Error("Ambiguous report target");
+  const key = caseKey(z.uuidv7().parse(archive.caseId));
+  if (archive.PK !== key.PK || archive.SK !== key.SK) {
     throw new Error("Invalid moderation archive");
   }
   return [
@@ -230,8 +219,7 @@ export function decisionItems(
       }
     } },
     { Put: { TableName, Item: archive, ConditionExpression: "attribute_not_exists(PK)" } },
-    ambiguous ? { ConditionCheck: postGuard(TableName, webTarget(report), post) }
-      : postAction(TableName, report, post, operation, now),
+    postAction(TableName, report, post, operation, now),
     ...commentActions(TableName, report, comment, operation === "remove-comment")
   ];
 }

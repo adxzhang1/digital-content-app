@@ -182,6 +182,21 @@ test("ambiguous old reports never read or compare a restricted caption in the we
   assert.doesNotMatch(JSON.stringify(items), /caption|restricted text|processedKey/i);
 });
 
+test("an ambiguous report without a public preview cannot identify the author or request media", async t => {
+  const db = fixture(t);
+  db.post.publicPreview = "";
+  const review = await db.review();
+  assert.equal(review.status, "MISSING");
+  assert.deepEqual(review.actions, ["resolve"]);
+  assert.equal(review.canShowMedia, false);
+  assert.equal(review.author, undefined);
+  assert.equal(review.visibility, undefined);
+  await assert.rejects(inspect(table, db.mod, {
+    reportToken: await db.reportToken(), includeMedia: true
+  }), StaleReview);
+  assert.equal(db.reads.some(read => read.input.TableName === "profiles"), false);
+});
+
 test("replacing a reviewed asset invalidates the media review even at an unchanged version", async t => {
   const db = fixture(t, "post");
   const source = await readReference(db.mod, "report", await db.reportToken(), selection);
