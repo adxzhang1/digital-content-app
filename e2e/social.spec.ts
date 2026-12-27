@@ -166,3 +166,60 @@ test("a phone skips follow-state reads for the hidden recommendation list", asyn
   await expect(page.getByRole("heading", { name: "Suggested creators" })).toBeVisible();
   await expect.poll(() => reads.size).toBe(5);
 });
+
+test("the composer tracks the visible area above a mobile keyboard", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await page.goto("/?post=orbit-1");
+  await page.getByRole("button", { name: "Private notes" }).tap();
+  const input = page.getByRole("textbox", { name: "Add a note" });
+  await input.fill("Unsent draft");
+  const save = page.getByRole("button", { name: "Save note" });
+  // Chrome's mobile emulation has no software keyboard. Replay the viewport
+  // events observed in Safari, including a second pan after initial focus.
+  for (const [top, height] of [[0, 400], [132, 397], [45, 68]]) {
+    await page.evaluate(({ top, height }) => {
+      const viewport = window.visualViewport!;
+      Object.defineProperties(viewport, {
+        offsetTop: { configurable: true, value: top },
+        height: { configurable: true, value: height },
+      });
+      viewport.dispatchEvent(new Event("resize"));
+      viewport.dispatchEvent(new Event("scroll"));
+    }, { top, height });
+    for (const element of [input, save]) {
+      const box = await element.boundingBox();
+      expect(box!.y).toBeGreaterThanOrEqual(top);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(top + height);
+    }
+  }
+  await save.tap();
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Reflect.deleteProperty(viewport, "offsetTop");
+    Reflect.deleteProperty(viewport, "height");
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await expect(page.getByText("Unsent draft")).toBeVisible();
+});
+
+test("when the keyboard takes the entire screen, dismiss it and keep the draft", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await page.setViewportSize({ width: 874, height: 293 });
+  await page.goto("/?post=orbit-1");
+  await page.getByRole("button", { name: "Private notes" }).tap();
+  const input = page.getByRole("textbox", { name: "Add a note" });
+  await input.fill("Still editing");
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, "height", { configurable: true, value: 10 });
+    viewport.dispatchEvent(new Event("resize"));
+    Reflect.deleteProperty(viewport, "height");
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  await expect(input).not.toBeFocused();
+  await expect(input).toHaveValue("Still editing");
+  await expect(page.getByText("Rotate to portrait for more typing space.")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Rotate to portrait for more typing space.")).toHaveCount(0);
+  await expect(input).toHaveValue("Still editing");
+});

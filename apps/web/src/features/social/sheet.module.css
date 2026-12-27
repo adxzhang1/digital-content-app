@@ -214,3 +214,21 @@
   .comments .empty svg { display: none; }
   .composer { margin-bottom: 8px; }
 }
+
+.sheet[data-keyboard]:has(.composer) {
+  position: fixed;
+  inset: var(--visible-top) 0 auto;
+  height: var(--visible-height);
+  max-height: var(--visible-height);
+  margin-block: 0;
+  border-radius: 14px;
+}
+.sheet[data-keyboard] > section {
+  height: 100%;
+  padding-bottom: 0;
+}
+.sheet[data-keyboard] .comments { flex: 1; min-height: 0; }
+.sheet[data-keyboard] .composer { flex-shrink: 0; margin-bottom: 24px; }
+.sheet[data-keyboard="compact"] > section:has(.composer) { justify-content: center; }
+.sheet[data-keyboard="compact"] > section:has(.composer) > :not(.composer) { display: none; }
+.sheet[data-keyboard="compact"] .composer { margin: 0 8px; padding-block: 0; }
