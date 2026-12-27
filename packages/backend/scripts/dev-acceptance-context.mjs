@@ -21,7 +21,7 @@ export function check(ok, message) {
   if (!ok) throw new CheckFailed(message);
 }
 
-function deployment(region) {
+function deployment(region, withWeb) {
   const aws = (...args) => JSON.parse(execFileSync("aws", [
     ...args, "--region", region, "--output", "json", "--no-cli-pager"
   ], { stdio: ["ignore", "pipe", "pipe"], timeout: 30000, maxBuffer: 4 * 1024 * 1024 }));
@@ -46,19 +46,27 @@ function deployment(region) {
   const domain = aws("cloudfront", "get-distribution", "--id", distribution).Distribution.DomainName;
   check(media === "https://" + domain && /^https:\/\/d[a-z0-9]+\.cloudfront\.net$/.test(media),
     "Dev media output mismatch.");
+  const web = output("WebUrl");
+  if (withWeb) {
+    const webId = resource("AWS::CloudFront::Distribution", "WebDistribution");
+    const site = aws("cloudfront", "get-distribution", "--id", webId).Distribution;
+    check(site.Status === "Deployed" && site.DistributionConfig.Enabled &&
+      webId === output("WebDistributionId") && web === "https://" + site.DomainName &&
+      /^https:\/\/d[a-z0-9]+\.cloudfront\.net$/.test(web) && web !== media, "Dev web output mismatch.");
+  }
   function table(name) {
     const physical = resource("AWS::DynamoDB::Table", name + "Table");
     check(physical.startsWith(stackName + "-" + name + "Table"), "Unexpected dev table name.");
     return `arn:aws:dynamodb:${region}:${account}:table/${physical}`;
   }
   return {
-    api, media, region, bucket: resource("AWS::S3::Bucket", "MediaBucket"),
+    api, media, region, web, bucket: resource("AWS::S3::Bucket", "MediaBucket"),
     users: table("Users"), profiles: table("Profiles"), posts: table("Posts"),
     subscriptions: table("Subscriptions"), support: table("Support")
   };
 }
 
-export function createContext() {
+export function createContext(withWeb = false) {
   const { AWS_REGION: region, NEXT_PUBLIC_FIREBASE_API_KEY: key,
     GOOGLE_APPLICATION_CREDENTIALS: file, NEXT_PUBLIC_FIREBASE_PROJECT_ID: webProject } = process.env;
   check(file && key && region && /^[a-z]{2}-[a-z]+-\d+$/.test(region) && webProject === project &&
@@ -68,12 +76,12 @@ export function createContext() {
   const service = JSON.parse(readFileSync(file, "utf8"));
   check(service.project_id === project && service.client_email.endsWith("@" + project + ".iam.gserviceaccount.com"),
     "Expected the dev Firebase Admin identity.");
-  const stack = deployment(region);
+  const stack = deployment(region, withWeb);
   const db = DynamoDBDocumentClient.from(new DynamoDBClient({ region, ignoreConfiguredEndpointUrls: true }));
   const app = initializeApp({ credential: cert(service), projectId: project });
   const auth = getAuth(app);
   const run = {
-    requestId: randomUUID(), helpRequestId: randomUUID(),
+    requestId: randomUUID(), helpRequestId: randomUUID(), preview: "A disposable studio preview",
     title: "QA " + randomBytes(8).toString("hex"), people: [], days: new Set()
   };
 
@@ -97,6 +105,12 @@ export function createContext() {
     const password = randomBytes(30).toString("base64url") + "1!Az";
     const { uid } = await auth.createUser({ email, password, emailVerified: verified });
     const person = { uid, username, email };
+    if (withWeb && !verified) {
+      person.checkWeb = async (path, photoKey) => {
+        const { checkHostedViewer } = await import("./dev-hosted-viewer.mjs");
+        await checkHostedViewer(stack, { email, password }, path, run.title, run.preview, photoKey);
+      };
+    }
     run.people.push(person);
     console.log("Created disposable dev account", username);
     async function signIn() {

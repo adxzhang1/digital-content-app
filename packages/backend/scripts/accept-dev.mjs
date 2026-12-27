@@ -39,7 +39,7 @@ async function photo({ api, run, stack }, creator, viewer) {
   form.append("file", new Blob([bytes], { type: "image/webp" }), "fixture.webp");
   check((await fetch(target, { ...network(), method: "POST", body: form })).ok, "Dev S3 upload failed.");
   await api(creator, "/posts", "POST", {
-    postId, profileId, media: [item], visibility: "FOLLOWERS", caption: run.title
+    postId, profileId, media: [item], visibility: "FOLLOWERS", caption: run.title, publicPreview: run.preview
   }, 201);
   await eventually(async () => {
     const { post } = await api(creator, "/posts/" + postId);
@@ -87,7 +87,8 @@ async function exercise(context) {
   const { postId } = run;
   for (const [person, route] of [[null, "/public" + path], [viewer, path]]) {
     const denied = await api(person, route, "GET", undefined, 403);
-    check(denied.code === "POST_LOCKED" && !denied.post, "Locked media leaked.");
+    check(denied.code === "POST_LOCKED" && !denied.post && denied.publicPreview === run.preview &&
+      !denied.caption && !denied.media, "Locked post did not separate public and private content.");
   }
   await api(viewer, "/posts/" + postId, "GET", undefined, 404);
   console.log("Passed verification, photo upload, processing and private post gates.");
@@ -108,7 +109,8 @@ async function exercise(context) {
   await api(viewer, orbitPath + "?revision=" + encodeURIComponent(orbit.revision), "DELETE", undefined, 409);
   const onlyPost = async route => (await api(viewer, route)).posts.find(item => item.postId === postId);
   const locked = await eventually(() => onlyPost(orbitFeed));
-  check(locked.locked && !locked.media.length && !locked.caption, "An orbit granted unauthorized access.");
+  check(locked.locked && !locked.media.length && !locked.caption && locked.publicPreview === run.preview,
+    "Incorrect locked orbit preview or access.");
 
   const follow = "/subscriptions/profile/" + creator.profileId;
   await api(viewer, follow, "PUT");
@@ -126,6 +128,7 @@ async function exercise(context) {
   await unsigned.body?.cancel();
   check(unsigned.status === 403, "Unsigned media request succeeded.");
   console.log("Passed private orbits, edit conflicts, following and signed CloudFront delivery.");
+  await viewer.checkWeb?.(path, signed.pathname);
 
   const saved = "/posts/" + postId + "/saved";
   const comments = "/posts/" + postId + "/comments";
@@ -162,7 +165,9 @@ async function exercise(context) {
   check(read.length === 3 && read.every(item => item.read), "Activity watermark failed.");
   await api(viewer, path, "PATCH", { caption: "Rejected" }, 403);
   await api(creator, path, "PATCH", { caption: "Updated test photo" });
-  check((await api(viewer, path)).post.caption === "Updated test photo", "Owner edit failed.");
+  const updated = (await api(viewer, path)).post;
+  check(updated.caption === "Updated test photo" && updated.publicPreview === run.preview, "Owner edit failed.");
+  await api(creator, path, "PATCH", { publicPreview: "" });
   console.log("Passed likes, comment and report retries, private saves, insights, activity and creator permissions.");
 
   await api(creator, comments + "/" + encodeURIComponent(run.commentId), "DELETE");
@@ -171,7 +176,8 @@ async function exercise(context) {
   await api(viewer, follow, "DELETE");
   check(!(await inbox(creator)).length && (await onlyPost(orbitFeed))?.locked,
     "Withdrawn activity or access persisted.");
-  await api(viewer, path, "GET", undefined, 403);
+  const revoked = await api(viewer, path, "GET", undefined, 403);
+  check(!revoked.publicPreview && !revoked.post && !revoked.caption, "Revocation kept the removed preview.");
   await api(viewer, orbitPath + "?revision=" + encodeURIComponent(changed.revision), "DELETE");
   check(!(await api(viewer, "/me/orbits")).orbits.length && !(await api(viewer, orbitFeed)).posts.length,
     "Deleted orbit persisted.");
@@ -182,9 +188,11 @@ async function exercise(context) {
 }
 
 async function main() {
-  check(process.argv.length === 3 && process.argv[2] === "--run-dev",
+  const withWeb = process.argv.length === 4 && process.argv[3] === "--check-web";
+  check((process.argv.length === 3 || withWeb) && process.argv[2] === "--run-dev",
     "No action taken. Pass --run-dev to explicitly test the configured dev stack.");
-  const context = createContext();
+  check(!withWeb || (!process.env.PWDEBUG && !process.env.DEBUG), "Turn off debugging for private browser checks.");
+  const context = createContext(withWeb);
   try {
     await exercise(context);
   } finally {

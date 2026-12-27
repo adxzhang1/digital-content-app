@@ -18,6 +18,10 @@ node --env-file=apps/web/.env.local packages/backend/scripts/accept-dev.mjs --ru
 
 Without the exact `--run-dev` argument the script exits before contacting a service. It checks the stable dev stack, physical API ID, exact API and media outputs, media distribution, stack-owned resources and Firebase project. Redirects are rejected. It never prints credentials, signed URLs or raw response bodies.
 
+After publishing the corresponding web build, append `--check-web` to the command to include a clean Chrome session at phone size. This requires installed Chrome with the Playwright dependency and permission to read the dev web distribution. Turn off debug logging. The checker verifies the stack's web distribution and URL first. Only the generated viewer credentials are used. It permits reads on the three dev origins and the necessary Firebase sign-in requests. There are no screenshots, stored browser profiles or traces.
+
+The browser checks the locked permalink, creator-supplied public preview, sign-in return to that exact post, private caption, decoded CloudFront photo, withdrawn Help thread, sign-out and guest lock again. The API check separately verifies that editing only the caption preserves the public preview and that explicitly clearing it removes it from subsequent denials.
+
 ## Coverage and cleanup
 
 The check creates two random `orbit-qa-` identities with reserved `@example.invalid` addresses. Firebase Admin sets the verification flags directly. It sends no email, calls no billing endpoints and submits no video.

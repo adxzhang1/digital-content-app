@@ -39,7 +39,9 @@ npm run test:e2e
 npm run test:export
 ```
 
-The two browser runs exercise the same Playwright scenarios against Next development mode and the static release respectively. Both use installed Chrome, with test fixtures for account, billing and media flows. The infrastructure suite synthesizes a template, then checks configuration, routing and deployment safeguards. See the [web guide](apps/web/README.md) for previews and mobile checks. The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises the deployed API with two temporary accounts and one small photo. It incurs normal service charges.
+The two browser runs exercise the same Playwright scenarios against Next development mode and the static release respectively. Both use installed Chrome with local fixtures for accounts, billing and media. Unhandled remote HTTP requests are blocked. The infrastructure suite synthesizes a template, then checks configuration, routing and deployment safeguards. See the [web guide](apps/web/README.md) for previews and mobile checks.
+
+The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises AWS and Firebase with two temporary accounts and one small photo. Append `--check-web` after `--run-dev` to include hosted Chrome sign-in, preview, private photo delivery, Help and sign-out. These checks incur normal service charges.
 
 ## Architecture and operations
 
