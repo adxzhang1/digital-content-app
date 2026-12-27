@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Check, ChevronRight, FileText, Image, Inbox, MessageSquare, Search, X } from "lucide-react";
 import { useState } from "react";
+import { KeyboardGuide } from "@/app/keyboard-guide";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
 import type { Decision, Decisions, Reason, Report, ReportFilter, Reports, ReviewSource, Target } from "./types";
 import styles from "./moderation.module.css";
@@ -47,6 +48,7 @@ export function CaseFinder({ caseId, find }: { caseId?: string; find: (id?: stri
         }
         find(id);
       }}>
+      <KeyboardGuide inline />
       <div className={styles.filters}>
         <input aria-label="Case ID" placeholder="Find by case ID" value={value} spellCheck={false}
           autoCapitalize="off" aria-invalid={invalid} maxLength={64} onChange={event => {

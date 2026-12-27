@@ -5,6 +5,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { KeyboardGuide } from "@/app/keyboard-guide";
 import { useAuth } from "@/features/auth/auth-provider";
 import type { Profile } from "@/features/profile/profile-data";
 import { ProfileSubscriptionButton } from "./profile-subscription-button";
@@ -80,6 +81,7 @@ export function SubscriptionList() {
   );
   return (
     <section className={styles.list} aria-label="Following">
+      <KeyboardGuide inline />
       <div className={styles.heading}>
         <h2>Following</h2>
         {(following.length > 0 || query.hasNextPage) && (

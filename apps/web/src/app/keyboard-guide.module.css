@@ -12,6 +12,11 @@
   box-shadow: 0 2px 8px #241d321c;
 }
 dialog .hint:not([hidden]) { top: 0; }
+.hint[data-inline=true]:not([hidden]) {
+  position: static;
+  scroll-margin-top: calc(var(--masthead) + 8px);
+  margin-bottom: 12px;
+}
 .scrollRoom { padding-block: var(--typing-insets); }
 body:has(.hideNavigation) > header { visibility: hidden; }
 dialog[open].alignTop { inset-block: var(--typing-top) auto; margin-block: 0; }

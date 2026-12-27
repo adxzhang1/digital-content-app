@@ -190,6 +190,7 @@
 }
 .filters label:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .filters input {
+  font-size: 1rem;
   min-width: 0;
   flex: 1;
   min-height: 40px;
@@ -445,7 +446,7 @@
   .avatar { height: 68px; width: 68px; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters label { grid-column: 1 / -1; }
-  .filters input, .filters select { font-size: 1rem; }
+  .filters select { font-size: 1rem; }
   .engagement { display: grid; gap: 6px; }
   .engagement span { min-width: 33px; }
   .thumb { width: 52px; height: 66px; border-width: 3px; }

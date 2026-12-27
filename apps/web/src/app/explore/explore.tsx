@@ -133,7 +133,7 @@ function Directory({ initial, focus, topic, people }: {
 
   return (
     <main className={styles.page}>
-      <KeyboardGuide />
+      <KeyboardGuide inline />
       <header className={styles.heading}>
         <h1>Explore<svg className={styles.burst} viewBox="0 0 48 48" aria-hidden>
           {[0, 30, 60, 90, 120, 150].map(angle => (

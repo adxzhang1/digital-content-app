@@ -8,9 +8,17 @@ const keyboardSettleMs = 350;
 
 // Place inside the form or group of text fields it protects. Safari can
 // leave a much smaller visual viewport inside the layout viewport.
-export function KeyboardGuide() {
+export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
   const hint = useRef<HTMLParagraphElement>(null);
   const [needsPortrait, setNeedsPortrait] = useState(false);
+
+  useEffect(() => {
+    if (inline && needsPortrait) {
+      // The keyboard may have scrolled the search row under the masthead.
+      // Keep the hint in normal flow so it can't obscure the field itself.
+      hint.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [inline, needsPortrait]);
 
   useEffect(() => {
     const region = hint.current?.parentElement;
@@ -37,7 +45,7 @@ export function KeyboardGuide() {
       if (!viewport || document.hidden || !document.hasFocus() || !landscape.matches) return;
       const field = document.activeElement;
       if (!region?.contains(field) || !(field instanceof HTMLTextAreaElement ||
-          (field instanceof HTMLInputElement && ["text", "email", "password"].includes(field.type)))) return;
+          (field instanceof HTMLInputElement && ["text", "search", "email", "password"].includes(field.type)))) return;
       if (viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
         resetField();
         return;
@@ -121,7 +129,7 @@ export function KeyboardGuide() {
   }, []);
 
   return (
-    <p ref={hint} role="status" className={styles.hint} hidden={!needsPortrait}>
+    <p ref={hint} role="status" className={styles.hint} data-inline={inline} hidden={!needsPortrait}>
       Rotate to portrait for more typing space. Your text is still here.
     </p>
   );

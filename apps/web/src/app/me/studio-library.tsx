@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import Image from "next/image";
 import { Film, Heart, Images, MessageCircle, Pencil, Search, UploadCloud } from "lucide-react";
+import { KeyboardGuide } from "@/app/keyboard-guide";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";
@@ -42,6 +43,7 @@ export function StudioLibrary({ username, onCreate }: Props) {
 
   return (
     <section aria-label="Published posts" className={styles.library}>
+      <KeyboardGuide inline />
       <div className={styles.filters}>
         <label>
           <Search size={17} />
