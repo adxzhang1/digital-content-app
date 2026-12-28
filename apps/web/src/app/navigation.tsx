@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -32,7 +32,31 @@ export function Logo() {
   );
 }
 
-function SignIn({ label, close }: { label: string; close?: () => void }) {
+type MenuVisit = (href: string) => void;
+
+// Next can keep a small scroll offset when the new page's top is technically
+// visible behind our fixed header. Wait for the actual URL change so the
+// browser can remember the original page's position for Back.
+function MenuArrival({ targetRef }: { targetRef: RefObject<string | null> }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  useEffect(() => {
+    // A history traversal can interrupt an in-flight navigation.
+    const cancel = () => { targetRef.current = null; };
+    window.addEventListener("popstate", cancel);
+    return () => window.removeEventListener("popstate", cancel);
+  }, [targetRef]);
+  useLayoutEffect(() => {
+    const url = targetRef.current;
+    targetRef.current = null;
+    if (url === window.location.href && !window.location.hash) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [pathname, params, targetRef]);
+  return null;
+}
+
+function SignIn({ label, visit }: { label: string; visit?: MenuVisit }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const { session } = useAuth();
@@ -40,48 +64,51 @@ function SignIn({ label, close }: { label: string; close?: () => void }) {
   // path once Firebase has initialized in the browser.
   const current = session.status === "checking_firebase" ? "/" :
     pathname.startsWith("/profiles/") ? window.location.pathname : pathname;
+  const href = navigationSignInLink(current, params.toString());
   return (
-    <Link aria-label={label} className={close ? undefined : styles.signin} onClick={close}
-      href={navigationSignInLink(current, params.toString())}>
-      {close && <LogIn size={20} aria-hidden />} {label}
+    <Link aria-label={label} className={visit ? undefined : styles.signin}
+      href={href} onNavigate={() => visit?.(href)}>
+      {visit && <LogIn size={20} aria-hidden />} {label}
     </Link>
   );
 }
 
-function More({ close }: { close: () => void }) {
+function More({ close, visit }: { close: () => void; visit: MenuVisit }) {
   const { account, firebaseUser, session } = useAuth();
   const router = useRouter();
   const [error, setError] = useState(false);
   const [managing, manage] = useState(false);
+  // Next leaves modified clicks to the browser. Keep this tab's menu intact.
+  const link = (href: string) => ({ href, onNavigate: () => visit(href) });
   if (managing) return (
-    <Modal onClose={close} title="Muted creators">
+    <Modal onClose={close} title="Muted creators" dismissOnBackdrop>
       <MutedCreators back={() => manage(false)} />
     </Modal>
   );
   return (
-    <Modal onClose={close} title="More on Orbit">
+    <Modal onClose={close} title="More on Orbit" dismissOnBackdrop>
       <div className={styles.more}>
-        <Link onClick={close} href="/activity/"><Bell size={20}/> Activity</Link>
-        <Link onClick={close} href="/orbits/"><Orbit size={20}/> My orbits</Link>
-        <Link onClick={close} href="/me/"><LayoutDashboard size={20} /> Creator Studio</Link>
+        <Link {...link("/activity/")}><Bell size={20}/> Activity</Link>
+        <Link {...link("/orbits/")}><Orbit size={20}/> My orbits</Link>
+        <Link {...link("/me/")}><LayoutDashboard size={20} /> Creator Studio</Link>
         {account?.canModerate && (
-          <Link onClick={close} href="/moderation/" prefetch={false}><ShieldCheck size={20} /> Moderation</Link>
+          <Link {...link("/moderation/")} prefetch={false}><ShieldCheck size={20} /> Moderation</Link>
         )}
-        <Link onClick={close} href="/me/subscriptions/"><Crown size={20} /> Following &amp; memberships</Link>
+        <Link {...link("/me/subscriptions/")}><Crown size={20} /> Following &amp; memberships</Link>
         {account && <a href={`/profiles/${account.username}/`}><CircleUserRound size={20} /> My public profile</a>}
         <button type="button" onClick={() => manage(true)}><VolumeX size={20} /> Muted creators</button>
-        <Link onClick={close} href="/help/"><CircleHelp size={20} /> Help &amp; support</Link>
-        <Link onClick={close} href="/about/"><Info size={20} /> About Orbit &amp; community guidelines</Link>
+        <Link {...link("/help/")}><CircleHelp size={20} /> Help &amp; support</Link>
+        <Link {...link("/about/")}><Info size={20} /> About Orbit &amp; community guidelines</Link>
         {(!firebaseUser || session.status === "needs_onboarding") && (
           <Suspense>
-            <SignIn label={firebaseUser ? "Finish setup" : "Sign in"} close={close} />
+            <SignIn label={firebaseUser ? "Finish setup" : "Sign in"} visit={visit} />
           </Suspense>
         )}
         {firebaseUser && (
           <button type="button" onClick={async () => {
             try {
               await signOutCurrentUser();
-              router.push("/"); close();
+              visit("/"); router.push("/");
             } catch {
               setError(true);
             }
@@ -110,6 +137,12 @@ export function Navigation() {
   const pathname = usePathname();
   const { session, account } = useAuth();
   const [open, setOpen] = useState(false);
+  const targetRef = useRef<string | null>(null);
+  const visit = (href: string) => {
+    const url = new URL(href, window.location.href);
+    targetRef.current = url.hash || url.href === window.location.href ? null : url.href;
+    setOpen(false);
+  };
   const signIn = session.status === "needs_onboarding" ? "Finish setup" : "Sign in";
   useEffect(() => {
     if (!navigator.maxTouchPoints) return;
@@ -166,7 +199,8 @@ export function Navigation() {
           </div>
         </div>
       </header>
-      {open && <More close={() => setOpen(false)} />}
+      <Suspense><MenuArrival targetRef={targetRef} /></Suspense>
+      {open && <More close={() => setOpen(false)} visit={visit} />}
     </>
   );
 }

@@ -27,7 +27,7 @@ export function Contents({ posts, index, step, close }: {
   }, [offset]);
 
   return (
-    <Modal title="Contents" onClose={close}>
+    <Modal title="Contents" onClose={close} dismissOnBackdrop>
       <div ref={list} className={styles.list}>
         {posts.slice(offset, end).map((post, position) => {
           const number = offset + position;
