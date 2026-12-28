@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "./local-test";
+import { expect, test, type Locator, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: "block" });
 
 const aria = { profileId: "p_aria", username: "aria", displayName: "Aria Kim" };
+const rio = { profileId: "p_rio", username: "riokim", displayName: "Rio Kim" };
 type Orbit = { orbitId: string; revision: string; title: string; theme: string; profileIds: string[] };
 
 async function mockServices(page: Page, baseURL: string | undefined) {
@@ -27,6 +28,7 @@ async function mockServices(page: Page, baseURL: string | undefined) {
     const send = (json: unknown, status = 200) => route.fulfill({ json, status, headers: cors });
     if (request.method() === "OPTIONS") return send({});
     if (url.pathname === "/discover") return send({ posts: [] });
+    if (url.pathname === "/profiles/riokim") return send({ profile: rio });
     if (url.pathname === "/creators/search") {
       return send({ profiles: url.searchParams.get("q") === "aria" ? [aria] : [] });
     }
@@ -39,7 +41,8 @@ async function mockServices(page: Page, baseURL: string | undefined) {
     if (url.pathname === "/me") return send({ status: "ready", user: state.account });
     if (url.pathname === "/me/subscriptions") return send({ profiles: [] });
     if (url.pathname === "/me/orbits" && request.method() === "GET") {
-      return send({ orbits: current ? [current] : [], profiles: current?.profileIds.includes(aria.profileId) ? [aria] : [] });
+      const profiles = [aria, rio].filter(profile => current?.profileIds.includes(profile.profileId));
+      return send({ orbits: current ? [current] : [], profiles });
     }
     if (url.pathname === "/me/orbits/1" && request.method() === "PUT") {
       const input = request.postDataJSON();
@@ -77,6 +80,141 @@ async function createGuestOrbit(page: Page) {
   await create.tap();
   await expect(page.getByRole("link", { name: "Open Weekend prints" })).toBeVisible();
 }
+
+test("rapid creator taps keep their original targets as the selection fills and empties", async ({ page, baseURL }) => {
+  await mockServices(page, baseURL);
+  await page.goto("/orbits/");
+  await page.getByRole("button", { name: "New orbit" }).tap();
+  const dialog = page.getByRole("dialog");
+  const mia = dialog.getByRole("button", { name: /@miareyes/ });
+  const sofia = dialog.getByRole("button", { name: /@sofiarossi/ });
+  // Capture both coordinates before the first tap. A locator-based tap
+  // would follow the second row even if the editor moved it underneath us.
+  async function point(row: Locator) {
+    const box = (await row.boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  }
+  const first = await point(mia);
+  const third = await point(sofia);
+  await page.touchscreen.tap(...first);
+  await page.touchscreen.tap(...third);
+  await expect(sofia).toHaveAttribute("aria-pressed", "true");
+  await expect(mia).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByRole("button", { name: /@mileswest/ })).toHaveAttribute("aria-pressed", "false");
+  expect(await point(sofia)).toEqual(third);
+  await page.touchscreen.tap(...first);
+  await page.touchscreen.tap(...third);
+  await expect(dialog.getByText("0 / 8 creators")).toBeVisible();
+  expect(await point(mia)).toEqual(first);
+});
+
+test("creator search clears for the next pick and keeps the editor above a mobile keyboard", async ({ page, baseURL }) => {
+  await mockServices(page, baseURL);
+  await page.goto("/orbits/");
+  await page.getByRole("button", { name: "New orbit" }).tap();
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("searchbox");
+  const clear = dialog.getByRole("button", { name: "Clear creator search" });
+  const save = dialog.getByRole("button", { name: "Create orbit" });
+  await dialog.getByLabel("Orbit name").fill("Sunday stroll");
+  await search.fill("kai");
+  async function keyboard(height: number | null, top = 0) {
+    await page.evaluate(({ height, top }) => {
+      const viewport = window.visualViewport!;
+      if (height === null) {
+        Reflect.deleteProperty(viewport, "height");
+        Reflect.deleteProperty(viewport, "offsetTop");
+      } else {
+        Object.defineProperty(viewport, "height", { configurable: true, value: height });
+        Object.defineProperty(viewport, "offsetTop", { configurable: true, value: top });
+      }
+      viewport.dispatchEvent(new Event("resize"));
+    }, { height, top });
+  }
+  const kai = dialog.getByRole("button", { name: /@kaiellis/ });
+  for (const room of [404, 264, 220]) {
+    await keyboard(room, 82);
+    for (const item of [search, clear, kai, save]) {
+      await expect(item).toBeInViewport({ ratio: 1 });
+      const box = (await item.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(82);
+      expect(box.y + box.height).toBeLessThanOrEqual(82 + room);
+    }
+  }
+  await kai.tap();
+  await expect(search).toBeFocused();
+  await clear.tap();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await search.fill("nia");
+  await dialog.getByRole("button", { name: /@niajames/ }).tap();
+  await search.press("Enter");
+  await keyboard(null);
+  await expect(search).not.toBeFocused();
+  await expect(dialog.getByText("2 / 8 creators")).toBeVisible();
+
+  await page.setViewportSize({ width: 874, height: 292 });
+  await search.tap();
+  await keyboard(114, 63);
+  await expect(search).toBeFocused();
+  const box = (await dialog.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(63);
+  expect(box.y + box.height).toBeLessThanOrEqual(177);
+  await expect(dialog.getByRole("button", { name: /@niajames/ })).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await keyboard(0);
+  await expect(search).not.toBeFocused();
+  await keyboard(null);
+  await expect(dialog.getByText(/Rotate to portrait/)).toBeInViewport({ ratio: 1 });
+  await expect(search).toHaveValue("nia");
+  await expect(clear).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 320, height: 480 });
+  await expect(dialog.getByText(/Rotate to portrait/)).toHaveCount(0);
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.tap();
+  await expect(page.getByRole("link", { name: "Open Sunday stroll" })).toBeVisible();
+});
+
+test("remixing from Add to orbit keeps the requested creator exactly once", async ({ page, baseURL }) => {
+  await mockServices(page, baseURL);
+  await page.goto("/orbits/?original=renaoki");
+  await page.getByRole("button", { name: "Remix After hours" }).tap();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("3 / 8 creators")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove Ren Aoki" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Cancel" }).tap();
+  await page.getByRole("button", { name: "Remix Golden hour" }).tap();
+  await expect(dialog.getByText("4 / 8 creators")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove Ren Aoki" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Create orbit" }).tap();
+  await expect(page).toHaveURL("/orbits/");
+  await page.getByRole("button", { name: "Edit Golden hour" }).tap();
+  await expect(dialog.getByRole("button", { name: /@renaoki/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a full orbit keeps the incoming creator available for an explicit swap", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const profiles = ["miareyes", "mileswest", "sofiarossi", "renaoki", "lucahill", "niajames", "kaiellis"];
+  const profileIds = profiles.map(handle => "orbit-" + handle);
+  api.shelves.set(viewer.userId, {
+    orbitId: "1", title: "Travel", revision: randomUUID(), theme: "ocean", profileIds: [...profileIds, aria.profileId],
+  });
+  await login(page, "/orbits/?add=riokim");
+  await page.getByRole("button", { name: "Edit Travel" }).tap();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Remove a creator to add @riokim.")).toBeVisible();
+  const incoming = dialog.getByRole("button", { name: /@riokim/ });
+  await expect(incoming).toBeDisabled();
+  const position = await incoming.boundingBox();
+  await dialog.getByRole("button", { name: "Remove Aria Kim" }).tap();
+  await expect(incoming).toBeEnabled();
+  expect(await incoming.boundingBox()).toEqual(position);
+  await incoming.tap();
+  await dialog.getByRole("button", { name: "Save changes" }).tap();
+  await expect(page).toHaveURL("/orbits/");
+  expect(api.writes).toMatchObject([{ profileIds: [...profileIds, rio.profileId] }]);
+});
 
 test("guest edits persist, only selected Originals play, and deletion removes the private feed", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);

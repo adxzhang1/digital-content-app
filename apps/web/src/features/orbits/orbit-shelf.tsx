@@ -53,8 +53,11 @@ export function OrbitShelf() {
     queryKey: profileQueryKey(handle), queryFn: ({ signal }) => getProfile(handle, { signal }),
     enabled: remote && !!account,
   });
-  const extra = original ? collections.find(item => item.username === original) : profile.data;
+  const extra = original ? collections.find(item => item.username === original) : remote && account ? profile.data : undefined;
   if (waiting) return <main className={styles.page}><p role="status">Loading orbits…</p></main>;
+  if (!original && remote && account && profile.isLoading) {
+    return <main className={styles.page}><p role="status">Finding creator…</p></main>;
+  }
   return (
     <main className={styles.page}>
       <Workspace key={account?.userId ?? "guest"} uid={uid} queryKey={key} orbits={shelf.data?.orbits ?? []}
@@ -81,7 +84,7 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
     networkMode: "always",
     queryFn: ({ signal }) => fetchShelf(null, signal),
   });
-  const people = uniqueCreators([...collections, ...profiles, ...(target ? [target] : [])]);
+  const people = uniqueCreators([...(target ? [target] : []), ...collections, ...profiles]);
   const slots = Array.from({ length: 8 }, (_, i) => String(i + 1));
   const slot = slots.find(id => !orbits.some(orbit => orbit.orbitId === id));
   const save = useMutation({
@@ -98,7 +101,9 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
     save.mutate(change, {
       onSuccess: () => {
         setDraft(undefined);
-        if (target) router.replace("/orbits/");
+        if (target && !change.remove && change.orbit.profileIds.includes(target.profileId)) {
+          router.replace("/orbits/");
+        }
       },
       onError: reload,
     });
@@ -106,14 +111,13 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
 
   function edit(orbit?: Orbit, remix = false) {
     save.reset();
-    if (orbit && !remix) {
-      const ids = orbit.profileIds.filter(id => people.some(profile => profile.profileId === id));
-      if (target && !ids.includes(target.profileId) && ids.length < 8) ids.push(target.profileId);
-      setDraft({ ...orbit, profileIds: ids });
-    } else if (slot) {
-      setDraft({ orbitId: slot, title: orbit?.title ?? "", theme: orbit?.theme ?? themes[orbits.length % 4],
-        profileIds: orbit?.profileIds ?? (target ? [target.profileId] : []) });
-    }
+    const ids = new Set(orbit?.profileIds.filter(id => people.some(person => person.profileId === id)));
+    if (target && ids.size < 8) ids.add(target.profileId);
+    const profileIds = [...ids];
+    if (orbit && !remix) setDraft({ ...orbit, profileIds });
+    else if (slot) setDraft({
+      orbitId: slot, title: orbit?.title ?? "", theme: orbit?.theme ?? themes[orbits.length % 4], profileIds,
+    });
   }
   const own = [...orbits].sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   return (
@@ -179,7 +183,7 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
         {starters.map(orbit => <Cover key={orbit.orbitId} orbit={orbit} people={people}
           action={slot && !unavailable && <button onClick={() => edit(orbit, true)} aria-label={"Remix " + orbit.title}><Copy size={15} /> Remix</button>} />)}
       </div>
-      {draft && <OrbitEditor initial={draft} creators={people} userId={userId} busy={save.isPending}
+      {draft && <OrbitEditor initial={draft} creators={people} target={target} userId={userId} busy={save.isPending}
         close={() => setDraft(undefined)} error={save.error?.message} save={submit} />}
     </>
   );

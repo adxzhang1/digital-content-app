@@ -1,20 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Check, Plus, Search, Trash2, X } from "lucide-react";
 import { Modal } from "@/app/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "@/features/subscriptions/subscription-api";
-import { collections, uniqueCreators, type Creator } from "@/features/discover/catalog";
+import { uniqueCreators, type Creator } from "@/features/discover/catalog";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { Avatar } from "@/features/discover/creator";
 import { themes, type Change, type Orbit } from "./orbit-api";
+import { useEditorViewport } from "./use-editor-viewport";
 import styles from "./orbits.module.css";
 
 type Props = {
   initial: Orbit;
   creators: Creator[];
+  target?: Creator;
   userId?: string;
   busy: boolean;
   error?: string;
@@ -22,7 +24,13 @@ type Props = {
   save: (change: Change) => void;
 };
 
-export function OrbitEditor({ initial, creators, userId, busy, close, error, save }: Props) {
+function finishTyping(event: KeyboardEvent<HTMLInputElement>) {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  event.currentTarget.blur();
+}
+
+export function OrbitEditor({ initial, creators, target, userId, busy, close, error, save }: Props) {
   const { firebaseUser } = useAuth();
   const [title, setTitle] = useState(initial.title);
   const [theme, setTheme] = useState(initial.theme);
@@ -30,6 +38,8 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
   const [known, setKnown] = useState(creators);
   const [removing, setRemoving] = useState(false);
   const [term, setTerm] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const { form, needsRoom } = useEditorViewport(removing);
   const lookup = useCreatorSearch(userId ? term : "");
   const follows = useInfiniteQuery({
     queryKey: [...subscriptionsQueryKey, "orbit-picker", userId],
@@ -41,20 +51,22 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
   });
   const q = term.trim().toLowerCase().replace(/^@/, "");
   const followed = follows.data?.pages.flatMap(page => page.profiles) ?? [];
-  const choices = uniqueCreators([
-    ...lookup.creators,
-    ...[...followed, ...creators, ...collections].filter(p =>
-      p.username.toLowerCase().includes(q) || p.displayName.toLowerCase().includes(q)),
-  ]);
+  // Append asynchronous results below the rows that are already tappable.
+  const local = [...creators, ...followed].filter(p =>
+    p.username.toLowerCase().includes(q) || p.displayName.toLowerCase().includes(q));
+  const choices = uniqueCreators([...local, ...lookup.creators]);
   const full = selection.length >= 8;
   const edit = Boolean(initial.revision);
   function toggle(id: string, creator?: Creator) {
-    if (selection.includes(id)) select(selection.filter(value => value !== id));
-    else if (!full && creator) {
-      select([...selection, id]);
-      setKnown(current => uniqueCreators([...current, creator]));
-    }
+    if (creator) setKnown(current => uniqueCreators([...current, creator]));
+    select(current => {
+      if (current.includes(id)) return current.filter(value => value !== id);
+      return creator && current.length < 8 ? [...current, id] : current;
+    });
   }
+  const needsSlot = target && full && !selection.includes(target.profileId);
+  const guidance = needsRoom ? "Rotate to portrait for more typing space."
+    : needsSlot ? "Remove a creator to add @" + target.username + "." : "";
   return (
     <Modal title={edit ? "Edit orbit" : "New orbit"} onClose={() => !busy && close()}>
       {removing ? (
@@ -67,13 +79,14 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
           </div>
         </div>
       ) : (
-        <form className={styles.editor} onSubmit={event => {
+        <form className={styles.editor} ref={form} onSubmit={event => {
           event.preventDefault();
           if (title.trim() && selection.length && !busy) {
             save({ orbit: { ...initial, title: title.trim(), theme, profileIds: selection } });
           }
         }}>
-          <input className={styles.titleInput} placeholder="Name your orbit" aria-label="Orbit name"
+          <input className={styles.titleInput} placeholder="Name your orbit" aria-label="Orbit name" enterKeyHint="done"
+            onKeyDown={finishTyping}
             value={title} onChange={event => setTitle(event.target.value)} maxLength={36} required />
           <div className={styles.toolbar}>
             <div className={styles.colors} role="group" aria-label="Orbit color">
@@ -84,32 +97,40 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
                 </button>
               ))}
             </div>
-            <span>{selection.length} / 8 creators</span>
+            <span aria-live="polite">{selection.length} / 8 creators</span>
           </div>
-          {selection.length > 0 && (
-            <div className={styles.chosen}>
-              {selection.map(id => {
-                const p = known.find(creator => creator.profileId === id);
-                return (
-                  <button key={id} type="button" onClick={() => toggle(id)}
-                    aria-label={"Remove " + (p?.displayName ?? "unavailable creator")}>
-                    {p ? <Avatar creator={p} size={35} /> : "?"}<X size={13} />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <label className={styles.search}><Search size={17} />
-            <input type="search" aria-label="Find creators" autoComplete="off" autoCapitalize="none"
+          <div className={styles.chosen} role="group" aria-label="Selected creators">
+            {!selection.length && <span>Pick up to eight creators below</span>}
+            {selection.map(id => {
+              const p = known.find(creator => creator.profileId === id);
+              return (
+                <button key={id} type="button" onClick={() => toggle(id)}
+                  aria-label={"Remove " + (p?.displayName ?? "unavailable creator")}>
+                  {p ? <Avatar creator={p} size={35} /> : "?"}<X size={13} />
+                </button>
+              );
+            })}
+          </div>
+          <div className={styles.search}><Search size={17} aria-hidden />
+            <input ref={search} type="search" aria-label="Find creators" autoComplete="off" autoCapitalize="none"
+              autoCorrect="off" spellCheck={false} enterKeyHint="done"
               placeholder={userId ? "Find creators by handle" : "Find Orbit Originals"}
               value={term} maxLength={32} onChange={event => setTerm(event.target.value)}
-              onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
-          </label>
-          <div className={styles.choices}>
+              onKeyDown={finishTyping} />
+            {term && <button type="button" aria-label="Clear creator search"
+              onPointerDown={event => event.preventDefault()}
+              onClick={() => { setTerm(""); search.current?.focus({ preventScroll: true }); }}>
+              <X size={18} />
+            </button>}
+          </div>
+          <div key={q} className={styles.choices}>
             {choices.map(p => {
               const active = selection.includes(p.profileId);
               return (
                 <button type="button" key={p.profileId} aria-pressed={active} disabled={full && !active}
+                  onPointerDown={event => {
+                    if (document.activeElement === search.current) event.preventDefault();
+                  }}
                   onClick={() => toggle(p.profileId, p)}>
                   <Avatar creator={p} size={37} />
                   <span>{p.displayName}<small>@{p.username}{p.topic && " · Original"}</small></span>
@@ -125,7 +146,9 @@ export function OrbitEditor({ initial, creators, userId, busy, close, error, sav
               onClick={() => void follows.fetchNextPage()}>More from Following</button>}
             {follows.isError && <button type="button" onClick={() => void follows.refetch()}>Retry Following</button>}
           </div>
-          <p className={styles.hint}>{userId ? "Private to you. Your follows and memberships stay the same." : "Guest orbits stay on this device and use Originals only."}</p>
+          <p role="status" className={styles.hint} data-guidance={!!guidance}>
+            {guidance || (userId ? "Private to you. Your follows and memberships stay the same." : "Guest orbits stay on this device and use Originals only.")}
+          </p>
           {error && <p role="alert">{error}</p>}
           <div className={styles.toolbar} data-actions>
             {edit && <button type="button" className={styles.remove} aria-label="Remove orbit" onClick={() => setRemoving(true)}><Trash2 size={19} /></button>}
