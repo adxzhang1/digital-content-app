@@ -1,6 +1,6 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Ellipsis, LockKeyhole, Maximize, Minimize } from "lucide-react";
+import { ArrowUpRight, FileMinus2, LockKeyhole, Maximize, Minimize, Settings, Trash2 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { accessPrompt } from "@/features/profile/access-prompt";
@@ -75,23 +75,64 @@ function PostOwnerMenu({
   post: ProfilePostDetail;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  function closeAndFocus() {
+    setIsOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const events = new AbortController();
+    const options = { signal: events.signal, capture: true };
+    const close = () => setIsOpen(false);
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) close();
+    };
+
+    // Let outside taps continue to the post, including other dialogs and swipes.
+    document.addEventListener("pointerdown", outside, options);
+    document.addEventListener("focusin", outside, options);
+    document.addEventListener("orbit:dialogchange", close, options);
+    window.addEventListener("pagehide", close, options);
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault(); // Keep the viewer open on the first Escape.
+      closeAndFocus();
+    }, options);
+    return () => events.abort();
+  }, [isOpen]);
+
+  function remove(mode: DeleteMode) {
+    onDelete(post, mode);
+    closeAndFocus();
+  }
+
   return (
-    <div className={styles.postMenu}>
+    <div ref={menu} className={styles.postMenu}>
       <button
+        ref={trigger}
+        aria-controls={isOpen ? panelId : undefined}
         aria-expanded={isOpen}
         aria-label="Manage post"
+        title="Manage post"
         className={styles.postMenuButton}
         onClick={() => setIsOpen(value => !value)}
         type="button"
       >
-        <Ellipsis size={22} aria-hidden />
+        <Settings size={21} aria-hidden />
       </button>
       {isOpen && (
-        <div className={styles.postMenuPanel}>
-          <button disabled={isDeletingPost} onClick={() => onDelete(post)} type="button">
+        <div id={panelId} role="group" aria-label="Owner actions" className={styles.postMenuPanel}>
+          <button disabled={isDeletingPost} onClick={() => remove("soft")} type="button">
+            <FileMinus2 size={18} aria-hidden />
             {isDeletingPost ? "Removing…" : "Remove from profile"}
           </button>
-          <button disabled={isDeletingPost} onClick={() => onDelete(post, "force")} type="button">
+          <button disabled={isDeletingPost} onClick={() => remove("force")} type="button">
+            <Trash2 size={18} aria-hidden />
             Delete permanently
           </button>
         </div>
