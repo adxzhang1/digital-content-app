@@ -117,7 +117,13 @@
   line-height: 1.5;
   padding-block: 0 14px;
 }
-.search + .message { padding-top: 24px; }
+.feedback:not(:empty) {
+  margin-top: 14px;
+  color: var(--success);
+  font-size: .9375rem;
+  overflow-wrap: anywhere;
+}
+.feedback + .message { padding-top: 12px; gap: 4px; }
 .message a,
 .message button {
   display: inline-flex;

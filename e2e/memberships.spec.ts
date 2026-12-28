@@ -341,6 +341,36 @@ test("browser follows stay separate from the account list and hidden until auth 
   await expect(account).toHaveCount(0);
 });
 
+test("mobile memberships puts real follows before empty Originals and preserves checkout warnings", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  state.billingEnabled = false;
+  await page.route("**/me/subscriptions", route => route.request().method() === "GET"
+    ? route.fulfill({ headers: cors, json: { profiles: [creator, artist] } })
+    : route.fallback());
+  await page.setViewportSize({ width: 390, height: 650 });
+  await login(page, subscriptions);
+  const follows = page.getByRole("region", { name: "Following", exact: true });
+  const originals = page.getByRole("region", { name: "Orbit Originals" });
+  await expect(page.getByText(/Paid memberships aren’t available yet/)).toBeVisible();
+  await expect(follows.getByRole("button", { name: "Following", exact: true })).toHaveCount(2);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 650 });
+    const second = (await follows.getByText(artist.displayName).boundingBox())!;
+    const nav = (await page.getByRole("navigation", { name: "Mobile" }).boundingBox())!;
+    expect(second.y + second.height).toBeLessThan(nav.y);
+    expect(second.y + second.height).toBeLessThan((await originals.boundingBox())!.y);
+  }
+  await page.evaluate(id => {
+    localStorage.setItem("orbit:editorial:v1:" + id, JSON.stringify({ "orbit-miareyes": { saved: true } }));
+    window.dispatchEvent(new Event("orbit:editorial-change"));
+  }, viewer.userId);
+  await expect(originals.getByText("Mia Reyes")).toBeInViewport();
+  expect((await originals.boundingBox())!.y).toBeLessThan((await follows.boundingBox())!.y);
+  await page.goto(subscriptions + "?checkout=success&profileId=" + creator.profileId);
+  await expect(page.getByText(/Check your Stripe receipt/)).toBeInViewport();
+  await expect(page.getByRole("link", { name: "Get billing help" })).toBeInViewport();
+});
+
 test("password reset preserves the return path, and following works without billing", async ({ page, baseURL }) => {
   const state = await mockServices(page, baseURL);
   state.billingEnabled = false;
@@ -365,6 +395,11 @@ test("password reset preserves the return path, and following works without bill
   await expect(page.getByText(artist.displayName)).toHaveCount(0);
   await page.getByRole("button", { name: "Following", exact: true }).click();
   await expect(page.getByText("No matching creators.")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Unfollowed @moonlight." })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+  await expect(page.getByText(artist.displayName)).toBeVisible();
+  await expect(page.getByText("Unfollowed @moonlight.")).toHaveCount(0);
   expect(state.following).toBe(false);
   await page.goto(profile);
   await page.getByRole("button", { name: "Follow", exact: true }).click();

@@ -296,6 +296,14 @@ export function Memberships({
   const records = new Map(query.data?.pages.flatMap(page =>
     page.memberships.map(item => [item.profileId, item] as const),
   ));
+  if (!data.enabled && !records.size && !query.hasNextPage && !checkout && !isError) {
+    return (
+      <section className={styles.unavailable} aria-label="Paid memberships">
+        <Ticket size={18} aria-hidden />
+        <p>Paid memberships aren’t available yet.</p>
+      </section>
+    );
+  }
   const reviewRenewals = Array.from(records.values()).some(needsBillingReview);
   const status = checkoutStatus(data, target);
   return (

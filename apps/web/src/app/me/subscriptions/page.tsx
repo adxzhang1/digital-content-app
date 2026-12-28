@@ -9,8 +9,7 @@ import { signInLink } from "@/features/auth/flow";
 import { Memberships } from "@/features/billing/membership";
 import { MemberPass } from "@/features/billing/member-pass";
 import community from "@/features/community/page.module.css";
-import { OriginalFollows } from "@/features/subscriptions/original-follows";
-import { SubscriptionList } from "@/features/subscriptions/subscription-list";
+import { FollowLists } from "@/features/subscriptions/follow-lists";
 import styles from "./page.module.css";
 
 function Billing() {
@@ -32,13 +31,12 @@ export default function SubscriptionsPage() {
             <Billing />
           </Suspense>
           <div className={styles.following} key={account.userId}>
-            <OriginalFollows account={account} />
-            <SubscriptionList />
+            <FollowLists account={account} />
           </div>
         </div>
       ) : (
         <div className={guest ? styles.guest : undefined}>
-          {guest && <OriginalFollows account={null} />}
+          {guest && <FollowLists account={null} />}
           <section className={guest ? styles.invitation : community.invitation}>
             <MemberPass />
             <div>

@@ -33,6 +33,7 @@ function Avatar({ profile }: { profile: Profile }) {
 
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
+  const [feedback, setFeedback] = useState("");
   const { account, firebaseUser } = useAuth();
   const client = useQueryClient();
   const queryKey = [...subscriptionsQueryKey, "pages", account?.userId];
@@ -50,7 +51,7 @@ export function SubscriptionList() {
   );
 
   // Removing one creator must not fetch or re-sign every previously read page.
-  function removeCreator(profileId: string) {
+  function removeCreator(profileId: string, username: string) {
     void client.cancelQueries({ queryKey });
     client.setQueryData<typeof query.data>(queryKey, current => current && ({
       ...current,
@@ -59,6 +60,12 @@ export function SubscriptionList() {
         profiles: page.profiles.filter(profile => profile.profileId !== profileId),
       })),
     }));
+    setFeedback("Unfollowed @" + username + ".");
+  }
+
+  function filterCreators(value: string) {
+    setFilter(value);
+    setFeedback("");
   }
 
   if (query.isPending) {
@@ -89,7 +96,9 @@ export function SubscriptionList() {
           <span>{following.length}{query.hasNextPage && "+"}</span>
         )}
       </div>
-      <p className={styles.scope}>Accounts you follow appear here on all your devices.</p>
+      <p className={styles.scope}>
+        {following.length ? "Synced across your devices." : "Accounts you follow appear here on all your devices."}
+      </p>
       {!following.length && !query.hasNextPage ? (
         <div className={styles.message}>
           <Link href="/explore/">Explore creators <ArrowRight size={17} aria-hidden /></Link>
@@ -102,14 +111,16 @@ export function SubscriptionList() {
             placeholder={query.hasNextPage ? "Filter loaded creators" : "Find a creator you follow"}
             aria-label="Filter creators you follow"
             value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) => filterCreators(event.target.value)}
           />
         </label>
       )}
-      {following.length > 0 && !profiles.length && (
-        <p className={styles.message}>
+      <p className={styles.feedback} role="status">{feedback}</p>
+      {term && (following.length > 0 || query.hasNextPage) && !profiles.length && (
+        <div className={styles.message}>
           {query.hasNextPage ? "No matches in loaded creators." : "No matching creators."}
-        </p>
+          <button type="button" onClick={() => filterCreators("")}>Clear filter</button>
+        </div>
       )}
       {profiles.map((profile) => (
         <div key={profile.profileId} className={styles.row}>
@@ -126,7 +137,7 @@ export function SubscriptionList() {
           <ProfileSubscriptionButton
             profileId={profile.profileId}
             username={profile.username}
-            onUnfollow={removeCreator}
+            onUnfollow={id => removeCreator(id, profile.username)}
             only="follow"
             compact
           />

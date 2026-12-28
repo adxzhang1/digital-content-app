@@ -5,9 +5,10 @@ import type { AppAccount } from "@/features/auth/account-api";
 import { collections, creatorUrl, type Creator } from "@/features/discover/catalog";
 import { Avatar } from "@/features/discover/creator";
 import { useEditorial } from "@/features/social/editorial";
+import { SubscriptionList } from "./subscription-list";
 import styles from "./subscription-list.module.css";
 
-export function OriginalFollows({ account }: { account: AppAccount | null }) {
+export function FollowLists({ account }: { account: AppAccount | null }) {
   const local = useEditorial(account?.userId);
   const followed = collections.filter(creator => local.collection[creator.profileId]?.saved);
   const [error, setError] = useState("");
@@ -23,8 +24,9 @@ export function OriginalFollows({ account }: { account: AppAccount | null }) {
     }
   }
 
-  return (
-    <section className={styles.list} aria-label="Orbit Originals">
+  const synced = account && <SubscriptionList key="synced" />;
+  const originals = (
+    <section key="originals" className={styles.list} aria-label="Orbit Originals">
       <div className={styles.heading}>
         <h2>Orbit Originals</h2>
         {followed.length > 0 && <span>{followed.length}</span>}
@@ -56,4 +58,8 @@ export function OriginalFollows({ account }: { account: AppAccount | null }) {
       </Link>
     </section>
   );
+
+  // An empty gallery stays below the account list. Keep followed Originals
+  // within reach even when the account list contains many pages.
+  return followed.length ? [originals, synced] : [synced, originals];
 }
