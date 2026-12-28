@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowUp, BookOpen, Orbit as Planet, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useFeed } from "./use-feed";
+import { restoredPost, savePosition } from "./feed-position";
 import { Contents, folio } from "./contents";
 import { Post } from "./post";
 import { starters, type Orbit } from "@/features/orbits/orbit-api";
@@ -45,8 +47,7 @@ export function Home() {
   const orbit = params.get("orbit");
   return (
     <main className={styles.home}>
-      {orbit ? <OrbitFeed key={orbit} id={orbit} /> :
-        <Timeline key={following ? "following" : post ?? "home"} following={following} first={post} />}
+      {orbit ? <OrbitFeed key={orbit} id={orbit} /> : <Timeline following={following} first={post} />}
     </main>
   );
 }
@@ -56,7 +57,7 @@ function OrbitFeed({ id }: { id: string }) {
   const { shelf, waiting } = useOrbits(!starter);
   if (waiting) return <div className={styles.empty} role="status">Loading orbit…</div>;
   const orbit = starter ?? shelf.data?.orbits.find(item => item.orbitId === id);
-  if (orbit) return <Timeline key={orbit.revision} following={false} first={null} orbit={orbit} />;
+  if (orbit) return <Timeline following={false} first={null} orbit={orbit} />;
   return (
     <div className={styles.empty}>
       <Planet size={33} />
@@ -67,11 +68,23 @@ function OrbitFeed({ id }: { id: string }) {
   );
 }
 
-function Timeline({ following, first, orbit }: { following: boolean; first: string | null; orbit?: Orbit }) {
+type TimelineProps = { following: boolean; first: string | null; orbit?: Orbit };
+
+function Timeline(props: TimelineProps) {
   const { account } = useAuth();
+  const scope = JSON.stringify([account?.userId, props.following, props.first, props.orbit?.orbitId, props.orbit?.revision]);
+  return <Reader key={scope} scope={scope} {...props} />;
+}
+
+function Reader({ following, first, orbit, scope }: TimelineProps & { scope: string }) {
+  const { account } = useAuth();
+  const client = useQueryClient();
   const { posts, feed, waiting, hidden } = useFeed({ following, firstId: first, orbit });
   const [open, setOpen] = useState(false);
-  const [selected, select] = useState({ id: first, at: 0 });
+  const [selected, select] = useState(() => {
+    const restored = restoredPost(client, scope);
+    return { id: restored ?? first, at: 0, restored: !!restored };
+  });
   const found = posts.findIndex(post => post.postId === selected.id);
   // If muting removes the current post, keep the reader near their place.
   const index = found >= 0 ? found : Math.max(0, Math.min(selected.at, posts.length - 1));
@@ -144,16 +157,19 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
   const prefetchedAt = useRef<string | undefined>(undefined);
   const currentId = posts[index]?.postId;
   useEffect(() => {
-    if (!hasNextPage || isFetching || isError || !currentId) return;
+    // History traversal only restores loaded posts. Never replay pagination
+    // to find an expired position or prefetch again until the reader moves.
+    if (selected.restored || !hasNextPage || isFetching || isError || !currentId) return;
     // At most one automatic request per active post. Empty or duplicate
     // pages must never set off a chain of background reads.
     if (remaining <= 3 && prefetchedAt.current !== currentId) {
       prefetchedAt.current = currentId;
       void fetchNextPage();
     }
-  }, [currentId, remaining, hasNextPage, isFetching, isError, fetchNextPage]);
+  }, [selected.restored, currentId, remaining, hasNextPage, isFetching, isError, fetchNextPage]);
 
   const noResults = !posts.length && !waiting;
+  const atEnd = remaining === 1 && !hasNextPage && !waiting && !isError;
   return (
     <>
       <section className={styles.stage} aria-label="Posts">
@@ -170,7 +186,11 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
               </button>
               {open && <Contents posts={posts} index={index} step={step} close={() => setOpen(false)} />}
               <button aria-label="Previous post" disabled={!index} onClick={() => step(-1)}><ArrowUp size={18} /></button>
-              <button aria-label="Next post" disabled={remaining === 1} onClick={() => step(1)}><ArrowDown size={18} /></button>
+              <button aria-label="Next post" title={atEnd ? "End of feed" : undefined}
+                disabled={remaining === 1} onClick={() => step(1)}>
+                <ArrowDown size={18} />
+                {atEnd && <span className={styles.end}>End</span>}
+              </button>
             </div>
           )}
         </div>
@@ -180,7 +200,11 @@ function Timeline({ following, first, orbit }: { following: boolean; first: stri
             const el = event.currentTarget;
             if (anchorOnResize(el)) return;
             const next = Math.round(el.scrollTop / frameHeight.current);
-            if (posts[next] && next !== index) select({ id: posts[next].postId, at: next });
+            if (posts[next] && next !== index) {
+              const id = posts[next].postId;
+              select({ id, at: next, restored: false });
+              savePosition(client, scope, id);
+            }
           }}>
             {posts.map((post, i) => (
               <div key={post.postId} className={styles.frame} inert={index !== i} aria-hidden={index !== i}>
