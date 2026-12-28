@@ -30,6 +30,13 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(backgrounded)
         safari.activate()
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 5))
+
+        // Safari's accessibility tree can be ready while iOS is still rotating
+        // the portrait Settings window away. Let the system transition finish
+        // before the next screen capture or tap, even when a video is playing.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
+        XCTAssertEqual(safari.state, .runningForeground)
+        XCTAssertNotEqual(settings.state, .runningForeground)
     }
 
     private func checkAboveKeyboard(_ controls: XCUIElement...) {
