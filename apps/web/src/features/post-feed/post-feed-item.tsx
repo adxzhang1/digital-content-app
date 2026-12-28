@@ -7,6 +7,7 @@ import { accessPrompt } from "@/features/profile/access-prompt";
 import { postHeadline, type ProfilePostDetail, type ProfilePostSummary } from "@/features/profile/profile-data";
 import { ActionRail } from "@/features/social/action-rail";
 import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subscription-button";
+import { PostCaption } from "./post-caption";
 import { PostMedia } from "./post-media";
 import { MediaLoading } from "./post-media-image-layer";
 import styles from "./post-feed.module.css";
@@ -154,13 +155,15 @@ export const PostFeedItem = memo(function PostFeedItem({
         <div className={styles.postContent}>
           <div className={styles.byline}>
             <a href={`/profiles/${encodeURIComponent(username)}/`}>
-              @{username}<ArrowUpRight size={15} aria-hidden />
+              <span>@{username}</span><ArrowUpRight size={15} aria-hidden />
             </a>
             {!Number.isNaN(date.getTime()) && (
               <time dateTime={post.createdAt}>{dateFormatter.format(date)}</time>
             )}
           </div>
-          {!post.locked && !retry && post.caption && <p className={styles.caption}>{post.caption}</p>}
+          {isActive && !retry && !post.locked && !post.checkFollowerAccess && "media" in post && post.caption && (
+            <PostCaption post={post} />
+          )}
           {postError && <p className={styles.postError} role="alert">{postError}</p>}
         </div>
         <div className={styles.postActions}>

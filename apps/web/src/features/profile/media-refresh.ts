@@ -25,12 +25,17 @@ export function isMediaExpired(url?: string, now = Date.now()) {
 
 const renewalLeadMs = 60_000;
 
-export function refreshDelay(data: MediaData, now = Date.now()) {
-  if (!data) return false;
+export function mediaExpiresAt(data: MediaData) {
+  if (!data) return Infinity;
   let expiry = Infinity;
   for (const item of data.media) {
     expiry = Math.min(expiry, expiresAt(item?.url), expiresAt(item?.sources?.hls?.url));
   }
+  return expiry;
+}
+
+export function refreshDelay(data: MediaData, now = Date.now()) {
+  const expiry = mediaExpiresAt(data);
   return expiry === Infinity ? false : expiry - now - renewalLeadMs;
 }
 
