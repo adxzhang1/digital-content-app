@@ -42,7 +42,7 @@ final class SafariTests: XCTestCase {
         // A short landscape viewport used to crop the first action and expose the next post.
         let bounds = article.frame.insetBy(dx: -1, dy: -1)
         for action in [
-            safari.switches["Like post"], safari.buttons["Private notes"],
+            safari.switches["Like post"], safari.buttons["Guest notes"],
             safari.switches["Save post"], safari.buttons["Share post"],
             safari.buttons["More options"],
         ] {
@@ -98,7 +98,9 @@ final class SafariTests: XCTestCase {
         checkPhotoSelection()
 
         // Safari can obscure the composer if the portrait keyboard stays up in landscape.
-        safari.buttons["Private notes"].tap()
+        safari.buttons["Guest notes"].tap()
+        let guestScope = safari.staticTexts["Anyone using this browser while signed out can read these notes."]
+        XCTAssertTrue(guestScope.firstMatch.waitForExistence(timeout: 5))
         let draft = safari.textFields["Add a note"].firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         draft.tap()

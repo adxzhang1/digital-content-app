@@ -76,7 +76,7 @@ export function PostOptions({ profileId, username, local, shareUrl, report, repo
           <p id={hint}>Hide posts in Spotlight and Following on this device. Manage muted creators in More.</p>
         </>
       )}
-      {local && <p>Your likes, saves and notes on Orbit Originals stay on this device.</p>}
+      {local && <p>Likes, saves and notes on Orbit Originals stay in this browser.</p>}
     </div>
   );
 }

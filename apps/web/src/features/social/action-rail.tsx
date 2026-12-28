@@ -79,6 +79,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
   const url = shareUrl ?? postLink(profile.username, postId);
   const local = postId.startsWith("orbit-");
   const reportLabel = hasPreview ? "Report preview" : "Report post";
+  const discussionLabel = local ? (userId ? "Your notes" : "Guest notes") : "Comments";
   const editorial = useEditorial(userId);
   const localPost = editorial.collection[postId];
   const saveKey = isSavedKey(userId, postId);
@@ -131,7 +132,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
         client.setQueryData(saveKey, result.saved);
         void client.invalidateQueries({ queryKey: savedKey(userId) });
       }
-      const confirmation = userId ? "Saved on this device" : "Saved as a guest in this browser";
+      const confirmation = userId ? "Saved in this browser" : "Saved as a guest in this browser";
       setNotice(saved ? "Removed from saved" : local ? confirmation : "Post saved");
     },
     onError: error => setNotice(error.message),
@@ -178,7 +179,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
       <Action
         icon={<MessageCircle />}
         caption={replies ? count.format(replies) : local ? "Notes" : "Reply"}
-        label={local ? "Private notes" : "Comments"}
+        label={discussionLabel}
         onClick={() => interact(() => setPanel("comments"))}
       />
       <Action
@@ -199,7 +200,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
             report: reportLabel,
             share: "Share post",
             signin: "Sign in to continue",
-            comments: local ? "Private notes" : "Comments",
+            comments: discussionLabel,
           }[panel]}
           close={() => setPanel(undefined)}
         >

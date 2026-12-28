@@ -1,6 +1,6 @@
 import { skipToken, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { avatarInitial } from "@/features/profile/avatar-initial";
 import { useEditorial } from "./editorial";
@@ -21,6 +21,8 @@ export function Comments({ postId, userId, report, onReport }: {
   const [edited, setEdited] = useState<string>();
   const [confirm, setConfirm] = useState<string>();
   const local = postId.startsWith("orbit-");
+  const guestAuthor = local && !userId ? "Guest" : undefined;
+  const noteScope = useId();
   const feed = useRef<HTMLDivElement>(null);
   const editorial = useEditorial(userId);
   const queryKey = commentsKey(userId, postId);
@@ -98,9 +100,9 @@ export function Comments({ postId, userId, report, onReport }: {
 
   return (
     <>
-      {local && <p className={styles.info}>
-        {userId ? "Notes on Orbit Originals stay in this browser." :
-          "Anyone signed out in this browser can see guest notes."}
+      {local && <p className={styles.info} id={noteScope}>
+        {userId ? "These notes stay in this browser under your account." :
+          "Anyone using this browser while signed out can read these notes."}
       </p>}
       <div className={styles.comments} ref={feed}>
         {!ready && !query.isError && <p role="status">Loading comments…</p>}
@@ -113,11 +115,11 @@ export function Comments({ postId, userId, report, onReport }: {
         )}
         {comments.map(item => (
           <article className={styles.comment} key={item.commentId}>
-            <div className={styles.initial} aria-hidden>{avatarInitial(item.displayName, item.username)}</div>
+            <div className={styles.initial} aria-hidden>{avatarInitial(guestAuthor ?? item.displayName, item.username)}</div>
             <div>
               {item.username ? (
                 <a href={"/profiles/" + encodeURIComponent(item.username) + "/"}>@{item.username}</a>
-              ) : <strong>{item.displayName}</strong>}
+              ) : <strong>{guestAuthor ?? item.displayName}</strong>}
               <time dateTime={item.createdAt}>
                 {new Date(item.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
               </time>
@@ -178,8 +180,9 @@ export function Comments({ postId, userId, report, onReport }: {
         <input
           type="text"
           autoComplete="off"
-          placeholder={local ? "Add a private note…" : "Add a comment…"}
+          placeholder={local ? "Add a note…" : "Add a comment…"}
           aria-label={"Add a " + noun}
+          aria-describedby={local ? noteScope : undefined}
           maxLength={500}
           value={draft}
           readOnly={busy}

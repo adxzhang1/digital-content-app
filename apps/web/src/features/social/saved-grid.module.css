@@ -4,14 +4,30 @@
   padding: clamp(28px, 3.5vw, 56px) clamp(22px, 4.8vw, 72px) 72px;
 }
 
-.heading, .heading > span, .toolbar, .toolbar > div, .primary, .more {
+.heading > span, .toolbar, .toolbar > div, .primary, .more {
   display: flex;
   align-items: center;
 }
 .heading {
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
   padding-bottom: clamp(20px, 2.5vw, 36px);
   border-bottom: 1px solid var(--border);
+}
+.heading > span {
+  justify-self: end;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.heading > span svg { flex-shrink: 0; }
+.heading p {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 .heading h1, .intro h2, .detail strong {
   font-family: var(--font-display);
@@ -206,9 +222,13 @@
   .primary { margin: 0 auto; }
 }
 @media (max-width: 520px) and (max-height: 700px) {
+  .page { padding-top: 14px; }
+  .heading { gap: 8px; padding-bottom: 12px; }
+  .heading h1 { font-size: 44px; }
   .empty { margin-top: 8px; gap: 16px; }
-  .prints { width: min(74vw, 34dvh); }
-  .intro h2 { font-size: 34px; }
+  .prints { width: min(70vw, 30dvh); }
+  .intro h2 { font-size: min(10vw, 34px); }
+  .intro p { margin: 10px auto 16px; }
 }
 @media (max-height: 500px) and (min-width: 540px) {
   .page { padding: 14px 20px max(24px, env(safe-area-inset-bottom)); }

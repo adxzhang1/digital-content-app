@@ -87,8 +87,12 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   const actions = page.getByRole("article", { name: "Post by Mia Reyes" });
   await actions.getByRole("button", { name: "Like post" }).tap();
   await actions.getByRole("button", { name: "Save post" }).tap();
-  await actions.getByRole("button", { name: "Private notes" }).tap();
-  const dialog = page.getByRole("dialog");
+  await actions.getByRole("button", { name: "Guest notes" }).tap();
+  const dialog = page.getByRole("dialog", { name: "Guest notes" });
+  const guestScope = "Anyone using this browser while signed out can read these notes.";
+  await expect(dialog.getByText(guestScope)).toBeInViewport();
+  await expect(dialog.getByRole("textbox")).toHaveAccessibleDescription(guestScope);
+  await expect(dialog.getByRole("textbox")).toHaveAttribute("placeholder", "Add a note…");
   await dialog.getByRole("textbox").fill("Bring the 35mm lens.");
   await page.setViewportSize({ width: 874, height: 293 });
   await expect(dialog.getByRole("textbox")).not.toBeFocused();
@@ -97,11 +101,12 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   await expect(dialog.getByRole("textbox")).toHaveValue("Bring the 35mm lens.");
   await dialog.getByRole("button", { name: "Save note" }).tap();
   await expect(dialog.getByText("Bring the 35mm lens.")).toBeVisible();
+  await expect(dialog.getByText("Guest", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).tap();
   await page.goto("/saved/");
   await page.getByRole("link", { name: /Open post by @/ }).tap();
   await expect(actions.getByRole("button", { name: "Unlike post" })).toBeVisible();
-  await actions.getByRole("button", { name: "Private notes" }).tap();
+  await actions.getByRole("button", { name: "Guest notes" }).tap();
   await dialog.getByRole("button", { name: "Delete note" }).tap();
   await dialog.getByText("Delete note", { exact: true }).tap();
   await expect(dialog.getByText("No notes yet")).toBeVisible();
@@ -109,6 +114,52 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   await actions.getByRole("button", { name: "Remove from saved" }).tap();
   await page.goto("/saved/");
   await expect(page.getByText("Save your favorites")).toBeVisible();
+  expect(state.socialRequests).toBe(0);
+});
+
+test("guest Saved shows browser visibility before cards in grid, list and empty layouts", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await page.addInitScript(() => {
+    localStorage.setItem("orbit:editorial:v1:guest", JSON.stringify({
+      "orbit-1": { saved: true },
+      "orbit-10": { saved: true },
+    }));
+  });
+  await page.goto("/saved/");
+  const main = page.getByRole("main");
+  const scope = main.getByText("Anyone using this browser can see guest saves.", { exact: true });
+  const cards = main.getByRole("link", { name: /Open post by @/ });
+  await expect(main.getByText("Guest", { exact: true })).toBeVisible();
+  await expect(main.getByText("Private", { exact: true })).toHaveCount(0);
+  await expect(cards).toHaveCount(2);
+  for (const name of ["Grid view", "List view"]) {
+    const control = main.getByRole("button", { name });
+    await control.tap();
+    await expect(control).toHaveAttribute("aria-pressed", "true");
+    await expect(scope).toBeInViewport({ ratio: 1 });
+    const label = (await scope.boundingBox())!;
+    const first = (await cards.first().boundingBox())!;
+    const second = (await cards.last().boundingBox())!;
+    expect(first.y).toBeGreaterThan(label.y + label.height);
+    if (name === "Grid view") expect(first.y).toBe(second.y);
+    else expect(first.x).toBe(second.x);
+  }
+  const remove = main.getByRole("button", { name: /Remove .* from saved/ });
+  await remove.first().tap();
+  await expect(cards).toHaveCount(1);
+  await remove.tap();
+  await expect(main.getByText("Save your favorites")).toBeVisible();
+  await expect(main.getByText(/bookmark on an Orbit Original/)).toBeVisible();
+  await expect(scope).toBeInViewport({ ratio: 1 });
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 650 }]) {
+    await page.setViewportSize(viewport);
+    const browse = (await main.getByRole("link", { name: "Browse posts" }).boundingBox())!;
+    const nav = (await page.getByRole("navigation", { name: "Mobile" }).boundingBox())!;
+    const signIn = (await main.getByText("Sign in to sync saved creator posts.").boundingBox())!;
+    expect(Math.abs(browse.x + browse.width / 2 - viewport.width / 2)).toBeLessThan(2);
+    expect(browse.y + browse.height).toBeLessThan(nav.y);
+    expect(signIn.y + signIn.height).toBeLessThan(nav.y);
+  }
   expect(state.socialRequests).toBe(0);
 });
 
@@ -126,8 +177,9 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
   const bookmark = dialog.getByRole("checkbox", { name: /Save post by @miareyes/ });
   const follow = dialog.getByRole("checkbox", { name: "Follow @miareyes" });
   const saved = page.getByRole("link", { name: /Open post by @miareyes/ });
-  async function addNote(text: string) {
-    await mia.getByRole("button", { name: "Private notes" }).tap();
+  async function addNote(text: string, label: "Guest notes" | "Your notes") {
+    await mia.getByRole("button", { name: label }).tap();
+    await expect(dialog).toHaveAccessibleName(label);
     await dialog.getByRole("textbox").fill(text);
     await dialog.getByRole("button", { name: "Save note" }).tap();
     await expect(dialog.getByText(text, { exact: true })).toBeVisible();
@@ -140,12 +192,15 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
   await expect(mia.getByText("Liked as a guest in this browser")).toBeVisible();
   await mia.getByRole("button", { name: "Save post" }).tap();
   await expect(mia.getByText("Saved as a guest in this browser")).toBeVisible();
-  await addNote("Guest note");
+  await addNote("Guest note", "Guest notes");
 
   await login(page, "/?post=orbit-1");
   await expect(mia.getByRole("button", { name: "Save post" })).toBeEnabled();
-  await addNote("Signed-in note");
+  await addNote("Signed-in note", "Your notes");
   await page.goto("/saved/");
+  await expect(page.locator("main header")).toContainText("@" + viewer.username);
+  await expect(page.locator("main header")).toContainText("Creator posts sync across devices. Orbit Originals stay in this browser.");
+  await expect(page.locator("main header")).not.toContainText("Guest");
   await review.tap();
   await expect(dialog).toContainText("shared device");
   await expect(dialog).not.toContainText("Guest note");
@@ -161,7 +216,8 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
   await saved.tap();
   await expect(mia.getByRole("button", { name: "Follow", exact: true })).toBeEnabled();
   await expect(mia.getByRole("button", { name: "Like post" })).toBeVisible();
-  await mia.getByRole("button", { name: "Private notes" }).tap();
+  await mia.getByRole("button", { name: "Your notes" }).tap();
+  await expect(dialog.getByRole("textbox")).toHaveAccessibleDescription("These notes stay in this browser under your account.");
   await expect(dialog.getByText("Signed-in note")).toBeVisible();
   await expect(dialog.getByText("Guest note", { exact: true })).toHaveCount(0);
 
@@ -178,7 +234,7 @@ test("importing guest Originals copies only reviewed saves and follows, keeping 
   await page.getByRole("button", { name: "Sign out" }).tap();
   await expect(page).toHaveURL("/");
   await expect(mia.getByRole("button", { name: "Remove from saved" })).toBeVisible();
-  await mia.getByRole("button", { name: "Private notes" }).tap();
+  await mia.getByRole("button", { name: "Guest notes" }).tap();
   await expect(dialog.getByText("Guest note", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Signed-in note")).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -253,7 +309,7 @@ test("the queue never requests follow state beyond the active and adjacent posts
 test("the composer tracks the visible area above a mobile keyboard", async ({ page, baseURL }) => {
   await socialMocks(page, baseURL);
   await page.goto("/?post=orbit-1");
-  await page.getByRole("button", { name: "Private notes" }).tap();
+  await page.getByRole("button", { name: "Guest notes" }).tap();
   const input = page.getByRole("textbox", { name: "Add a note" });
   await input.fill("Unsent draft");
   const save = page.getByRole("button", { name: "Save note" });
@@ -289,7 +345,7 @@ test("when the keyboard takes the entire screen, dismiss it and keep the draft",
   await socialMocks(page, baseURL);
   await page.setViewportSize({ width: 874, height: 293 });
   await page.goto("/?post=orbit-1");
-  await page.getByRole("button", { name: "Private notes" }).tap();
+  await page.getByRole("button", { name: "Guest notes" }).tap();
   const input = page.getByRole("textbox", { name: "Add a note" });
   await input.fill("Still editing");
   await page.evaluate(() => {

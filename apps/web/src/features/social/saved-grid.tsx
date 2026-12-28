@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowRight, Bookmark, ImageOff, LayoutGrid, List } from "lucide-react";
+import { ArrowRight, Bookmark, ImageOff, LayoutGrid, List, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
@@ -25,7 +25,7 @@ function Cover({ src }: { src?: string }) {
   return <Image src={src} unoptimized fill alt="" onError={() => setFailed(true)} />;
 }
 
-function EmptyLibrary({ samples }: { samples: readonly Sample[] }) {
+function EmptyLibrary({ samples, guest }: { samples: readonly Sample[]; guest: boolean }) {
   const photos = ["orbit-10", "orbit-14", "orbit-12"]
     .map(id => samples.find(sample => sample.postId === id)?.media?.[0]?.url);
   return (
@@ -43,7 +43,7 @@ function EmptyLibrary({ samples }: { samples: readonly Sample[] }) {
       </div>
       <div className={styles.intro}>
         <h2>Save your favorites</h2>
-        <p>Tap the bookmark on a post to keep it here for later.</p>
+        <p>Tap the bookmark on {guest ? "an Orbit Original" : "a post"} to save it here.</p>
         <Link className={styles.primary} href="/">Browse posts <ArrowRight size={17} aria-hidden /></Link>
       </div>
     </div>
@@ -52,9 +52,25 @@ function EmptyLibrary({ samples }: { samples: readonly Sample[] }) {
 
 export function SavedGrid({ samples = [] }: { samples?: readonly Sample[] }) {
   const { session } = useAuth();
-  if (isAuthSessionLoading(session)) return <p role="status" className={styles.hint}>Loading saved posts…</p>;
+  const loading = isAuthSessionLoading(session);
   const owner = session.status === "ready" ? session : undefined;
-  return <Library key={owner?.account.userId ?? "guest"} owner={owner} samples={samples} />;
+  return (
+    <>
+      <header className={styles.heading}>
+        <h1>Saved<Bookmark aria-hidden fill="currentColor" strokeWidth={1.5} /></h1>
+        {!loading && (
+          <>
+            <span><UserRound size={15} aria-hidden />{owner ? "@" + owner.account.username : "Guest"}</span>
+            <p>{owner
+              ? "Creator posts sync across devices. Orbit Originals stay in this browser."
+              : "Anyone using this browser can see guest saves."}</p>
+          </>
+        )}
+      </header>
+      {loading ? <p role="status" className={styles.hint}>Loading saved posts…</p> :
+        <Library key={owner?.account.userId ?? "guest"} owner={owner} samples={samples} />}
+    </>
+  );
 }
 
 function Library({ owner, samples }: {
@@ -147,7 +163,7 @@ function Library({ owner, samples }: {
     <section className={styles.library} aria-label="Your saved posts">
       {account && <GuestOriginals key={account.userId} account={account} samples={samples} />}
       {loading && <p role="status" className={styles.hint}>Loading saved posts…</p>}
-      {empty && <EmptyLibrary samples={samples} />}
+      {empty && <EmptyLibrary samples={samples} guest={!account} />}
       {posts.length > 0 && (
         <div className={styles.toolbar}>
           <span role="status">
@@ -221,13 +237,10 @@ function Library({ owner, samples }: {
           {query.isFetching ? "Loading…" : "Load more"}
         </button>
       )}
-      {local.length > 0 && <p className={styles.hint}>
-        {account ? "Saved Orbit Originals stay on this device." :
-          "Anyone signed out in this browser can see guest saves. After signing in, you can import yours here."}
-      </p>}
       {!account && (
         <p className={styles.hint}>
-          <Link href={signInLink("/saved/")}>Sign in</Link> to sync creator posts across devices.
+          <Link href={signInLink("/saved/")}>Sign in</Link>{" "}
+          {local.length ? "to import Originals or save creator posts." : "to sync saved creator posts."}
         </p>
       )}
     </section>
