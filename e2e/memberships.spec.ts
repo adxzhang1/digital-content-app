@@ -264,6 +264,83 @@ test("new account setup recovers from a username conflict and returns to a profi
   await expect(page.getByRole("heading", { name: creator.displayName })).toBeVisible();
 });
 
+test("guest follows open from More and can be removed without signing in", async ({ page, baseURL }) => {
+  await mockServices(page, baseURL);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const original = "/explore/?creator=miareyes";
+  await page.goto(original);
+  await page.getByRole("button", { name: "Follow", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: "Following & memberships" }).click();
+  const list = page.getByRole("region", { name: "Orbit Originals" });
+  const mia = list.getByRole("link", { name: /Mia Reyes/ });
+  await expect(list).toContainText("Anyone using this browser can see guest follows");
+  await expect(mia).toBeInViewport({ ratio: 1 });
+  await expect(list.getByRole("link", { name: "Open Following" })).toHaveAttribute("href", "/?tab=following");
+  await mia.click();
+  await expect(page).toHaveURL(original);
+  await expect(page.getByRole("heading", { name: "Mia Reyes" })).toBeVisible();
+  await page.goBack();
+  await list.getByRole("button", { name: "Unfollow @miareyes" }).click();
+  await expect(list.getByRole("link", { name: "Explore Originals" })).toHaveAttribute("href", "/explore/?view=creators");
+  await page.reload();
+  await expect(list).toContainText("Follow an Original");
+  await expect(mia).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("link", { name: "Sign in" })).toBeVisible();
+});
+
+test("browser follows stay separate from the account list and hidden until auth resolves", async ({ page, baseURL }) => {
+  const state = await mockServices(page, baseURL);
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/subscriptions/profile/") && request.method() !== "GET") writes.push(request.url());
+  });
+  await page.goto(subscriptions);
+  await page.evaluate(id => {
+    localStorage.setItem("orbit:editorial:v1:guest", JSON.stringify({ "orbit-miareyes": { saved: true } }));
+    localStorage.setItem("orbit:editorial:v1:" + id, JSON.stringify({
+      "orbit-renaoki": { saved: true }, "orbit-1": { saved: true },
+    }));
+  }, viewer.userId);
+  await login(page, subscriptions);
+  const list = page.getByRole("region", { name: "Orbit Originals" });
+  const account = page.getByRole("region", { name: "Following", exact: true });
+  await expect(account).toContainText("Moonlight");
+  await expect(list).toContainText("This list stays in this browser for @tester");
+  await expect(list).toContainText("Ren Aoki");
+  await expect(list).not.toContainText("Mia Reyes");
+
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/me", async route => {
+    if (route.request().method() === "GET") await pending;
+    await route.fallback();
+  });
+  await Promise.all([
+    page.waitForRequest(request => request.method() === "GET" && new URL(request.url()).pathname === "/me"),
+    page.reload({ waitUntil: "domcontentloaded" }),
+  ]);
+  await expect(page.getByText("Checking your account…")).toBeVisible();
+  await expect(list).toHaveCount(0);
+  state.onboarded = false;
+  release();
+  await expect(page.getByRole("link", { name: "Continue to account" })).toBeVisible();
+  await expect(list).toHaveCount(0);
+  state.onboarded = true;
+  await page.reload();
+  await list.getByRole("button", { name: "Unfollow @renaoki" }).click();
+  await expect(list).toContainText("Follow an Original");
+  await expect(account).toContainText("Moonlight");
+  expect(state.following).toBe(true);
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/");
+  await page.goto(subscriptions);
+  await expect(list).toContainText("Mia Reyes");
+  await expect(account).toHaveCount(0);
+});
+
 test("password reset preserves the return path, and following works without billing", async ({ page, baseURL }) => {
   const state = await mockServices(page, baseURL);
   state.billingEnabled = false;

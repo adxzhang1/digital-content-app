@@ -77,6 +77,37 @@
   font-size: .85rem;
   color: var(--text-muted);
 }
+.scope {
+  margin-top: -10px;
+  font-size: .9375rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.scope + .message,
+.scope + .search { margin-top: 12px; }
+.unfollow {
+  background: var(--button-muted);
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.browse {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: .9375rem;
+  font-weight: 600;
+}
+.browse:hover { text-decoration: underline; }
+.unfollow:hover { color: var(--accent); }
 .message {
   display: grid;
   justify-items: start;

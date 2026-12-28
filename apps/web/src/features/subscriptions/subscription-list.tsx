@@ -89,9 +89,9 @@ export function SubscriptionList() {
           <span>{following.length}{query.hasNextPage && "+"}</span>
         )}
       </div>
+      <p className={styles.scope}>Accounts you follow appear here on all your devices.</p>
       {!following.length && !query.hasNextPage ? (
         <div className={styles.message}>
-          <p>Creators you follow will appear here.</p>
           <Link href="/explore/">Explore creators <ArrowRight size={17} aria-hidden /></Link>
         </div>
       ) : (
