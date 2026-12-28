@@ -1,39 +1,45 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { completeOnboarding } from "@/features/auth/account-api";
+import { completeOnboarding, UsernameTakenError } from "@/features/auth/account-api";
 import { useAuth } from "@/features/auth/auth-provider";
 import { usernamePattern } from "@/features/auth/flow";
+
+type SetupError = { field?: "username" | "displayName"; message: string };
 
 export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
   const auth = useAuth();
   const [username, setUsername] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<SetupError>();
   const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const displayName = String(
       new FormData(event.currentTarget).get("displayName"),
     ).trim();
-    if (!usernamePattern.test(username))
-      return setError(
-        "Use 4–32 letters, numbers or hyphens. Start and end with a letter or number.",
-      );
-    if (!displayName) return setError("Enter your display name.");
+    if (!displayName) return setError({ field: "displayName", message: "Enter your display name." });
+    if (!usernamePattern.test(username)) {
+      return setError({
+        field: "username",
+        message: "Use 4–32 letters, numbers or hyphens. Start and end with a letter or number.",
+      });
+    }
     setPending(true);
-    setError("");
+    setError(undefined);
     try {
       await completeOnboarding({ username, displayName });
       const state = await auth.refreshAccount({ forceTokenRefresh: true });
       if (state !== "ready")
-        setError("Your profile was saved. Reload to finish signing in.");
+        setError({ message: "Your profile was saved. Reload to finish signing in." });
     } catch (error) {
-      setError(
-        error instanceof Error && !(error instanceof TypeError)
+      setError({
+        field: error instanceof UsernameTakenError ? "username" : undefined,
+        message: error instanceof Error && !(error instanceof TypeError)
           ? error.message
           : "Could not save your profile. Check your connection and try again.",
-      );
+      });
     } finally {
       setPending(false);
     }
@@ -50,9 +56,14 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
             name="displayName"
             placeholder="Your name"
             autoComplete="name"
+            aria-invalid={error?.field === "displayName" || undefined}
+            aria-describedby={error?.field === "displayName" ? "setup-error" : undefined}
             required
             maxLength={80}
             disabled={pending}
+            onChange={(event) => {
+              if (error?.field === "displayName" && event.target.value.trim()) setError(undefined);
+            }}
           />
         </label>
         <label>
@@ -62,21 +73,25 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
             placeholder="your-username"
             maxLength={32}
             autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
             autoComplete="username"
-            aria-describedby="username-tip"
+            aria-invalid={error?.field === "username" || undefined}
+            aria-describedby={error?.field === "username" ? "setup-error username-tip" : "username-tip"}
             required
             value={username}
             disabled={pending}
-            onChange={(e) =>
-              setUsername(e.target.value.trim().toLowerCase().replace(/^@/, ""))
-            }
+            onChange={(event) => {
+              const next = event.target.value.trim().toLowerCase().replace(/^@/, "");
+              if (error?.field === "username" && next !== username) setError(undefined);
+              setUsername(next);
+            }}
           />
         </label>
         <small id="username-tip">
-          Choose a permanent username with 4–32 letters, numbers or hyphens.
+          Permanent username. <span>4–32 letters, digits or hyphens.</span>
         </small>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert" id="setup-error">{error.message}</p>}
         <button type="submit" disabled={pending}>
           {pending ? "Saving…" : "Finish setup"}
         </button>

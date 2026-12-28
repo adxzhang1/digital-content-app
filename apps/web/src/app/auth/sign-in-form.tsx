@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { authMessage } from "@/features/auth/flow";
+import { authFeedback, type AuthFeedback } from "@/features/auth/flow";
 import {
   createFirebaseUser,
   requestPasswordReset,
@@ -17,21 +17,24 @@ export function SignInForm({ signup }: { signup: boolean }) {
   const [email, setEmail] = useState("");
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<AuthFeedback>();
+  const emailError = error?.field === "email" || error?.field === "credentials";
+  const passwordError = error?.field === "password" || error?.field === "credentials";
 
   function changeMode(next: Mode) {
-    setError("");
+    setError(undefined);
     setVisible(false);
     setMode(next);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const password = String(
       new FormData(event.currentTarget).get("password") ?? "",
     );
     setPending(true);
-    setError("");
+    setError(undefined);
     try {
       if (mode === "reset") {
         await requestPasswordReset(email);
@@ -42,7 +45,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
         await signInWithPassword(email.trim(), password);
       }
     } catch (error) {
-      setError(authMessage(error));
+      setError(authFeedback(error));
     } finally {
       setPending(false);
     }
@@ -70,7 +73,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
         {login ? (
           "Sign in to see new work from the creators you follow and revisit your saved posts."
         ) : creating ? (
-          "Start with your email. Next, choose your username."
+          "Start with email, then choose a username."
         ) : mode === "sent" ? (
           <>
             If an account exists for <strong>{email}</strong>, you’ll receive a
@@ -90,11 +93,20 @@ export function SignInForm({ signup }: { signup: boolean }) {
               required
               spellCheck={false}
               autoCapitalize="none"
+              autoCorrect="off"
               autoComplete="email"
+              aria-invalid={emailError || undefined}
+              aria-describedby={emailError ? "sign-in-error" : undefined}
               placeholder="you@example.com"
               value={email}
               disabled={pending}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (emailError && next.trim().toLowerCase() !== email.trim().toLowerCase()) {
+                  setError(undefined);
+                }
+                setEmail(next);
+              }}
             />
           </label>
           {(creating || login) && (
@@ -107,9 +119,18 @@ export function SignInForm({ signup }: { signup: boolean }) {
                   name="password"
                   required
                   minLength={creating ? 8 : undefined}
-                  aria-describedby={creating ? "password-tip" : undefined}
+                  aria-invalid={passwordError || undefined}
+                  aria-describedby={
+                    [passwordError && "sign-in-error", creating && "password-tip"].filter(Boolean).join(" ") || undefined
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoComplete={creating ? "new-password" : "current-password"}
                   disabled={pending}
+                  onChange={() => {
+                    if (passwordError) setError(undefined);
+                  }}
                 />
                 <button
                   type="button"
@@ -134,7 +155,7 @@ export function SignInForm({ signup }: { signup: boolean }) {
               )}
             </>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert" id="sign-in-error">{error.message}</p>}
           <button type="submit" disabled={pending}>
             {pending ? "Please wait…" : action}
           </button>

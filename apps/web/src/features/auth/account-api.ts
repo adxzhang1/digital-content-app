@@ -62,6 +62,12 @@ export async function fetchAccount(
   };
 }
 
+export class UsernameTakenError extends Error {
+  constructor() {
+    super("That username is taken. Try another one.");
+  }
+}
+
 export async function completeOnboarding({
   displayName,
   username,
@@ -88,7 +94,7 @@ export async function completeOnboarding({
 
   if (!response.ok) {
     if (data.code === "ACCOUNT_ALREADY_ONBOARDED") return;
-    if (data.code === "ONBOARDING_CONFLICT") throw new Error("That username is taken. Try another one.");
+    if (data.code === "ONBOARDING_CONFLICT") throw new UsernameTakenError();
     throw new Error(data.message ?? "Could not create account profile.");
   }
 }

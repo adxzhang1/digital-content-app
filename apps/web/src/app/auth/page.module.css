@@ -91,6 +91,9 @@
   font-size: 0.85rem;
   margin-top: -10px;
 }
+.flow small span {
+  display: inline-block;
+}
 .flow form {
   margin-top: 12px;
   gap: 20px;
@@ -114,6 +117,9 @@
 }
 .flow input::placeholder {
   color: var(--text-muted);
+}
+.flow input[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 .flow input:focus {
   outline: none;
@@ -221,7 +227,25 @@
     gap: 10px;
   }
   .flow form {
-    gap: 16px;
+    margin-top: 6px;
+    gap: 12px;
+  }
+  .flow label,
+  .password {
+    gap: 6px;
+  }
+  .flow small {
+    margin-top: -6px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .flow form [role="alert"] {
+    margin-top: -4px;
+    line-height: 1.4;
+    font-size: 0.9rem;
+  }
+  .forgot {
+    margin-block: -10px -6px;
   }
   .home {
     margin-top: 5px;

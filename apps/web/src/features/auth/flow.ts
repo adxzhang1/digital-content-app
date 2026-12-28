@@ -36,26 +36,42 @@ export function signInLink(path: string) {
   return "/auth/?next=" + encodeURIComponent(authDestination(path));
 }
 
-export function authMessage(error: unknown) {
+export type AuthFeedback = { message: string; field?: "email" | "password" | "credentials" };
+
+export function authFeedback(error: unknown): AuthFeedback {
   const code =
     error && typeof error === "object" && "code" in error ? error.code : "";
   switch (code) {
     case "auth/invalid-email":
-      return "Enter a valid email address.";
+      return { field: "email", message: "Enter a valid email address." };
+    // Reveal neither which credential failed nor whether the account exists.
     case "auth/wrong-password":
     case "auth/user-not-found":
     case "auth/invalid-credential":
-      return "The email or password is incorrect. Try again or reset your password.";
+      return {
+        field: "credentials",
+        message: "The email or password is incorrect. Try again or reset your password.",
+      };
     case "auth/email-already-in-use":
-      return "This email already has an account. Sign in or reset your password.";
+      return {
+        field: "email",
+        message: "This email already has an account. Sign in or reset your password.",
+      };
     case "auth/weak-password":
     case "auth/password-does-not-meet-requirements":
-      return "Try a longer password with uppercase and lowercase letters, numbers and symbols.";
+      return {
+        field: "password",
+        message: "Try a longer password with uppercase and lowercase letters, numbers and symbols.",
+      };
     case "auth/too-many-requests":
-      return "Too many attempts. Wait a few minutes before trying again.";
+      return { message: "Too many attempts. Wait a few minutes before trying again." };
     case "auth/network-request-failed":
-      return "Check your internet connection and try again.";
+      return { message: "Check your internet connection and try again." };
     default:
-      return "Something went wrong. Please try again.";
+      return { message: "Something went wrong. Please try again." };
   }
+}
+
+export function authMessage(error: unknown) {
+  return authFeedback(error).message;
 }
