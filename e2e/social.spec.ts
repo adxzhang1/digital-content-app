@@ -479,6 +479,52 @@ test("retrying a comment reuses its request ID until delivery is confirmed", asy
   expect(ids[2]).not.toBe(ids[0]);
 });
 
+test("owners can report other people's replies but cannot report their own post or comments", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  const owner = { ...viewer, ...post.profile };
+  const path = "/profiles/trails/posts/post_record/";
+  await page.route("**/me", route => route.fulfill({ headers: cors, json: { status: "ready", user: owner } }));
+  await page.route("**/profiles/trails", route => route.fulfill({ headers: cors, json: {
+    profile: { ...post.profile, userId: owner.userId, counts: { posts: 1, likes: "0" } },
+  } }));
+  await page.route("**/profiles/trails/posts", route => route.fulfill({ headers: cors, json: {
+    posts: [{ ...post, thumbnail: post.media[0] }],
+  } }));
+  await page.route("**/posts/post_record/comments", route => route.fulfill({ headers: cors, json: {
+    comments: [
+      { commentId: "mine", username: owner.username, displayName: owner.displayName, body: "My reply" },
+      { commentId: "other", username: "river", displayName: "River", body: "Reader reply" },
+    ].map(reply => ({ ...reply, canDelete: true, createdAt: post.createdAt })),
+    commentCount: 2,
+  } }));
+  const reports: unknown[] = [];
+  await page.route("**/posts/post_record/comments/*/reports", route => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    reports.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+    return route.fulfill({ headers: cors, status: 202, json: { received: true } });
+  });
+  await login(page, path);
+  const actions = page.getByRole("group", { name: "Post actions" });
+  const dialog = page.getByRole("dialog");
+  await actions.getByRole("button", { name: "More options" }).tap();
+  await expect(dialog.getByRole("textbox", { name: "Post link" })).toHaveValue(new URL(path, baseURL).href);
+  await expect(dialog.getByRole("button", { name: "Copy post link" })).toBeEnabled();
+  await expect(dialog.getByRole("link", { name: "Add creator to an orbit" })).toHaveAttribute("href", "/orbits/?add=trails");
+  await expect(dialog.getByRole("link", { name: "View saved posts" })).toHaveAttribute("href", "/saved/");
+  await expect(dialog.getByRole("button", { name: /report|mute/i })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await actions.getByRole("button", { name: "Comments" }).tap();
+  await expect(dialog.getByRole("button", { name: "Delete comment" })).toHaveCount(2);
+  await expect(dialog.getByRole("button", { name: /Report comment/ })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Report comment by @river" }).tap();
+  await dialog.getByLabel("Spam or scams").check();
+  await dialog.getByRole("button", { name: "Submit report" }).tap();
+  await expect(dialog.getByText("Report received")).toBeVisible();
+  expect(reports).toEqual([{ path: "/posts/post_record/comments/other/reports", body: { reason: "spam" } }]);
+  expect(state.reported).toBe("");
+});
+
 test("a comment report targets only the selected reply and preserves an unsent draft", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);
   const submissions: unknown[] = [];

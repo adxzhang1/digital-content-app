@@ -63,11 +63,11 @@ export function PostOptions({ profileId, username, local, shareUrl, report, repo
         <Orbit size={18} aria-hidden />Add creator to an orbit
       </a>
       <a className={styles.row} href="/saved/"><Bookmark size={18} aria-hidden />View saved posts</a>
-      {reportLabel && (
-        <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />{reportLabel}</button>
-      )}
       {account?.profileId !== profileId && (
         <>
+          {reportLabel && (
+            <button className={styles.row} onClick={report}><Flag size={18} aria-hidden />{reportLabel}</button>
+          )}
           <button type="button" className={styles.row} aria-describedby={hint} onClick={toggleMute}>
             {hidden ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}
             {hidden ? "Unmute" : "Mute"} @{username}
