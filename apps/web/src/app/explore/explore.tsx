@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Play, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Orbit, Play, Search, X } from "lucide-react";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
@@ -40,7 +40,7 @@ function Artwork({ post, eager = false }: { post: FeedPost; eager?: boolean }) {
   );
 }
 
-function Tile({ post, eager }: { post: FeedPost; eager?: boolean }) {
+function Tile({ post, eager, byline }: { post: FeedPost; eager: boolean; byline: boolean }) {
   const { username, displayName, topic } = post.profile;
   const audience = post.visibility === "MEMBERS" ? "Members only" : "Followers only";
   const headline = postHeadline(post);
@@ -48,21 +48,23 @@ function Tile({ post, eager }: { post: FeedPost; eager?: boolean }) {
   return (
     <a className={styles.tile} href={postLink(username, post.postId)} aria-label={`@${username} · ${content || "Open post"}`}>
       <Artwork post={post} eager={eager} />
-      <span className={styles.byline}>
-        <Avatar creator={post.profile} size={23} />
-        <span>{displayName}</span>
-        {topic && <small>{topic}</small>}
-        <ArrowUpRight size={17} aria-hidden />
-      </span>
+      {byline && (
+        <span className={styles.byline}>
+          <Avatar creator={post.profile} size={23} />
+          <span>{displayName}</span>
+          {topic && <small>{topic}</small>}
+          <ArrowUpRight size={17} aria-hidden />
+        </span>
+      )}
       {content && <strong>{content}</strong>}
     </a>
   );
 }
 
-function Gallery({ posts, feature = false }: { posts: FeedPost[]; feature?: boolean }) {
+function Gallery({ posts, feature = false, byline = true }: { posts: FeedPost[]; feature?: boolean; byline?: boolean }) {
   return (
     <div className={styles.grid} data-feature={feature && posts.length >= 3 ? true : undefined}>
-      {posts.map((post, index) => <Tile post={post} key={post.postId} eager={index === 0} />)}
+      {posts.map((post, index) => <Tile post={post} key={post.postId} eager={index === 0} byline={byline} />)}
     </div>
   );
 }
@@ -74,16 +76,21 @@ function Original({ creator }: { creator: Creator }) {
       <Link className={styles.back} href="/explore/"><ArrowLeft size={18} /> Explore</Link>
       <div className={styles.profile}>
         <Avatar creator={creator} size={92} />
-        <div>
+        <div className={styles.identity}>
           <h1>{creator.displayName}</h1>
           <p>@{creator.username} · {creator.topic}</p>
         </div>
-        <Follow creator={creator} />
+        <div className={styles.profileActions}>
+          <Follow creator={creator} />
+          <Link href={"/orbits/?original=" + encodeURIComponent(creator.username)}>
+            <Orbit size={16} aria-hidden /> Add to orbit
+          </Link>
+        </div>
       </div>
       <p className={styles.note}>
         An <Link href="/about/#originals">Orbit Original</Link> gallery. Follows, likes and notes stay on this device.
       </p>
-      <div className={styles.portfolio}><Gallery posts={posts} /></div>
+      <div className={styles.portfolio}><Gallery posts={posts} byline={false} /></div>
     </main>
   );
 }

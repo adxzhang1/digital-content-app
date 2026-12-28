@@ -98,6 +98,28 @@ test("matching handles keep a live creator distinct from an Orbit Original", asy
   await expect(original.getByText("Orbit Original")).toBeInViewport({ ratio: 1 });
 });
 
+test("an Original profile opens Orbit creation with its artist selected on a narrow phone", async ({ page }) => {
+  const requests = await mockSearch(page, () => ({ json: { profiles: [] } }));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/explore/?creator=miareyes");
+  const main = page.getByRole("main");
+  await expect(main.getByText("Mia Reyes", { exact: true })).toHaveCount(1);
+  await expect(main.locator('a[href^="/?post="] img')).toHaveCount(2);
+  await main.getByRole("button", { name: "Follow", exact: true }).tap();
+  const followed = main.getByRole("button", { name: /Following/ });
+  const add = main.getByRole("link", { name: "Add to orbit" });
+  await expect(followed).toBeInViewport({ ratio: 1 });
+  await expect(add).toHaveAttribute("href", "/orbits/?original=miareyes");
+  await expect(add).toBeInViewport({ ratio: 1 });
+  expect((await followed.boundingBox())!.y).toBe((await add.boundingBox())!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await add.tap();
+  await expect(page).toHaveURL("/orbits/?original=miareyes");
+  await main.getByRole("button", { name: "New orbit" }).tap();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Remove Mia Reyes" })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
 test("normalizes a mobile handle, debounces typing and clears old results immediately", async ({ page }) => {
   const requests = await mockSearch(page, () => ({ json: { profiles: [aria] } }));
   await page.goto("/explore/?view=creators");

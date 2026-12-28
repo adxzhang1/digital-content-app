@@ -161,6 +161,7 @@
 .grid[data-feature] .tile:first-child strong { font-size: clamp(27px, 2.58vw, 38px); line-height: 1.09; }
 .portfolio { max-width: 1050px; }
 .portfolio .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.portfolio .tile strong { margin-top: 12px; display: block; }
 .restricted {
   height: 100%;
   display: grid;
@@ -204,6 +205,26 @@
 .back { gap: 7px; width: fit-content; min-height: 44px; margin-bottom: 22px; }
 .profile { gap: 20px; flex-wrap: wrap; }
 .profile h1 { font-size: clamp(34px, 4.5vw, 66px); margin-bottom: 6px; }
+.profileActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(100%, 286px);
+}
+.profile .profileActions > * { min-height: 44px; }
+.profileActions a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--surface);
+  font-weight: 640;
+  font-size: 13px;
+}
+.profileActions a:hover { border-color: var(--accent); }
 @media (max-width: 1000px) {
   .creators[data-covers] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .byline small { display: none; }
@@ -225,7 +246,7 @@
   .artwork { border-radius: 7px; }
   .type { top: 8px; right: 8px; padding: 6px; }
   .profile { gap: 14px; }
-  .profile > div { flex: 1; min-width: 150px; }
+  .identity { flex: 1; min-width: 150px; }
 }
 @media (max-width: 590px) {
   .creators[data-covers] { grid-template-columns: minmax(0,1fr); gap: 28px; }
