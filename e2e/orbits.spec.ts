@@ -193,6 +193,124 @@ test("remixing from Add to orbit keeps the requested creator exactly once", asyn
   await expect(dialog.getByRole("button", { name: /@renaoki/ })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("guest edits that return to the saved orbit keep the local revision", async ({ page, baseURL }) => {
+  await mockServices(page, baseURL);
+  await createGuestOrbit(page);
+  const saved = () => page.evaluate(() => localStorage.getItem("orbit:guest:orbits:v1"));
+  const before = await saved();
+  expect(before).toBeTruthy();
+  await page.getByRole("button", { name: "Edit Weekend prints" }).tap();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Orbit name").fill("New name");
+  await expect(save).toBeEnabled();
+  await dialog.getByLabel("Orbit name").fill("  Weekend prints  ");
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "lunar" }).tap();
+  await expect(save).toBeEnabled();
+  await dialog.getByRole("button", { name: "ocean" }).tap();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("searchbox").fill("ren");
+  const ren = dialog.getByRole("button", { name: /@renaoki/ });
+  await ren.tap();
+  await expect(save).toBeEnabled();
+  await ren.tap();
+  await expect(save).toBeDisabled();
+  await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await dialog.getByRole("button", { name: "Cancel" }).tap();
+  expect(await saved()).toEqual(before);
+});
+
+test("only changed account orbits submit, preserving creator order and locking pending edits", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const original = {
+    orbitId: "1", title: "Field notes", revision: randomUUID(), theme: "ocean",
+    profileIds: ["orbit-miareyes", "orbit-sofiarossi"],
+  };
+  api.shelves.set(viewer.userId, original);
+  await login(page, "/orbits/");
+  await page.getByRole("button", { name: "Edit Field notes" }).tap();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  const form = dialog.locator("form");
+  const name = dialog.getByLabel("Orbit name");
+  const mia = dialog.getByRole("button", { name: /@miareyes/ });
+  await expect(save).toBeDisabled();
+  await name.fill(" Field notes ");
+  await expect(save).toBeDisabled();
+  await form.evaluate((node: HTMLFormElement) => node.requestSubmit());
+  await mia.tap();
+  await mia.tap();
+  await expect(save).toBeEnabled();
+  expect(api.writes).toEqual([]);
+
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/me/orbits/1", async route => {
+    if (route.request().method() === "PUT") await paused;
+    await route.fallback();
+  });
+  try {
+    // A second submit can arrive in the same frame as the first.
+    await form.evaluate((node: HTMLFormElement) => { node.requestSubmit(); node.requestSubmit(); });
+    await expect(dialog.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    for (const control of [name, mia, dialog.getByRole("searchbox"),
+      dialog.getByRole("button", { name: "ember" }),
+      dialog.getByRole("button", { name: "Remove Sofia Rossi" }),
+      dialog.getByRole("button", { name: "Remove orbit" }),
+      dialog.getByRole("button", { name: "Cancel" })]) {
+      await expect(control).toBeDisabled();
+    }
+    await form.evaluate((node: HTMLFormElement) => node.requestSubmit());
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(dialog).not.toBeVisible();
+  expect(api.writes).toEqual([{
+    title: original.title, revision: original.revision, theme: "ocean", profileIds: [...original.profileIds].reverse(),
+  }]);
+});
+
+test("the incoming creator is an immediate change only when absent from the saved orbit", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  api.shelves.set(viewer.userId, {
+    orbitId: "1", title: "Travel", revision: randomUUID(), theme: "ocean", profileIds: [aria.profileId],
+  });
+  await login(page, "/orbits/?add=riokim");
+  await page.getByRole("button", { name: "Add to Travel" }).tap();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await save.tap();
+  await expect(page).toHaveURL("/orbits/");
+  expect(api.writes).toMatchObject([{ profileIds: [aria.profileId, rio.profileId] }]);
+  await page.goto("/orbits/?add=riokim");
+  await page.getByRole("button", { name: "Edit Travel" }).tap();
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Remove Rio Kim" })).toHaveCount(1);
+});
+
+test("unavailable creators must be removed explicitly before saving", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  api.shelves.set(viewer.userId, {
+    orbitId: "1", title: "Travel", revision: randomUUID(), theme: "ocean", profileIds: ["p_gone", aria.profileId],
+  });
+  await login(page, "/orbits/");
+  await page.getByRole("button", { name: "Edit Travel" }).tap();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await expect(dialog.getByText(/Remove unavailable creators/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "lunar" }).tap();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "Remove unavailable creator" }).tap();
+  await save.tap();
+  await expect(dialog).not.toBeVisible();
+  expect(api.writes).toMatchObject([{ profileIds: [aria.profileId], theme: "lunar" }]);
+});
+
 test("a full orbit keeps the incoming creator available for an explicit swap", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);
   const profiles = ["miareyes", "mileswest", "sofiarossi", "renaoki", "lucahill", "niajames", "kaiellis"];

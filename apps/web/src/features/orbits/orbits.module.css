@@ -124,6 +124,8 @@
 .foot { padding: 5px 17px; color: var(--text-muted); font-size: 13px; }
 .foot button { padding: 11px 0 11px 12px; color: var(--foreground); font-size: 14px; gap: 6px; }
 .editor, .confirm { display: grid; gap: 13px; grid-template-columns: minmax(0, 1fr); }
+.editor { min-width: 0; border: 0; }
+.editor:disabled input { opacity: .5; }
 .editor input { border: none; background: none; outline: none; width: 100%; min-width: 0; font-size: 16px; }
 .editor .titleInput { border-bottom: 1px solid var(--border); font-size: 20px; padding: 9px 4px; }
 .editor .titleInput:focus { border-color: var(--accent); }

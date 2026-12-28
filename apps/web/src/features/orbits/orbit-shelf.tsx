@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -79,6 +79,7 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
   const router = useRouter();
   const [draft, setDraft] = useState<Orbit>();
   const [importing, setImporting] = useState(false);
+  const submitting = useRef(false);
   const guest = useQuery({
     queryKey: ["orbits", null], enabled: !!userId,
     networkMode: "always",
@@ -97,6 +98,9 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
   });
 
   function submit(change: Change) {
+    // A second submit can arrive before useMutation renders its pending state.
+    if (submitting.current) return;
+    submitting.current = true;
     // Only the still-mounted workspace should refresh or navigate.
     save.mutate(change, {
       onSuccess: () => {
@@ -106,17 +110,17 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
         }
       },
       onError: reload,
+      onSettled: () => { submitting.current = false; },
     });
   }
 
   function edit(orbit?: Orbit, remix = false) {
     save.reset();
-    const ids = new Set(orbit?.profileIds.filter(id => people.some(person => person.profileId === id)));
-    if (target && ids.size < 8) ids.add(target.profileId);
-    const profileIds = [...ids];
-    if (orbit && !remix) setDraft({ ...orbit, profileIds });
+    // Keep the persisted lineup and revision together, even across refetches.
+    if (orbit && !remix) setDraft(orbit);
     else if (slot) setDraft({
-      orbitId: slot, title: orbit?.title ?? "", theme: orbit?.theme ?? themes[orbits.length % 4], profileIds,
+      orbitId: slot, title: orbit?.title ?? "", theme: orbit?.theme ?? themes[orbits.length % 4],
+      profileIds: orbit?.profileIds ?? [],
     });
   }
   const own = [...orbits].sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -184,7 +188,7 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
           action={slot && !unavailable && <button onClick={() => edit(orbit, true)} aria-label={"Remix " + orbit.title}><Copy size={15} /> Remix</button>} />)}
       </div>
       {draft && <OrbitEditor initial={draft} creators={people} target={target} userId={userId} busy={save.isPending}
-        close={() => setDraft(undefined)} error={save.error?.message} save={submit} />}
+        close={() => { if (!submitting.current) setDraft(undefined); }} error={save.error?.message} save={submit} />}
     </>
   );
 }
