@@ -1,5 +1,6 @@
 // Switch at 55% in either direction so small reversals do not restart playback.
 const switchThreshold = 0.55;
+const dialogSettleMs = 350;
 
 export function observeFeedScroll(
   first: Element,
@@ -10,6 +11,7 @@ export function observeFeedScroll(
   const page = first.ownerDocument;
   const viewport = window.visualViewport;
   let dialogOpen = Boolean(page.querySelector("dialog[open]"));
+  let settling: ReturnType<typeof setTimeout> | undefined;
   let restoring = false;
   let height = first.getBoundingClientRect().height;
   let activeIndex = initialIndex;
@@ -31,11 +33,33 @@ export function observeFeedScroll(
     align();
   };
 
+  const keyboardSized = () => viewport && viewport.scale <= 1.05 && window.innerHeight - viewport.height >= 100;
+
+  // Safari can pan as far as the next photo while editing, then dismiss
+  // the keyboard on rotation without undoing the pan. Let the animation
+  // finish and realign the background once, without changing selection.
+  const settleDialog = () => {
+    clearTimeout(settling);
+    settling = undefined;
+    if (!dialogOpen || page.hidden) return;
+    settling = setTimeout(() => {
+      settling = undefined;
+      if (page.hidden || page.activeElement?.matches("input, textarea, [contenteditable]") ||
+          (viewport && (viewport.scale > 1.05 || viewport.height <= 0))) return;
+      const nextHeight = first.getBoundingClientRect().height;
+      // A resized 100lvh row confirms rotation even when Safari retains
+      // an old keyboard-sized visual viewport after the field lost focus.
+      if (!nextHeight || (keyboardSized() && nextHeight === height)) return;
+      height = nextHeight;
+      if (Math.abs(window.scrollY - activeIndex * height) > 1) align();
+    }, dialogSettleMs);
+  };
+
   const onResize = () => {
-    if (dialogOpen) return;
+    if (dialogOpen) return settleDialog();
     // Closing the sheet can precede keyboard dismissal. Let Safari finish
     // panning before aligning the underlying document, including on rotation.
-    if (restoring && viewport && viewport.scale <= 1.05 && window.innerHeight - viewport.height >= 100) return;
+    if (restoring && keyboardSized()) return;
     measure();
   };
 
@@ -43,11 +67,18 @@ export function observeFeedScroll(
     dialogOpen = Boolean(page.querySelector("dialog[open]"));
     preservePost = true;
     restoring = !dialogOpen;
+    settleDialog();
     if (restoring) onResize();
   };
 
   const onScroll = () => {
-    if (dialogOpen || restoring || !height) return;
+    if (dialogOpen) {
+      // Delay a pending correction during a pan. Our own scroll must
+      // never start a new one, even when the browser clamps the offset.
+      if (settling !== undefined) settleDialog();
+      return;
+    }
+    if (restoring || !height) return;
     const position = window.scrollY / height;
     // A delayed pan can leave even the right card stranded mid-frame.
     // Allow a pixel for fractional layout and rounded scroll coordinates.
@@ -73,10 +104,13 @@ export function observeFeedScroll(
     preservePost = false;
   };
 
-  if (!dialogOpen) align();
+  if (dialogOpen) settleDialog();
+  else align();
   const events = new AbortController();
   const options = { passive: true, signal: events.signal };
   page.addEventListener("orbit:dialogchange", onDialogChange, options);
+  page.addEventListener("focusout", settleDialog, options);
+  page.addEventListener("visibilitychange", settleDialog, options);
   viewport?.addEventListener("resize", onResize, options);
   window.addEventListener("pointerdown", onInput, options);
   window.addEventListener("touchstart", onInput, options);
@@ -84,5 +118,8 @@ export function observeFeedScroll(
   window.addEventListener("keydown", onInput, options);
   window.addEventListener("resize", onResize, options);
   window.addEventListener("scroll", onScroll, options);
-  return () => events.abort();
+  return () => {
+    clearTimeout(settling);
+    events.abort();
+  };
 }

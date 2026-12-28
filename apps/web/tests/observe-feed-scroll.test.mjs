@@ -28,12 +28,13 @@ function feed(t, activeIndex = 1, dialogOpen = false) {
     5,
     index => selected.push(index),
   );
+  t.after(stop);
   const fire = type => viewport.dispatchEvent(new Event(type));
   const scroll = top => {
     viewport.scrollY = top;
     fire("scroll");
   };
-  return { rect, viewport, selected, stop, fire, scroll, modal, keyboard };
+  return { rect, page, viewport, selected, stop, fire, scroll, modal, keyboard };
 }
 
 test("opening the second post ignores late scroll restoration until the first swipe", t => {
@@ -170,7 +171,7 @@ test("keyboard pan and dialog inputs never switch posts, including after an earl
   assert.deepEqual(selected, [1, 2]);
 });
 
-test("a feed remounted or rotated behind a sheet aligns only after the last dialog closes", t => {
+test("closing a replacement sheet before rotation settles restores the current post immediately", t => {
   const { viewport, rect, fire, modal, selected, scroll, stop } = feed(t, 3, true);
   assert.equal(viewport.scrollY, undefined);
   fire("pointerdown");
@@ -187,6 +188,68 @@ test("a feed remounted or rotated behind a sheet aligns only after the last dial
   modal(true);
   modal(false);
   assert.equal(viewport.scrollY, 0);
+});
+
+test("rotation behind a discussion waits for blur and the last pan before restoring the photo", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { viewport, rect, page, fire, modal, selected, scroll, keyboard } = feed(t, 0);
+  modal(true);
+  page.activeElement = { matches: () => true };
+  keyboard(300);
+  scroll(475);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 475);
+  rect.height = viewport.innerHeight = 402;
+  fire("resize");
+  keyboard(188);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 475); // Still editing in landscape.
+
+  page.activeElement = null;
+  page.dispatchEvent(new Event("focusout"));
+  t.mock.timers.tick(200);
+  scroll(402); // A late pan, with no final visual viewport resize.
+  t.mock.timers.tick(200);
+  assert.equal(viewport.scrollY, 402);
+  t.mock.timers.tick(200);
+  assert.equal(viewport.scrollY, 0);
+  assert.deepEqual(selected, []);
+  modal(false);
+  keyboard(402);
+  fire("touchstart");
+  scroll(402);
+  assert.deepEqual(selected, [1]);
+});
+
+test("an overlay does not fight keyboard panning, page zoom or a clamped offset", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { viewport, page, modal, selected, scroll, keyboard, stop } = feed(t, 2);
+  modal(true);
+  keyboard(300);
+  scroll(1910);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1910);
+  viewport.visualViewport.scale = 2;
+  keyboard(754);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1910);
+  viewport.visualViewport.scale = 1;
+  page.hidden = true;
+  keyboard(754);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1910);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1508);
+  scroll(1490);
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1490);
+  keyboard(754);
+  stop();
+  t.mock.timers.tick(1000);
+  assert.equal(viewport.scrollY, 1490);
+  assert.deepEqual(selected, []);
 });
 
 test("a missed keyboard resize cannot leave the feed frozen", t => {
