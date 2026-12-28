@@ -2,8 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { observeFeedScroll } from "../src/features/feed/observe-feed-scroll.ts";
 
-function feed(t, activeIndex = 1) {
+function feed(t, activeIndex = 1, dialogOpen = false) {
+  const page = new EventTarget();
+  page.querySelector = selector => selector === "dialog[open]" && dialogOpen ? {} : null;
+  const modal = open => {
+    dialogOpen = open;
+    page.dispatchEvent(new Event("orbit:dialogchange"));
+  };
   const viewport = new EventTarget();
+  viewport.innerHeight = 754;
+  viewport.visualViewport = Object.assign(new EventTarget(), { height: 754, scale: 1 });
+  const keyboard = height => {
+    viewport.visualViewport.height = height;
+    viewport.visualViewport.dispatchEvent(new Event("resize"));
+  };
   viewport.scrollTo = ({ top }) => { viewport.scrollY = top; };
   globalThis.window = viewport;
   t.after(() => { delete globalThis.window; });
@@ -11,7 +23,7 @@ function feed(t, activeIndex = 1) {
   const rect = { height: 754 };
   const selected = [];
   const stop = observeFeedScroll(
-    { getBoundingClientRect: () => rect },
+    { ownerDocument: page, getBoundingClientRect: () => rect },
     activeIndex,
     5,
     index => selected.push(index),
@@ -21,7 +33,7 @@ function feed(t, activeIndex = 1) {
     viewport.scrollY = top;
     fire("scroll");
   };
-  return { rect, viewport, selected, stop, fire, scroll };
+  return { rect, viewport, selected, stop, fire, scroll, modal, keyboard };
 }
 
 test("opening the second post ignores late scroll restoration until the first swipe", t => {
@@ -127,5 +139,64 @@ test("a temporarily hidden feed retains its post until layout recovers", t => {
   assert.deepEqual(selected, []);
   fire("touchstart");
   scroll(1200);
+  assert.deepEqual(selected, [2]);
+});
+
+test("keyboard pan and dialog inputs never switch posts, including after an earlier swipe", t => {
+  const { viewport, fire, scroll, modal, selected, keyboard } = feed(t, 0);
+  fire("touchstart");
+  scroll(754);
+  fire("pointerdown"); // Open Comments on post 2.
+  modal(true);
+  keyboard(300);
+  for (const event of ["pointerdown", "touchstart", "keydown", "wheel"]) {
+    fire(event);
+    scroll(754 + 475);
+    assert.equal(viewport.scrollY, 754 + 475);
+    assert.deepEqual(selected, [1]);
+  }
+  modal(false);
+  scroll(1100); // Dismissal is still in progress. Do not fight the keyboard.
+  assert.equal(viewport.scrollY, 1100);
+  keyboard(754);
+  assert.equal(viewport.scrollY, 754);
+  scroll(950); // A delayed pan below the post switch threshold.
+  assert.equal(viewport.scrollY, 754);
+  scroll(1508);
+  assert.equal(viewport.scrollY, 754);
+  assert.deepEqual(selected, [1]);
+  fire("touchstart");
+  scroll(1508);
+  assert.deepEqual(selected, [1, 2]);
+});
+
+test("a feed remounted or rotated behind a sheet aligns only after the last dialog closes", t => {
+  const { viewport, rect, fire, modal, selected, scroll, stop } = feed(t, 3, true);
+  assert.equal(viewport.scrollY, undefined);
+  fire("pointerdown");
+  scroll(475);
+  rect.height = 402;
+  fire("resize");
+  modal(true); // Replacing one sheet with another.
+  assert.equal(viewport.scrollY, 475);
+  assert.deepEqual(selected, []);
+  modal(false);
+  assert.equal(viewport.scrollY, 1206);
+  stop();
+  scroll(0);
+  modal(true);
+  modal(false);
+  assert.equal(viewport.scrollY, 0);
+});
+
+test("a missed keyboard resize cannot leave the feed frozen", t => {
+  const { viewport, modal, keyboard, scroll, fire, selected } = feed(t, 1);
+  modal(true);
+  keyboard(350);
+  scroll(1200);
+  modal(false);
+  fire("touchstart");
+  assert.equal(viewport.scrollY, 754);
+  scroll(1508);
   assert.deepEqual(selected, [2]);
 });

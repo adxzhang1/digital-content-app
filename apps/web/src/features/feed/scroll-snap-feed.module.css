@@ -1,7 +1,11 @@
 html:has(.viewer) {
   overscroll-behavior-y: none;
-  scroll-snap-type: y mandatory;
   scrollbar-width: none;
+}
+
+/* A software keyboard may pan the document beneath a native dialog. */
+html:has(.viewer):not(:has(dialog[open])) {
+  scroll-snap-type: y mandatory;
 }
 
 html:has(.viewer)::-webkit-scrollbar {

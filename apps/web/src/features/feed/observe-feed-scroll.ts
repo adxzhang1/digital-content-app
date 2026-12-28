@@ -7,6 +7,10 @@ export function observeFeedScroll(
   count: number,
   select: (index: number) => void,
 ) {
+  const page = first.ownerDocument;
+  const viewport = window.visualViewport;
+  let dialogOpen = Boolean(page.querySelector("dialog[open]"));
+  let restoring = false;
   let height = first.getBoundingClientRect().height;
   let activeIndex = initialIndex;
   // Navigation and rotation can restore a stale scroll offset after layout.
@@ -17,23 +21,41 @@ export function observeFeedScroll(
     window.scrollTo({ top: activeIndex * height, behavior: "instant" });
   };
 
-  const onResize = () => {
+  const measure = () => {
     const nextHeight = first.getBoundingClientRect().height;
-    if (!nextHeight || nextHeight === height) return;
+    if (!nextHeight || (!restoring && nextHeight === height)) return;
 
+    restoring = false;
     height = nextHeight;
     preservePost = true;
     align();
   };
 
+  const onResize = () => {
+    if (dialogOpen) return;
+    // Closing the sheet can precede keyboard dismissal. Let Safari finish
+    // panning before aligning the underlying document, including on rotation.
+    if (restoring && viewport && viewport.scale <= 1.05 && window.innerHeight - viewport.height >= 100) return;
+    measure();
+  };
+
+  const onDialogChange = () => {
+    dialogOpen = Boolean(page.querySelector("dialog[open]"));
+    preservePost = true;
+    restoring = !dialogOpen;
+    if (restoring) onResize();
+  };
+
   const onScroll = () => {
-    if (!height) return;
+    if (dialogOpen || restoring || !height) return;
     const position = window.scrollY / height;
-    if (Math.abs(position - activeIndex) < switchThreshold) return;
+    // A delayed pan can leave even the right card stranded mid-frame.
+    // Allow a pixel for fractional layout and rounded scroll coordinates.
+    if (!preservePost && Math.abs(position - activeIndex) < switchThreshold) return;
     if (first.getBoundingClientRect().height !== height) return;
 
     if (preservePost) {
-      align();
+      if (Math.abs(window.scrollY - activeIndex * height) > 1) align();
       return;
     }
 
@@ -44,12 +66,18 @@ export function observeFeedScroll(
   };
 
   const onInput = () => {
+    if (dialogOpen) return;
+    // A browser may omit its final viewport resize. The next gesture back
+    // in the feed must still start from the original post and allow swipes.
+    if (restoring) measure();
     preservePost = false;
   };
 
-  align();
+  if (!dialogOpen) align();
   const events = new AbortController();
   const options = { passive: true, signal: events.signal };
+  page.addEventListener("orbit:dialogchange", onDialogChange, options);
+  viewport?.addEventListener("resize", onResize, options);
   window.addEventListener("pointerdown", onInput, options);
   window.addEventListener("touchstart", onInput, options);
   window.addEventListener("wheel", onInput, options);
