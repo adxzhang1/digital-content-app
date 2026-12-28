@@ -371,6 +371,58 @@ test("mobile memberships puts real follows before empty Originals and preserves 
   await expect(page.getByRole("link", { name: "Get billing help" })).toBeInViewport();
 });
 
+test.describe("Following filter", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 650 } });
+
+  test("one clear control restores matches with or without the software keyboard", async ({ page, baseURL }) => {
+    const state = await mockServices(page, baseURL);
+    state.billingEnabled = false;
+    await login(page, subscriptions);
+    await page.getByRole("button", { name: "Load more creators" }).tap();
+    const field = page.getByRole("searchbox", { name: "Filter creators you follow" });
+    const clear = page.getByRole("button", { name: "Clear filter", exact: true });
+    const rows = page.getByRole("button", { name: "Following", exact: true });
+    await expect(rows).toHaveCount(2);
+    await expect(clear).toHaveCount(0);
+    await field.fill("moon");
+    await expect(rows).toHaveCount(1);
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, "height", { value: 330, configurable: true });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(() => clear.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      const input = document.querySelector("input[type=search]")!.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.left >= input.right &&
+        Math.abs(input.top - box.top) < 1 && box.bottom <= window.visualViewport!.height - 48;
+    })).toBe(true);
+    await clear.tap();
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await expect(rows).toHaveCount(2);
+    await field.fill("@photolab");
+    await field.blur();
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Reflect.deleteProperty(viewport, "height");
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect(rows).toHaveCount(1);
+    await clear.tap();
+    await expect(field).not.toBeFocused();
+    await expect(rows).toHaveCount(2);
+    await expect(clear).toHaveCount(0);
+    await field.fill("no matches");
+    await field.press("Tab");
+    await expect(clear).toBeFocused();
+    await clear.press("Enter");
+    await expect(field).toBeFocused();
+    await expect(rows).toHaveCount(2);
+    expect(state.followReads).toBe(0);
+  });
+});
+
 test("password reset preserves the return path, and following works without billing", async ({ page, baseURL }) => {
   const state = await mockServices(page, baseURL);
   state.billingEnabled = false;
@@ -399,7 +451,7 @@ test("password reset preserves the return path, and following works without bill
   await page.getByRole("button", { name: "Clear filter" }).click();
   await expect(page.getByRole("searchbox")).toHaveValue("");
   await expect(page.getByText(artist.displayName)).toBeVisible();
-  await expect(page.getByText("Unfollowed @moonlight.")).toHaveCount(0);
+  await expect(page.getByText("Unfollowed @moonlight.")).toBeVisible();
   expect(state.following).toBe(false);
   await page.goto(profile);
   await page.getByRole("button", { name: "Follow", exact: true }).click();

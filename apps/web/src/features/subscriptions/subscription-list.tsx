@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight, Search, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { KeyboardGuide } from "@/app/keyboard-guide";
@@ -34,6 +34,8 @@ function Avatar({ profile }: { profile: Profile }) {
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
   const [feedback, setFeedback] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const keepTyping = useRef(false);
   const { account, firebaseUser } = useAuth();
   const client = useQueryClient();
   const queryKey = [...subscriptionsQueryKey, "pages", account?.userId];
@@ -65,7 +67,7 @@ export function SubscriptionList() {
 
   function filterCreators(value: string) {
     setFilter(value);
-    setFeedback("");
+    if (value) setFeedback("");
   }
 
   if (query.isPending) {
@@ -104,22 +106,40 @@ export function SubscriptionList() {
           <Link href="/explore/">Explore creators <ArrowRight size={17} aria-hidden /></Link>
         </div>
       ) : (
-        <label className={styles.search}>
-          <Search size={18} aria-hidden />
-          <input
-            type="search"
-            placeholder={query.hasNextPage ? "Filter loaded creators" : "Find a creator you follow"}
-            aria-label="Filter creators you follow"
-            value={filter}
-            onChange={(event) => filterCreators(event.target.value)}
-          />
-        </label>
+        <div className={styles.search}>
+          <label>
+            <Search size={18} aria-hidden />
+            <input
+              ref={search}
+              type="search"
+              placeholder={query.hasNextPage ? "Filter loaded creators" : "Find a creator you follow"}
+              aria-label="Filter creators you follow"
+              value={filter}
+              onChange={(event) => filterCreators(event.target.value)}
+            />
+          </label>
+          {filter && (
+            <button type="button" aria-label="Clear filter"
+              onPointerDown={event => {
+                keepTyping.current = document.activeElement === search.current;
+                if (keepTyping.current) event.preventDefault();
+              }}
+              onClick={event => {
+                filterCreators("");
+                // Keep typing if the keyboard is open. A tap after dismissal
+                // should restore the list without summoning it again.
+                if (keepTyping.current || event.detail === 0) search.current?.focus({ preventScroll: true });
+              }}
+            >
+              <X size={18} aria-hidden />
+            </button>
+          )}
+        </div>
       )}
       <p className={styles.feedback} role="status">{feedback}</p>
       {term && (following.length > 0 || query.hasNextPage) && !profiles.length && (
         <div className={styles.message}>
           {query.hasNextPage ? "No matches in loaded creators." : "No matching creators."}
-          <button type="button" onClick={() => filterCreators("")}>Clear filter</button>
         </div>
       )}
       {profiles.map((profile) => (

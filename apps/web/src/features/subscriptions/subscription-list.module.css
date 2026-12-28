@@ -158,8 +158,6 @@
 .search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 14px;
   color: var(--text-muted);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -169,6 +167,14 @@
 .search:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--button-muted);
+}
+.search label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding-inline: 14px 8px;
 }
 .search input {
   color: var(--foreground);
@@ -181,6 +187,24 @@
   height: 44px;
 }
 .search input::placeholder { color: var(--text-muted); }
+.search input::-webkit-search-cancel-button { display: none; }
+.search button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  border-radius: 11px;
+}
+.search button svg {
+  background: var(--button-muted);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+}
 @media (hover: hover) {
   .message a:hover { filter: brightness(.9); }
   .load:hover { border-color: var(--accent); }
