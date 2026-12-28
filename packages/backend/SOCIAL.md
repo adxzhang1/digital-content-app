@@ -6,7 +6,7 @@ All social endpoints require a Firebase token and completed account setup. The r
 | --- | --- |
 | GET /me/activity | Returns a page of the creator’s own current likes, follows and comments. |
 | PUT /me/activity/read | Accepts `throughId` and returns the latest acknowledged event ID. |
-| GET /me/saved | Returns `saved` in descending post ID order (newest UUIDv7 posts first). Deleted or inaccessible entries contain only a post ID. |
+| GET /me/saved | Returns `saved` in descending post ID order (newest UUIDv7 posts first). Accessible entries include `postId`, `username`, `visibility`, `caption` and an optional signed `thumbnail`. Deleted or inaccessible entries contain only a post ID. |
 | GET, PUT, DELETE /posts/{postId}/saved | Returns, sets or clears the viewer's `saved` flag. |
 | GET /posts/{postId}/comments | Returns `comments` with current author names and viewer-specific `canDelete`, newest first. |
 | POST /posts/{postId}/comments | Accepts `body` with 1 to 500 characters and an optional UUIDv4 `requestId` for retries. Limited to one comment per account per two seconds. |
