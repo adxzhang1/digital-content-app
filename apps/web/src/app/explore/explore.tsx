@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Play, Search, X } from "lucide-react";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
@@ -90,11 +90,20 @@ function Original({ creator }: { creator: Creator }) {
 
 const topics = [...new Set(collections.map(c => c.topic))];
 
-function Directory({ initial, focus, topic, people }: {
-  initial: string; focus: boolean; topic: string; people: boolean;
+const readSearch = (params: Pick<URLSearchParams, "get">) => params.get("q")?.slice(0, 60) ?? "";
+
+function Directory({ search, focus, topic, people }: {
+  search: string; focus: boolean; topic: string; people: boolean;
 }) {
-  const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
+  // Leave typing and the caret with the browser. Reflect external navigation
+  // without overwriting a keystroke ahead of Next's URL transition.
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (field && field.value !== search && readSearch(new URLSearchParams(location.search)) === search) {
+      field.value = search;
+    }
+  }, [search]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented ||
@@ -106,7 +115,6 @@ function Directory({ initial, focus, topic, people }: {
     document.addEventListener("keydown", focusSearch);
     return () => document.removeEventListener("keydown", focusSearch);
   }, []);
-  const [search, setSearch] = useState(initial);
   const username = search.trim().toLowerCase().replace(/^@/, "");
   const remote = useCreatorSearch(topic ? "" : search);
   const feature = !topic && !username && !people;
@@ -125,12 +133,25 @@ function Directory({ initial, focus, topic, people }: {
     }
   }
 
-  function url(next: string, creators = false) {
+  function url(next: string, creators = false, term = search) {
     const params = new URLSearchParams();
     if (next) params.set("topic", next);
     if (creators) params.set("view", "creators");
-    if (search) params.set("q", search);
+    if (term) params.set("q", term);
     return "/explore/" + (params.size ? "?" + params : "");
+  }
+
+  function updateSearch(value: string) {
+    const next = url(topic, people, value);
+    if (next !== location.pathname + location.search) window.history.replaceState(null, "", next);
+  }
+
+  function clearSearch() {
+    const field = input.current;
+    if (!field) return;
+    field.value = "";
+    updateSearch("");
+    field.focus();
   }
 
   return (
@@ -144,22 +165,21 @@ function Directory({ initial, focus, topic, people }: {
         </svg></h1>
         <form role="search" className={styles.search} onSubmit={event => {
           event.preventDefault();
-          event.currentTarget.querySelector("input")?.blur();
-          router.replace(url(topic, people), { scroll: false });
+          input.current?.blur();
         }}>
           <Search size={20} />
           <input ref={input} autoFocus={focus} autoComplete="off" maxLength={60} spellCheck="false" autoCapitalize="none" enterKeyHint="search"
             aria-label="Search creators and posts" aria-keyshortcuts="/" placeholder="Search creators and posts"
-            value={search} onChange={event => setSearch(event.target.value)} />
-          {search ? <button type="button" aria-label="Clear search" onClick={() => { setSearch(""); input.current?.focus(); }}><X size={18} /></button>
+            defaultValue={search} onChange={event => updateSearch(event.currentTarget.value)} />
+          {search ? <button type="button" aria-label="Clear search" onClick={clearSearch}><X size={18} /></button>
             : <kbd aria-hidden>/</kbd>}
         </form>
       </header>
       <nav aria-label="Filter content" className={styles.chips}>
-        <Link aria-current={!people && !topic ? "page" : undefined} href={url("")}>All posts</Link>
-        <Link aria-current={people ? "page" : undefined} href={url("", true)}>Creators</Link>
+        <Link prefetch={false} aria-current={!people && !topic ? "page" : undefined} href={url("")}>All posts</Link>
+        <Link prefetch={false} aria-current={people ? "page" : undefined} href={url("", true)}>Creators</Link>
         {topics.map(name => (
-          <Link key={name} aria-current={name === topic ? "page" : undefined} href={url(name ?? "")}>{name}</Link>
+          <Link prefetch={false} key={name} aria-current={name === topic ? "page" : undefined} href={url(name ?? "")}>{name}</Link>
         ))}
       </nav>
       {remote.loading && !remote.more && (
@@ -198,7 +218,7 @@ function Directory({ initial, focus, topic, people }: {
         <section className={styles.empty}>
           <h2>No matches here</h2>
           <p>Try the first letters of a username or choose another topic.</p>
-          <Link href="/explore/" onClick={() => setSearch("")}>Reset filters</Link>
+          <Link href="/explore/">Reset filters</Link>
         </section>
       )}
       {(feed.hasNextPage || feed.isError) && !topic && (!people || !username) && (
@@ -217,7 +237,7 @@ export function Explore() {
   if (profile) return <Original creator={profile} />;
   const topic = params.get("topic") ?? "";
   return (
-    <Directory key={params.get("q")} initial={params.get("q")?.slice(0, 60) ?? ""} focus={params.has("search")}
+    <Directory search={readSearch(params)} focus={params.has("search")}
       people={params.get("view") === "creators"} topic={topics.includes(topic) ? topic : ""} />
   );
 }

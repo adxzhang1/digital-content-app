@@ -27,6 +27,65 @@ async function mockSearch(page: Page, respond: (q: string, cursor: string) => Re
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+test("typed searches replace the current URL, surviving result navigation, Back and reload without Return", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [] } }));
+  await page.goto("/explore/?search=1");
+  const field = input(page);
+  await expect(field).toBeFocused();
+  const history = await page.evaluate(() => window.history.length);
+  const routeReads: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/explore/" && url.searchParams.has("_rsc")) routeReads.push(url.search);
+  });
+  await field.pressSequentially("sunset");
+  await field.press("Enter");
+  await expect(page).toHaveURL("/explore/?q=sunset");
+  await expect(field).not.toBeFocused();
+  await expect(page.getByRole("link", { name: /@kaiellis · One more wave/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /@miareyes · Still chasing/ })).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).tap();
+  await expect(page).toHaveURL("/explore/");
+  await expect(field).toBeFocused();
+  await field.pressSequentially("Mia");
+  await expect(page).toHaveURL("/explore/?q=Mia");
+  await expect(field).toBeFocused();
+  expect(await page.evaluate(() => window.history.length)).toBe(history);
+  expect(routeReads).toEqual([]);
+  const camera = page.getByRole("link", { name: /@miareyes · The camera/ });
+  await camera.tap();
+  await expect(page).toHaveURL("/?post=orbit-10");
+  await page.goBack();
+  await expect(page).toHaveURL("/explore/?q=Mia");
+  await expect(field).toHaveValue("Mia");
+  await page.reload();
+  await expect(field).toHaveValue("Mia");
+  await expect(field).not.toBeFocused();
+  await expect(camera).toBeVisible();
+});
+
+test("filter navigation restores the right text and clearing keeps only the active filter", async ({ page }) => {
+  const requests = await mockSearch(page, () => ({ json: { profiles: [] } }));
+  await page.goto("/explore/?topic=Travel");
+  const field = input(page);
+  await field.fill("lemons");
+  await expect(page).toHaveURL("/explore/?topic=Travel&q=lemons");
+  await page.getByRole("link", { name: "Outdoors", exact: true }).tap();
+  await expect(page).toHaveURL("/explore/?topic=Outdoors&q=lemons");
+  await field.fill("Oʻahu surf");
+  await expect(page.getByRole("link", { name: /@kaiellis · One more wave/ })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/explore/?topic=Travel&q=lemons");
+  await expect(field).toHaveValue("lemons");
+  await page.goForward();
+  await expect(field).toHaveValue("Oʻahu surf");
+  await page.getByRole("button", { name: "Clear search" }).tap();
+  await expect(page).toHaveURL("/explore/?topic=Outdoors");
+  await page.reload();
+  await expect(field).toHaveValue("");
+  expect(requests).toEqual([]);
+});
+
 test("matching handles keep a live creator distinct from an Orbit Original", async ({ page }) => {
   await mockSearch(page, () => ({ json: { profiles: [
     { profileId: "p_mia", username: "miareyes", displayName: "Mia Reyes", bio: "" },

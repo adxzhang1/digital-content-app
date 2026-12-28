@@ -7,6 +7,8 @@ test("a locked entry can be found by public preview without matching the private
   const post = { ...originals[0], locked: true, caption: "Private letterpress", publicPreview: "Inside the print shop" };
   assert.equal(matches(post, "Print Shop"), true);
   assert.equal(matches(post, "letterpress"), false);
+  assert.equal(matches(post, "sunset"), false);
+  assert.equal(matches(post, "Los Angeles"), false);
 });
 
 test("editorial galleries have local assets and separate routes from real creators", () => {
@@ -46,4 +48,16 @@ test("explore matches a handle, location, category or caption", () => {
     assert.ok(matches(originals[0], query));
   }
   assert.ok(!matches(originals[0], "new york"));
+});
+
+test("Originals are searchable by what appears in their images, including alternate spellings", () => {
+  const hits = query => originals.filter(post => matches(post, query)).map(post => post.postId);
+  assert.deepEqual(hits("sunset"), ["orbit-1", "orbit-7", "orbit-16"]);
+  assert.deepEqual(hits("LA palm trees"), ["orbit-1", "orbit-10"]);
+  assert.deepEqual(hits("Sunset Surf"), ["orbit-7", "orbit-16"]);
+  assert.deepEqual(hits("sunset wave"), ["orbit-7"]);
+  for (const query of ["Oahu", "Oʻahu", "O’ahu", "O'ahu", "Hawaiʻi"]) {
+    assert.deepEqual(hits(query), ["orbit-7", "orbit-16"]);
+  }
+  assert.deepEqual(hits("Mía camera"), ["orbit-10"]);
 });

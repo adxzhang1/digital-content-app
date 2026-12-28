@@ -75,10 +75,40 @@ export function uniqueCreators(profiles: Creator[]) {
   return [...new Map(profiles.map(item => [item.profileId, item])).values()];
 }
 
+// Visual subjects from the bundled galleries. Mia’s opening set also has
+// the palm-lined street and the vintage car in its second and third frames.
+const subjects = new Map([
+  ["orbit-1", "LA sunset skyline golden hour palm trees red jacket portrait vintage car"],
+  ["orbit-2", "DJ headphones club concert crowd lasers neon lights"],
+  ["orbit-3", "pool terrace lemons umbrella sea Amalfi Coast"],
+  ["orbit-4", "rain neon city street portrait leather jacket umbrellas night"],
+  ["orbit-5", "mountains lake reflection sunrise hiking trail"],
+  ["orbit-6", "artist painting studio mural ladder orange blue"],
+  ["orbit-7", "sunset surfer surfing wave ocean barrel Hawaii"],
+  ["orbit-10", "LA film camera vintage car red leather palm trees"],
+  ["orbit-11", "DJ turntable vinyl record club music"],
+  ["orbit-12", "lemons flowers boats sea hillside village Positano"],
+  ["orbit-13", "sports car neon street night rain Tokyo Tower"],
+  ["orbit-14", "camping tent mountains stars night sky Milky Way"],
+  ["orbit-15", "abstract painting brush strokes texture blue orange"],
+  ["orbit-16", "sunset beach palm trees surfers surfboards ocean Hawaii"],
+  ["orbit-motion", "video abstract purple pink light animation"],
+]);
+
+function searchable(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036fʻʼ‘’']/g, "");
+}
+
 export function matches(post: FeedPost, search: string) {
   const { username, displayName, topic } = post.profile;
-  return [username, displayName, topic, post.location, post.publicPreview, post.locked ? undefined : post.caption]
-    .some(value => value?.toLowerCase().includes(search.trim().replace(/^@/, "").toLowerCase()));
+  const identity = searchable([username, displayName, topic].join(" "));
+  const fields = [post.publicPreview];
+  if (!post.locked) fields.push(post.location, post.caption, subjects.get(post.postId));
+  const text = searchable(fields.join(" "));
+  const query = searchable(search.trim().replace(/^@/, ""));
+  // Keep short creator prefixes useful without matching “LA” in “last”.
+  return query.split(/\s+/).every(term => identity.includes(term) ||
+    (term.length <= 2 ? text.split(/[^\p{L}\p{N}]+/u).includes(term) : text.includes(term)));
 }
 
 // Anchor a gallery to a page boundary. When another page arrives, the first
