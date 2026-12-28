@@ -1,12 +1,14 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { useQueryClient } from "@tanstack/react-query";
+import { ImagePlus, MapPinOff } from "lucide-react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
 import { maxPhotoBytes } from "@/features/create-post/media";
+import { avatarInitial } from "@/features/profile/avatar-initial";
 import {
   createProfilePictureUpload,
   finishProfilePicture,
@@ -16,6 +18,7 @@ import {
   type Profile,
 } from "@/features/profile/profile-api";
 import { Modal } from "../../modal";
+import { useUnsavedEditor } from "../use-unsaved-editor";
 import styles from "../page.module.css";
 import photo from "./edit-profile-picture.module.css";
 
@@ -46,9 +49,11 @@ function PictureEditor({
   onClose, onUpdated, username, uid, profileId,
 }: EditProfilePictureProps & { uid: string; profileId: string }) {
   const client = useQueryClient();
+  // Observe the profile already loaded by Studio, including a late first read.
+  const { data: cached } = useQuery<Profile | null>({ queryKey: profileQueryKey(username), queryFn: skipToken });
+  const profile = cached?.profileId === profileId ? cached : null;
   const upload = useRef<AbortController | null>(null);
   const [uploaded, setUploaded] = useState<PictureAttempt>();
-  const [currentPhoto, setCurrentPhoto] = useState<string>();
   const [action, setAction] = useState<keyof typeof labels>("save");
   const [phase, setPhase] = useState<"editing" | "uploading" | "processing">("editing");
   const busy = phase !== "editing";
@@ -57,6 +62,14 @@ function PictureEditor({
   const [imageProgress, setImageProgress] = useState(0);
   const [error, setError] = useState("");
   const imagePreviewUrlRef = useRef("");
+  const currentPhoto = profile?.image?.url;
+  const preview = imagePreviewUrl || currentPhoto;
+  const compare = action === "changed" && !!currentPhoto;
+  const showLocationHint = !!imageFile && !busy && action === "save";
+  const hint = useId();
+  useUnsavedEditor(!!imageFile, busy || !!uploaded, uploaded
+    ? "Leave the editor? Processing may continue, and you’ll lose the option to retry this upload."
+    : "Leave while uploading? Your photo upload may be interrupted.");
 
   useLayoutEffect(() => {
     return () => {
@@ -71,7 +84,6 @@ function PictureEditor({
   function handleImageChange(file: File | undefined) {
     if (!file || upload.current) return;
     setUploaded(undefined);
-    setCurrentPhoto(undefined);
     setAction("save");
     URL.revokeObjectURL(imagePreviewUrlRef.current);
     imagePreviewUrlRef.current = "";
@@ -132,7 +144,6 @@ function PictureEditor({
         client.setQueryData(key, result.profile);
         void client.invalidateQueries({ queryKey: ["feed"] });
         setUploaded(undefined);
-        setCurrentPhoto(result.profile.image?.url);
         setAction("changed");
         setError("Your profile picture changed. Keep the current photo or replace it with your selection.");
       } else {
@@ -169,33 +180,53 @@ function PictureEditor({
   return (
     <Modal title="Edit profile picture" onClose={close}>
       <form className={styles.form} onSubmit={handleSubmit}>
-        <label>
-          Choose a JPEG, PNG or WebP photo up to 10 MB
-          <input
-            disabled={busy}
-            accept="image/jpeg,image/png,image/webp"
-            aria-label="Profile picture"
-            onChange={(event) => handleImageChange(event.target.files?.[0])}
-            type="file"
-          />
-        </label>
+        <div className={photo.panel} data-compare={compare || undefined}>
+          {compare ? (
+            <div className={photo.compare}>
+              <figure>
+                <Image alt="" src={currentPhoto} width={100} height={100} />
+                <figcaption>Current photo</figcaption>
+              </figure>
+              <figure>
+                <Image alt="" src={imagePreviewUrl} width={100} height={100} />
+                <figcaption>Selected photo</figcaption>
+              </figure>
+            </div>
+          ) : (
+            <figure className={photo.selection}>
+              <div className={`${styles.profilePicturePreview} ${photo.avatar}`}>
+                {preview ? <Image src={preview} width={112} height={112} unoptimized
+                  alt={imageFile ? "Selected profile picture" : "Current profile picture"} /> :
+                  avatarInitial(profile?.displayName ?? "", username)}
+              </div>
+              <figcaption aria-live="polite" title={imageFile?.name}>
+                {imageFile ? <bdi>{imageFile.name}</bdi> : "@" + username}
+              </figcaption>
+            </figure>
+          )}
+          <div className={photo.controls}>
+            <label className={photo.picker}>
+              <ImagePlus size={18} aria-hidden />
+              <span id={hint + "-action"}>{imageFile ? "Choose another photo" : "Choose photo"}</span>
+              <input
+                disabled={busy}
+                accept="image/jpeg,image/png,image/webp"
+                aria-label="Profile picture"
+                aria-describedby={hint + "-action " + hint}
+                onChange={(event) => handleImageChange(event.target.files?.[0])}
+                type="file"
+              />
+            </label>
+            <span className={photo.formats} id={hint}>JPEG, PNG or WebP · <span>Up to 10 MB</span></span>
+          </div>
+        </div>
 
-        {imagePreviewUrl && action === "changed" && currentPhoto ? (
-          <div className={photo.compare}>
-            <figure>
-              <Image alt="" src={currentPhoto} width={100} height={100} />
-              <figcaption>Current photo</figcaption>
-            </figure>
-            <figure>
-              <Image alt="" src={imagePreviewUrl} width={100} height={100} />
-              <figcaption>Selected photo</figcaption>
-            </figure>
-          </div>
-        ) : imagePreviewUrl ? (
-          <div className={styles.profilePicturePreview}>
-            <Image alt="" src={imagePreviewUrl} width={112} height={112} />
-          </div>
-        ) : null}
+        {showLocationHint && (
+          <p className={photo.privacy}>
+            <MapPinOff size={17} aria-hidden />
+            Photos can include location data. Turn off Location in sharing options or remove it before uploading.
+          </p>
+        )}
 
         {phase === "uploading" ? (
           <div

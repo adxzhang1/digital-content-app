@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import axe from "axe-core";
 import { expect, test, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
@@ -124,4 +126,63 @@ test("a failed edit stays recoverable and clearing the bio is a valid change", a
   await expect(dialog).toBeHidden();
   expect(state.patches).toHaveLength(2);
   expect(state.patches[1]).toEqual({ displayName: viewer.displayName, bio: "" });
+});
+
+test("the native photo picker previews the current and selected photo without uploading on selection", async ({ page, baseURL }) => {
+  const { dialog, state, save } = await studio(page, baseURL!);
+  await page.getByRole("button", { name: "Edit profile picture" }).tap();
+  const picker = dialog.getByLabel("Profile picture", { exact: true });
+  const preview = dialog.getByRole("img", { name: "Selected profile picture" });
+  await expect(dialog.getByRole("img", { name: "Current profile picture" })).toHaveAttribute("src", /avatar-1.webp/);
+  await expect(save).toBeDisabled();
+  await expect(picker).toHaveAccessibleDescription(/Choose photo.*JPEG, PNG or WebP.*Up to 10 MB/);
+  expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(dialog.getByText(/location data/)).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(picker).toBeFocused();
+  const choosing = page.waitForEvent("filechooser");
+  await picker.tap();
+  const chooser = await choosing;
+  expect(chooser.isMultiple()).toBe(false);
+  await chooser.setFiles("apps/web/public/editorial/avatar-3.webp");
+  await expect(preview).toHaveAttribute("src", /^blob:/);
+  await expect(dialog.getByText("avatar-3.webp")).toBeVisible();
+  await expect(dialog.getByText(/location data/)).toBeVisible();
+  await expect(save).toBeEnabled();
+  await declineBack(page, /Discard your unsaved changes/);
+  await expect(preview).toBeVisible();
+  expect(state.profileReads).toBe(1);
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => {
+    const engine = (window as Window & { axe?: typeof axe }).axe;
+    if (!engine) throw new Error("Accessibility checker unavailable.");
+    const { violations } = await engine.run("dialog[open]", {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    });
+    return violations.map(rule => rule.id);
+  });
+  expect(violations).toEqual([]);
+});
+
+test("photo validation, long names and rotation keep the picker usable", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  const { dialog, state, save } = await studio(page, baseURL!);
+  await page.getByRole("button", { name: "Edit profile picture" }).tap();
+  const picker = dialog.getByLabel("Profile picture", { exact: true });
+  await picker.setInputFiles({ name: "empty.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
+  await expect(dialog.getByRole("alert")).toContainText("non-empty JPEG, PNG or WebP");
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByRole("img", { name: "Current profile picture" })).toBeVisible();
+  const name = "a-very-long-image-name".repeat(8) + ".webp";
+  await picker.setInputFiles({ name, mimeType: "image/webp",
+    buffer: await readFile("apps/web/public/editorial/avatar-1.webp") });
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByText(name)).toBeVisible();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  expect(state.profileReads).toBe(1);
 });
