@@ -28,9 +28,13 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --fixture
 
 The fixture builds a separate static export in a temporary directory and starts a one-use server on a random loopback port. It ignores `ORBIT_BASE_URL`, uses Firebase's emulator transport with a local stub for sign-in and account lookup, and restricts browser requests to the same origin. The fixture API returns sample creator data and rejects writes.
 
-The test saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a separate public preview survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone with the keyboard open in both the draft composer and a private support conversation. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears. The test does not send the follow-up or exercise real account verification, uploads, billing or cloud persistence.
+The Studio test saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a public preview stays above the keyboard and survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone while editing a draft and a private support reply. Canceling navigation preserves the unsent reply. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears.
 
-A second test signs in and opens Activity with a synthetic hidden-post notice alongside a like. It filters to Notices, opens Case details, follows Appeal decision and checks Safari’s address bar for the exact Help path and appeal category. It leaves the message blank and signs out without submitting an appeal.
+The discussion test opens a two-post creator feed from the list layout of Saved, using the same routing function as CloudFront. It checks the comment field and send control against Safari's keyboard toolbar. Rotating, switching apps, reading the full caption and reopening the thread must preserve its text. A swipe to the second post must show an empty composer there. Closing the viewer must restore the Saved list.
+
+The Activity test opens a synthetic hidden-post notice alongside a like. It filters to Notices, opens Case details, follows Appeal decision and checks Safari’s address bar for the exact Help path and appeal category. It verifies that only an explicit tap inserts the case ID into the draft, then signs out.
+
+The runner fails if it sees an attempted comment or support submission. These tests do not exercise real account verification, uploads, billing or cloud persistence.
 
 ## Moderator fixture
 

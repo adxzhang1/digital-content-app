@@ -32,6 +32,19 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 5))
     }
 
+    private func checkAboveKeyboard(_ controls: XCUIElement...) {
+        let keyboard = safari.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        // The QuickType strip and form toolbar are outside the key grid.
+        let done = safari.buttons["Done"].firstMatch
+        let limit = done.waitForExistence(timeout: 2) ? min(done.frame.minY, keyboard.frame.minY) : keyboard.frame.minY
+        for control in controls {
+            XCTAssertTrue(control.isHittable, control.label)
+            XCTAssertGreaterThanOrEqual(control.frame.minY, safari.frame.minY)
+            XCTAssertLessThanOrEqual(control.frame.maxY, limit + 1, control.label)
+        }
+    }
+
     private func checkGallery(_ name: String) {
         let article = safari.otherElements.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Post by Mia Reyes")
@@ -251,7 +264,7 @@ final class SafariTests: XCTestCase {
         reveal(preview, above: save)
         preview.tap()
         preview.typeText("A city in spring")
-        XCTAssertTrue(safari.keyboards.firstMatch.waitForExistence(timeout: 3))
+        checkAboveKeyboard(preview)
         switchApps()
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertEqual(preview.value as? String, "A city in spring")
@@ -300,6 +313,79 @@ final class SafariTests: XCTestCase {
         capture("Signed out")
     }
 
+    func testProfileComment() {
+        fixtureLogin()
+        defer { device.orientation = .portrait }
+        safari.links["Saved"].firstMatch.tap()
+        let web = safari.webViews.firstMatch
+        let saved = web.links["Open post by @sunset – Saved landscape"].firstMatch
+        let list = web.switches["List view"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        list.tap()
+        XCTAssertEqual(list.value as? String, "1")
+        saved.tap()
+
+        let comments = web.buttons["Comments"].firstMatch
+        let draft = web.textFields["Add a comment"].firstMatch
+        let close = web.buttons["Close"].firstMatch
+        let send = web.buttons["Post comment"].firstMatch
+        let reply = web.staticTexts["An early start!"].firstMatch
+        let text = "I love the light"
+        XCTAssertTrue(comments.waitForExistence(timeout: 8))
+        comments.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        draft.tap()
+        draft.typeText(text)
+        checkAboveKeyboard(draft, send)
+        XCTAssertTrue(send.isEnabled)
+        capture("Typing on the first post")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, text)
+        XCTAssertTrue(reply.exists)
+        switchApps()
+        XCTAssertEqual(draft.value as? String, text)
+        capture("Same thread after rotating and switching apps")
+        close.tap()
+
+        // Compact Safari exposes this dialog trigger as a generic element.
+        let expand = web.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Read full caption")
+        ).firstMatch
+        XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        expand.tap()
+        let full = web.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Full caption")).firstMatch
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        XCTAssertTrue(full.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "my favorite.")).firstMatch.exists)
+        capture("Full caption in landscape")
+        web.buttons["Close caption"].firstMatch.tap()
+        device.orientation = .portrait
+        comments.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, text)
+        close.tap()
+
+        // Dismissing the sheet keeps this post's text. A real feed swipe
+        // must change both the discussion and the unsent text together.
+        let start = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.60))
+        let end = safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.21))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertTrue(web.staticTexts["The next landscape"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        comments.tap()
+        XCTAssertTrue(web.staticTexts["No comments yet"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(draft.value as? String, text)
+        XCTAssertFalse(send.isEnabled)
+        capture("No draft on the next post")
+        close.tap()
+        web.buttons["Close post"].firstMatch.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertEqual(list.value as? String, "1")
+        capture("Restored Saved list")
+        moreMenu.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testActivityNotices() {
         fixtureLogin()
         safari.links["Activity"].firstMatch.tap()
@@ -327,6 +413,20 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         XCTAssertFalse(send.isEnabled)
         capture("Appeal form")
+
+        let draft = safari.webViews.firstMatch.textViews.firstMatch
+        XCTAssertEqual(draft.value as? String, "")
+        let insert = safari.buttons["Insert case ID"].firstMatch
+        XCTAssertTrue(insert.waitForExistence(timeout: 5))
+        reveal(insert, above: moreMenu)
+        insert.tap()
+        XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, "Case ID 0193eeda-036f-7048-82ab-4f927c129aba\n")
+        capture("Opt-in appeal reference")
+        if safari.keyboards.firstMatch.exists {
+            safari.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
 
         // The collapsed address only shows the host. Inspect the actual destination
         // without copying anything to the shared clipboard or submitting a request.
@@ -392,6 +492,15 @@ final class SafariTests: XCTestCase {
         device.orientation = .portrait
         XCTAssertEqual(message.value as? String, "Unsent follow-up")
 
+        // Cancel a route change without staging a browser history trap or
+        // posting the text. Sign-out must still clear the private conversation.
+        safari.links["Activity"].firstMatch.tap()
+        let cancel = safari.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        capture("Confirm leaving an unsent follow-up")
+        cancel.tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(message.value as? String, "Unsent follow-up")
         menu.tap()
         safari.buttons["Sign out"].tap()
         XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))

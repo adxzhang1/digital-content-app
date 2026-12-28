@@ -55,7 +55,12 @@ if [[ "$mode" == --moderation ]]; then
   fi
 elif [[ "$mode" == --fixture ]]; then
   run_case creator testCreator "$base/fixture"
+  run_case discussion testProfileComment "$base/fixture"
   run_case notices testActivityNotices "$base/fixture"
+  if [[ -e "$work/message-attempted" ]]; then
+    echo "The read-only fixture attempted to send a comment or private message." >&2
+    exit 1
+  fi
 else
   run_case orbit-1 testGallery "${base%/}/?post=orbit-1"
   run_case orbit-motion testVideo "${base%/}/?post=orbit-motion"
