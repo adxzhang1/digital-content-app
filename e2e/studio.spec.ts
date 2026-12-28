@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "./local-test";
+import { expect, test, type Locator, type Page } from "./local-test";
+import axe from "axe-core";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 import type { Insights } from "../apps/web/src/features/create-post/insights";
 
@@ -374,6 +375,129 @@ test("the mobile create button works from Studio and preserves the sign-in desti
   await expect(editor).toBeVisible();
 });
 
+// Mobile Chrome emulation has no software keyboard. Replay the visible area
+// left by Safari's keyboard, including the pan after an input gains focus.
+async function keyboard(page: Page, height?: number, offsetTop = 0) {
+  await page.evaluate(({ height, offsetTop }) => {
+    const viewport = window.visualViewport!;
+    for (const [key, value] of Object.entries({ height, offsetTop })) {
+      if (height !== undefined) Object.defineProperty(viewport, key, { value, configurable: true });
+      else Reflect.deleteProperty(viewport, key);
+    }
+    viewport.dispatchEvent(new Event("resize"));
+    viewport.dispatchEvent(new Event("scroll"));
+  }, { height, offsetTop });
+}
+
+async function expectTypingSpace(field: Locator) {
+  await expect(field).toBeFocused();
+  await expect.poll(() => field.evaluate(control => {
+    const viewport = window.visualViewport!;
+    const dialog = control.closest("dialog")!;
+    const rect = dialog.getBoundingClientRect();
+    const footer = dialog.querySelector("footer")?.getBoundingClientRect().top ?? rect.bottom;
+    const box = control.getBoundingClientRect();
+    return box.top >= Math.max(viewport.offsetTop, rect.top) &&
+      box.bottom <= Math.min(viewport.offsetTop + viewport.height - 44, rect.bottom, footer) &&
+      document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === control;
+  })).toBe(true);
+}
+
+test("portrait typing keeps the caption and preview above the keyboard without losing the scroll position",
+  async ({ page, baseURL }) => {
+    const state = await services(page, baseURL);
+    await page.setViewportSize({ width: 402, height: 715 });
+    await login(page);
+    await page.getByRole("button", { name: "New post" }).click();
+    const editor = page.getByRole("dialog");
+    await editor.getByLabel("Attach media").setInputFiles([
+      "apps/web/public/editorial/01.webp",
+      "apps/web/public/editorial/02.webp",
+      "apps/web/public/editorial/03.webp",
+    ]);
+    await editor.getByRole("button", { name: "Move item 2 earlier" }).click();
+    const caption = editor.getByRole("textbox", { name: /Caption/ });
+    await caption.focus();
+    await keyboard(page, 355);
+    await expectTypingSpace(caption);
+    await caption.pressSequentially("Three waterfalls at dusk.");
+    await caption.blur();
+    await keyboard(page);
+    await editor.getByRole("button", { name: "Add public preview" }).click();
+    const preview = editor.getByRole("textbox", { name: "Public preview" });
+    const scroll = () => editor.evaluate(dialog => dialog.scrollTop);
+    await preview.evaluate(input => {
+      const dialog = input.closest("dialog")!;
+      const footer = dialog.querySelector("footer")!.getBoundingClientRect();
+      dialog.scrollTop += input.getBoundingClientRect().bottom - footer.top + 8;
+    });
+    await preview.tap();
+    const initial = await scroll();
+    await keyboard(page, 390, 57);
+    await expectTypingSpace(preview);
+    await preview.pressSequentially("Waterfalls in three frames.");
+    await keyboard(page, 300, 95);
+    await expectTypingSpace(preview);
+    await keyboard(page, 360, 345);
+    await expectTypingSpace(preview);
+    await expect(preview).toHaveAccessibleDescription(/Everyone can read/);
+    await page.addScriptTag({ content: axe.source });
+    const issues = await editor.evaluate(async element => {
+      const engine = (window as Window & { axe?: typeof axe }).axe;
+      if (!engine) throw new Error("Accessibility checker unavailable.");
+      const { violations } = await engine.run(element, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+        resultTypes: ["violations"],
+      });
+      return violations.flatMap(violation => violation.nodes.map(node => [violation.id, node.target, node.failureSummary]));
+    });
+    expect(issues).toEqual([]);
+    await preview.press("Enter");
+    await keyboard(page);
+    await expect.poll(scroll).toBe(initial);
+    await expect(preview).toHaveValue("Waterfalls in three frames.");
+    await expect(caption).toHaveValue("Three waterfalls at dusk.");
+    expect(state.uploaded).toBe(0);
+    // A creator can scroll back to the pictures while still editing.
+    await preview.focus();
+    await keyboard(page, 340);
+    await expectTypingSpace(preview);
+    await editor.evaluate(dialog => { dialog.scrollTop = 110; });
+    await preview.blur();
+    await keyboard(page);
+    await expect.poll(() => editor.locator("form").evaluate(form => getComputedStyle(form).paddingBottom)).toBe("0px");
+    expect(await scroll()).toBe(110);
+    await editor.getByRole("button", { name: "Save draft" }).tap();
+    await expect(page.getByText("Three waterfalls at dusk.")).toBeVisible();
+  });
+
+test("portrait typing makes room in short profile and post editors", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "Last light";
+  state.publicPreview = "Behind the lens";
+  await login(page);
+  const editor = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Edit profile", exact: true }).tap();
+  const bio = editor.getByRole("textbox", { name: /Bio/ });
+  await bio.focus();
+  await keyboard(page, 305, 15);
+  await expectTypingSpace(bio);
+  await bio.blur();
+  await keyboard(page);
+  await editor.getByRole("button", { name: "Close edit profile" }).tap();
+  await page.getByRole("button", { name: "Manage post" }).click();
+  const preview = editor.getByRole("textbox", { name: "Public preview" });
+  await preview.focus();
+  await keyboard(page, 335);
+  await expectTypingSpace(preview);
+  await preview.press("Enter");
+  await keyboard(page);
+  await expect(preview).toHaveValue("Behind the lens");
+  await expect(editor).toBeVisible();
+  expect(state.edits).toEqual([]);
+});
+
 test("Studio keeps preview text when a landscape keyboard leaves no space to type", async ({ page, baseURL }) => {
   await services(page, baseURL);
   await login(page);
@@ -385,36 +509,26 @@ test("Studio keeps preview text when a landscape keyboard leaves no space to typ
   await input.fill("The first stroke");
   await page.setViewportSize({ width: 874, height: 292 });
   await input.click();
-  // Headless Chrome does not open a software keyboard. Reproduce the small
-  // visual viewport left by Safari's keyboard and landscape tab bar.
-  async function keyboard(visibleHeight?: number) {
-    await page.evaluate(height => {
-      const viewport = window.visualViewport!;
-      if (height !== undefined) Object.defineProperty(viewport, "height", { value: height, configurable: true });
-      else Reflect.deleteProperty(viewport, "height");
-      viewport.dispatchEvent(new Event("resize"));
-    }, visibleHeight);
-  }
   // A transient collapse while the keyboard opens must not steal focus.
-  await keyboard(0);
-  await keyboard(54);
+  await keyboard(page, 0);
+  await keyboard(page, 54);
   await expect.poll(() => input.evaluate(field => field.getBoundingClientRect().bottom)).toBeLessThanOrEqual(54);
   await expect(input).toBeFocused();
   await expect(hint).not.toBeVisible();
-  await keyboard(24);
+  await keyboard(page, 24);
   await expect(input).not.toBeFocused();
-  await keyboard();
+  await keyboard(page);
   await expect(hint).toBeInViewport({ ratio: 1 });
   await expect(input).toHaveValue("The first stroke");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(hint).not.toBeVisible();
   await input.click();
-  await keyboard(320);
+  await keyboard(page, 320);
   await input.press("End");
   await input.pressSequentially(" today");
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("The first stroke today");
-  await keyboard();
+  await keyboard(page);
   await editor.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("The first stroke today")).toBeVisible();
 });

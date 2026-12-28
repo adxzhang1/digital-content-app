@@ -6,6 +6,11 @@ import styles from "./keyboard-guide.module.css";
 const minimumLineHeight = 28;
 const keyboardSettleMs = 350;
 
+function textControl(target: EventTarget | null): target is HTMLTextAreaElement | HTMLInputElement {
+  return target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement && ["text", "search", "email", "password"].includes(target.type));
+}
+
 // Place inside the form or group of text fields it protects. Safari can
 // leave a much smaller visual viewport inside the layout viewport.
 export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
@@ -28,9 +33,14 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
     const masthead = document.querySelector("body > header");
     const landscape = matchMedia("(min-width: 540px) and (max-height: 520px)");
     let timer = 0;
+    let blurFrame = 0;
     let compact: HTMLElement | undefined;
+    let correction: { original: number; applied: number } | undefined;
 
     function resetField() {
+      // Respect a manual scroll while typing. Only undo our own adjustment.
+      const restore = correction && dialog?.scrollTop === correction.applied ? correction.original : undefined;
+      correction = undefined;
       compact?.classList.remove(styles.compact);
       compact?.style.removeProperty("--typing-height");
       compact = undefined;
@@ -39,13 +49,13 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       region?.style.removeProperty("--typing-insets");
       dialog?.classList.remove(styles.alignTop);
       dialog?.style.removeProperty("--typing-top");
+      if (dialog && restore !== undefined) dialog.scrollTop = restore;
     }
 
     function fit() {
-      if (!viewport || document.hidden || !document.hasFocus() || !landscape.matches) return;
+      if (!viewport || document.hidden || !document.hasFocus() || (!dialog && !landscape.matches)) return;
       const field = document.activeElement;
-      if (!region?.contains(field) || !(field instanceof HTMLTextAreaElement ||
-          (field instanceof HTMLInputElement && ["text", "search", "email", "password"].includes(field.type)))) return;
+      if (!region?.contains(field) || !textControl(field)) return;
       if (viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
         resetField();
         return;
@@ -56,9 +66,13 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       // second time would move a visible field back under the keyboard.
       // Only the fixed dialog needs the layout-to-visual offset.
       const offset = dialog ? Math.max(0, viewport.offsetTop) : 0;
-      const visibleTop = offset + 2;
-      const visibleBottom = offset + viewport.height - 2;
+      const portrait = dialog && !landscape.matches;
+      const visibleTop = offset + (portrait ? 12 : 2);
+      // Leave room for Safari's floating address and keyboard controls.
+      const inset = portrait ? Math.min(56, viewport.height / 5) : 2;
+      const visibleBottom = offset + viewport.height - inset;
       if (visibleBottom - visibleTop < minimumLineHeight) {
+        if (portrait) return;
         // With Safari's tab row, accessory bar and keyboard all showing,
         // the viewport can stay at zero height. Never accept blind typing.
         field.blur();
@@ -67,6 +81,23 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       }
 
       setNeedsPortrait(false);
+      const footer = portrait ? region.querySelector(":scope > footer") : null;
+      if (portrait) {
+        const rect = dialog.getBoundingClientRect();
+        const edge = footer?.getBoundingClientRect().top ?? rect.bottom;
+        const box = field.getBoundingClientRect();
+        if (box.top >= Math.max(rect.top + 8, visibleTop) &&
+            box.bottom <= Math.min(rect.bottom - 8, edge - 8, visibleBottom)) return;
+
+        if (correction?.applied !== dialog.scrollTop) {
+          correction = { original: dialog.scrollTop, applied: dialog.scrollTop };
+        }
+        // A short, centered dialog may have no scroll range at all. Add
+        // temporary space before measuring it and the field a second time.
+        const after = Math.max(0, window.innerHeight - visibleBottom);
+        region.style.setProperty("--typing-insets", offset + "px " + after + "px");
+        region.classList.add(styles.scrollRoom);
+      }
       // A centered dialog or fixed masthead can consume the strip left
       // above the keyboard. Move it only if a full line couldn't fit.
       const headerBottom = masthead?.getBoundingClientRect().bottom ?? 0;
@@ -83,7 +114,7 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       const frameTop = bounds?.top ?? (hideNavigation ? 0 : headerBottom);
       const frameBottom = bounds?.bottom ?? window.innerHeight;
       const top = Math.max(frameTop + 2, visibleTop);
-      const bottom = Math.min(frameBottom - 2, visibleBottom);
+      const bottom = Math.min(frameBottom - 2, visibleBottom, (footer?.getBoundingClientRect().top ?? Infinity) - 8);
       const room = Math.floor(bottom - top);
       if (room < field.getBoundingClientRect().height || compact === field) {
         compact = field;
@@ -91,23 +122,24 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
         field.classList.add(styles.compact);
       }
       // Provide enough temporary scroll range even for the last field.
-      const before = dialog ? top - frameTop : 0;
-      region.style.setProperty("--typing-insets", before + "px " + (frameBottom - bottom) + "px");
-      region.classList.add(styles.scrollRoom);
+      if (!portrait) {
+        const before = dialog ? top - frameTop : 0;
+        region.style.setProperty("--typing-insets", before + "px " + (frameBottom - bottom) + "px");
+        region.classList.add(styles.scrollRoom);
+      }
       const box = field.getBoundingClientRect();
       if (box.top < top || box.bottom > bottom) {
         const shift = (box.top + box.bottom - top - bottom) / 2;
         if (dialog) dialog.scrollTop += shift;
         else window.scrollBy({ top: shift, behavior: "instant" });
       }
+      if (correction && dialog) correction.applied = dialog.scrollTop;
     }
 
     function schedule() {
       window.clearTimeout(timer);
-      if (!landscape.matches) {
-        resetField();
-        setNeedsPortrait(false);
-      } else if (!document.hidden) {
+      if (!landscape.matches && !dialog) return;
+      if (!document.hidden) {
         // Wait out intermediate zero-height frames during rotation, keyboard
         // animation and app switching before deciding if a line really fits.
         timer = window.setTimeout(fit, keyboardSettleMs);
@@ -115,14 +147,27 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
     }
     const lifetime = new AbortController();
     const { signal } = lifetime;
-    region.addEventListener("focusin", schedule, { signal });
-    region.addEventListener("focusout", resetField, { signal });
+    region.addEventListener("focusin", event => {
+      if (textControl(event.target)) cancelAnimationFrame(blurFrame);
+      schedule();
+    }, { signal });
+    region.addEventListener("focusout", () => {
+      // Finish a tap on a dialog action before changing the scroll position.
+      cancelAnimationFrame(blurFrame);
+      if (correction) blurFrame = requestAnimationFrame(resetField);
+      else resetField();
+    }, { signal });
     viewport.addEventListener("resize", schedule, { signal });
     viewport.addEventListener("scroll", schedule, { signal });
     document.addEventListener("visibilitychange", schedule, { signal });
-    landscape.addEventListener("change", schedule, { signal });
+    landscape.addEventListener("change", () => {
+      resetField();
+      setNeedsPortrait(false);
+      schedule();
+    }, { signal });
     return () => {
       window.clearTimeout(timer);
+      cancelAnimationFrame(blurFrame);
       lifetime.abort();
       resetField();
     };
