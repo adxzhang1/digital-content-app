@@ -219,7 +219,14 @@ export function SupportButton({
   if (!data) return null;
   const join = canJoin(data);
   if (!data.enabled || (!join && !data.membership)) {
-    return showUnavailable ? <p className={styles.message}>Memberships unavailable</p> : null;
+    return showUnavailable ? (
+      <div className={styles.closedOffer}>
+        <span>Memberships aren’t available right now.</span>
+        <a className={styles.trigger} href={`/profiles/${encodeURIComponent(creator.username)}/`}>
+          View creator <ArrowUpRight size={16} aria-hidden />
+        </a>
+      </div>
+    ) : null;
   }
   if (!join) {
     return <Link className={styles.trigger} href="/me/subscriptions/">Manage membership</Link>;

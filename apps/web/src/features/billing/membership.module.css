@@ -107,6 +107,19 @@
 
 .unavailable svg { color: var(--accent); flex: none; }
 
+.closedOffer {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  font-size: .875rem;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+@media (max-height: 500px) {
+  .closedOffer { gap: 6px; }
+}
+
 .artwork { width: 100%; }
 .intro .artwork { width: 132px; margin-bottom: 6px; }
 

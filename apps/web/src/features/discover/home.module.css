@@ -200,9 +200,7 @@
   .author strong { font-size: 14px; }
   .author a div span { font-size: 12px; }
   .author a > span { max-width: 34px; max-height: 34px; }
-  .locked { padding: 10px; gap: 8px; }
   .locked h2 { font-size: 18px; }
-  .locked > div:first-child { display: none; }
 }
 
 @media (max-width: 374px) {
@@ -212,4 +210,6 @@
 }
 @media (max-height: 600px) {
   .card:has(.original) img { object-position: 50% 22%; }
+  .locked { padding: 10px; gap: 8px; }
+  .locked > div:first-child { display: none; }
 }

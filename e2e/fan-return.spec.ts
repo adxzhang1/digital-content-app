@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./local-test";
-import { cors, mockIdentity, viewer } from "./mock-identity";
+import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
 
@@ -25,8 +25,13 @@ async function openSecondPost(
   };
   const locked = visibility !== "PUBLIC";
   const plan = billingEnabled ? { amountCents: 500, mode: "test", currency: "usd" } : null;
+  const offer = {
+    enabled: billingEnabled, available: billingEnabled, mode: billingEnabled ? "test" : null,
+    amountCents: 500, currency: "usd", membership: null as null | { active: boolean; status: string },
+  };
   const selected = {
     ...first, postId: "selected", visibility, locked, caption: locked ? "" : "Second shot",
+    publicPreview: visibility === "MEMBERS" ? "Members’ edition · Pigment notes and a full brush guide." : undefined,
     membershipPlan: visibility === "MEMBERS" ? plan : undefined,
     media: locked ? [] : [media], thumbnail: locked ? null : media,
   };
@@ -47,15 +52,15 @@ async function openSecondPost(
       case "/me": return send({ status: "ready", user: viewer });
       case "/profiles/mira": return send({ profile: creator });
       case "/subscriptions/profile/creator": return send({ subscribed: false });
-      case "/billing/creators/creator":
-        return send({ enabled: true, available: true, mode: "test", amountCents: 500, currency: "usd", membership: null });
+      case "/billing/creators/creator": return send(offer);
       case "/public/profiles/mira/posts":
       case "/profiles/mira/posts":
       case "/discover":
       case "/feed": return send({ posts: [first, selected] });
       case "/profiles/mira/posts/first": return send({ post: first });
       case "/profiles/mira/posts/selected": return locked
-        ? send({ code: "POST_LOCKED", profileId: creator.profileId, visibility, membershipPlan: selected.membershipPlan }, 403)
+        ? send({ code: "POST_LOCKED", profileId: creator.profileId, visibility,
+          membershipPlan: selected.membershipPlan, publicPreview: selected.publicPreview }, 403)
         : send({ post: selected });
       default: return route.abort();
     }
@@ -65,7 +70,7 @@ async function openSecondPost(
   await expect(article).toContainText(first.caption);
   await page.getByRole("button", { name: "Next post" }).tap();
   await expect(article).not.toContainText(first.caption);
-  return { article, writes };
+  return { article, writes, offer };
 }
 
 async function completeSignIn(page: Page, destination: string) {
@@ -118,6 +123,34 @@ test("disabled billing does not invite a guest to join from a post or profile", 
   await page.goto(permalink);
   await expect(page.getByText(/Paid memberships aren’t available/)).toBeVisible();
   await expect(page.getByRole("link", { name: "View creator" })).toHaveAttribute("href", "/profiles/mira/");
+  expect(writes).toEqual([]);
+});
+
+test("unavailable member locks link signed-in readers to the creator without offering a free unlock", async ({ page, baseURL }) => {
+  const { article, writes, offer } = await openSecondPost(page, baseURL!, "MEMBERS", false);
+  await login(page, "/");
+  await expect(article).toContainText("Opening shot");
+  await page.getByRole("button", { name: "Next post" }).tap();
+  for (const path of ["/", permalink]) {
+    if (path === permalink) await page.goto(path);
+    const link = page.getByRole("link", { name: "View creator" });
+    const message = page.getByText("Memberships aren’t available right now.", { exact: true });
+    await expect(message).toBeVisible();
+    await expect(link).toHaveAttribute("href", "/profiles/mira/");
+    await expect(page.getByRole("button", { name: /^Follow$|^Join/ })).toHaveCount(0);
+    for (const [width, height] of [[320, 568], [568, 320], [874, 293], [390, 690]]) {
+      await page.setViewportSize({ width, height });
+      await expect(message).toBeInViewport({ ratio: 1 });
+      await expect(link).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    await link.tap();
+    await expect(page.getByRole("heading", { name: creator.displayName })).toBeVisible();
+  }
+  offer.enabled = true;
+  offer.membership = { active: false, status: "past_due" };
+  await page.goto(permalink);
+  await expect(page.getByRole("link", { name: "Manage membership" })).toHaveAttribute("href", "/me/subscriptions/");
   expect(writes).toEqual([]);
 });
 
