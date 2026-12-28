@@ -154,13 +154,22 @@ const more = (page: Page) => page.getByRole("button", { name: "More", exact: tru
 const entry = (page: Page) => page.getByRole("link", { name: "Moderation", exact: true });
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 
-async function prepareDecision(page: Page, action: string, rationale: Rationale) {
+const confirmations = {
+  "Dismiss report": "Confirm dismissal",
+  "Hide post": "Confirm hiding this post",
+  "Clear preview": "Confirm preview removal",
+  "Remove comment": "Confirm removal",
+  "Restore post": "Confirm restoration",
+};
+
+async function prepareDecision(page: Page, action: keyof typeof confirmations, rationale: Rationale) {
   await button(page, action).click();
   const dialog = page.getByRole("dialog");
-  const confirm = dialog.getByRole("button", { name: /^Confirm/i });
+  const confirm = dialog.getByRole("button", { name: confirmations[action], exact: true });
   await expect(confirm).toBeDisabled();
   await dialog.getByLabel("Reason for decision").selectOption(rationale);
   await expect(confirm).toBeEnabled();
+  await expect(confirm).not.toBeFocused();
   return confirm;
 }
 
@@ -201,6 +210,7 @@ test("moderators enter via More, filter the queue and page without reading repor
   await expect(button(page, /^Review post/)).toHaveCount(0);
   await expect(button(page, /^Review comment/)).toHaveCount(0);
   await expect(page.getByText("No matches on this page.")).toBeVisible();
+  await expect(button(page, "Clear filters")).toBeVisible();
   await button(page, "Next page").click();
   await expect(button(page, /^Review comment/)).toBeVisible();
   expect(state.queries.at(-1)).toEqual({ target: "comment", reason: "harassment", cursor: "next-page" });
@@ -208,9 +218,49 @@ test("moderators enter via More, filter the queue and page without reading repor
   await button(page, "Previous page").click();
   await expect(page.getByText("No matches on this page.")).toBeVisible();
   expect(state.queries.at(-1)).toEqual({ target: "comment", reason: "harassment" });
+  await button(page, "Clear filters").tap();
+  await expect(button(page, /^Review post/)).toBeVisible();
+  expect(state.queries.at(-1)).toEqual({});
   expect(state.reviews).toEqual([]);
   expect(state.photos).toEqual([]);
   await checkLayout(page);
+});
+
+test("empty report filters reset both choices and any cursor without opening evidence", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL!);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await login(page, "/moderation/");
+  const type = page.getByRole("combobox", { name: "Report type" });
+  const reason = page.getByRole("combobox", { name: "Report reason" });
+  for (const control of [type, reason]) {
+    await expect(control).toBeVisible();
+    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  await type.selectOption("comment");
+  await reason.selectOption("spam");
+  await expect(page.getByText("No reports match these filters.")).toBeVisible();
+  const clear = button(page, "Clear filters");
+  await expect(clear).toBeInViewport();
+  await checkLayout(page);
+  state.pageSize = 2;
+  await clear.tap();
+  await expect(type).toHaveValue("");
+  await expect(reason).toHaveValue("");
+  await expect(button(page, /^Review post/)).toBeVisible();
+  await type.selectOption("post");
+  await button(page, "Next page").tap();
+  await expect(page.getByText("No matches on this page.")).toBeVisible();
+  await expect(button(page, "Previous page")).toBeEnabled();
+  await expect(button(page, "Next page")).toBeDisabled();
+  await clear.tap();
+  await expect(button(page, /^Review post/)).toBeVisible();
+  await expect(page.getByText("Page 1")).toBeVisible();
+  expect(state.queries.at(-1)).toEqual({});
+  await button(page, "Decisions").tap();
+  await expect(page.getByText("No decisions recorded here yet.")).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  expect(state.reviews).toEqual([]);
+  expect(state.writes).toEqual([]);
 });
 
 test("removing a comment requires a separate review, rationale and confirmation", async ({ page, baseURL }) => {

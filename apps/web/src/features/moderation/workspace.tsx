@@ -198,7 +198,11 @@ function Desk({ uid }: { uid: string }) {
             : <CaseFinder key={page.caseId} caseId={page.caseId} find={caseId => navigate({ caseId })} />}
           {data ? (
             <Queue data={data} active={selection?.source} open={open}
-              filtered={!!filter.target || !!filter.reason} singleCase={!!page.caseId} page={cursors.length + 1}
+              singleCase={!!page.caseId} page={cursors.length + 1}
+              clearFilters={isOpen && (filter.target || filter.reason) ? () => {
+                navigate({ filter: {} });
+                list.current?.focus();
+              } : undefined}
               next={() => { if (data.nextCursor) navigate({ cursors: [...cursors, data.nextCursor] }); }}
               previous={() => navigate({ cursors: cursors.slice(0, -1) })}
             />

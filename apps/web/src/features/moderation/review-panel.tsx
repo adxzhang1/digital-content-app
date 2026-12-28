@@ -40,7 +40,7 @@ function DecisionDialog({ action, cancel, confirm, saving }: {
         <div className={styles.actions}>
           <button type="button" className={styles.secondary} disabled={saving} onClick={cancel}>Cancel</button>
           <button type="submit" className={buttonStyle(action)} disabled={saving || !reason}>
-            {saving ? "Saving…" : "Confirm " + actions[action].name.toLowerCase()}
+            {saving ? "Saving…" : actions[action].confirm}
           </button>
         </div>
       </form>

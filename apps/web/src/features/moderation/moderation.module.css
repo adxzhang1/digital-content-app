@@ -86,6 +86,14 @@
 .inbox, .panel { min-width: 0; }
 .inbox:focus, .panel:focus { outline: none; }
 .filters { margin-bottom: 12px; }
+.filter { flex: 1; min-width: 0; position: relative; }
+.filter svg {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
 .finder input {
   min-width: 0;
   flex: 1;
@@ -107,6 +115,15 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   text-overflow: ellipsis;
+}
+/* Safari's native select chrome can ignore min-height on iPhone. */
+.page .filter select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding-right: 31px;
+  font-size: 1rem;
 }
 .rows { display: grid; list-style: none; gap: 8px; }
 .rows li { min-width: 0; }

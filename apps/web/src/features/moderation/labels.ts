@@ -23,25 +23,25 @@ export const rationales: Record<Rationale, string> = {
   mistake: "Hidden by mistake",
 };
 
-export const actions: Record<Action, { name: string; past: string; description: string }> = {
+export const actions: Record<Action, { name: string; past: string; confirm: string; description: string }> = {
   resolve: {
-    name: "Dismiss report", past: "Report dismissed",
+    name: "Dismiss report", past: "Report dismissed", confirm: "Confirm dismissal",
     description: "Close this report and leave the content as it is. Other reports will stay open.",
   },
   "hide-post": {
-    name: "Hide post", past: "Post hidden",
+    name: "Hide post", past: "Post hidden", confirm: "Confirm hiding this post",
     description: "Remove the post from feeds, profiles and shared links for all viewers. A moderator can review it for restoration in Decisions.",
   },
   "remove-comment": {
-    name: "Remove comment", past: "Comment removed",
+    name: "Remove comment", past: "Comment removed", confirm: "Confirm removal",
     description: "Permanently delete this comment and its activity notification. This cannot be undone.",
   },
   "clear-preview": {
-    name: "Clear preview", past: "Preview cleared",
+    name: "Clear preview", past: "Preview cleared", confirm: "Confirm preview removal",
     description: "Permanently remove the public preview text. The post and its audience stay the same. This cannot be undone.",
   },
   "restore-post": {
-    name: "Restore post", past: "Post restored",
+    name: "Restore post", past: "Post restored", confirm: "Confirm restoration",
     description: "Make the post available again with its original audience and publication date.",
   },
 };

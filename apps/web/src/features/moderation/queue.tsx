@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, ChevronRight, FileText, Image, Inbox, MessageSquare, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, FileText, Image, Inbox, MessageSquare, Search, X } from "lucide-react";
 import { useState } from "react";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
@@ -11,22 +11,28 @@ export function Filters({ filter, update }: {
 }) {
   return (
     <div className={styles.filters}>
-      <select aria-label="Report type" value={filter.target ?? ""} onChange={e => {
-        const { reason } = filter;
-        const target = e.currentTarget.value as Target | "";
-        update({ ...(reason && { reason }), ...(target && { target }) });
-      }}>
-        <option value="">All types</option>
-        {Object.entries(targetNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
-      <select aria-label="Report reason" value={filter.reason ?? ""} onChange={e => {
-        const { target } = filter;
-        const reason = e.currentTarget.value as Reason | "";
-        update({ ...(target && { target }), ...(reason && { reason }) });
-      }}>
-        <option value="">All reasons</option>
-        {Object.entries(reasonNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
+      <div className={styles.filter}>
+        <select aria-label="Report type" value={filter.target ?? ""} onChange={e => {
+          const { reason } = filter;
+          const target = e.currentTarget.value as Target | "";
+          update({ ...(reason && { reason }), ...(target && { target }) });
+        }}>
+          <option value="">All types</option>
+          {Object.entries(targetNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <ChevronDown size={16} aria-hidden />
+      </div>
+      <div className={styles.filter}>
+        <select aria-label="Report reason" value={filter.reason ?? ""} onChange={e => {
+          const { target } = filter;
+          const reason = e.currentTarget.value as Reason | "";
+          update({ ...(target && { target }), ...(reason && { reason }) });
+        }}>
+          <option value="">All reasons</option>
+          {Object.entries(reasonNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <ChevronDown size={16} aria-hidden />
+      </div>
     </div>
   );
 }
@@ -126,11 +132,11 @@ function DecisionRow({ item, active, open }: { item: Decision; active: boolean; 
   );
 }
 
-export function Queue({ data, active, open, filtered, singleCase, page, previous, next }: {
+export function Queue({ data, active, open, clearFilters, singleCase, page, previous, next }: {
   data: Reports | Decisions;
   active?: ReviewSource;
   open: Inspect;
-  filtered: boolean;
+  clearFilters?: () => void;
   singleCase: boolean;
   page: number;
   previous: () => void;
@@ -145,12 +151,13 @@ export function Queue({ data, active, open, filtered, singleCase, page, previous
   return (
     <>
       {rows.length ? <ul className={styles.rows}>{rows}</ul> : (
-        <div className={styles.empty} role="status">
+        <div className={styles.empty}>
           <Inbox size={24} aria-hidden />
-          <p>{singleCase ? "No matching case is available to you."
+          <p role="status">{singleCase ? "No matching case is available to you."
             : paged ? "No matches on this page."
             : "decisions" in data ? "No decisions recorded here yet."
-            : filtered ? "No reports match these filters." : "No open reports to review."}</p>
+            : clearFilters ? "No reports match these filters." : "No open reports to review."}</p>
+          {clearFilters && <button type="button" className={styles.secondary} onClick={clearFilters}>Clear filters</button>}
         </div>
       )}
       {paged && (
