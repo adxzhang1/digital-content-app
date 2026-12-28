@@ -5,7 +5,7 @@ import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscripti
 import { fetchFreshMedia } from "./media-refresh";
 import { recordMediaDeletion } from "./pending-media-deletions";
 import { checkPostAccess, withPostAccess } from "./post-access";
-import { postDetailQueryKey, restoreFollowerPost, revokePostAccess, type PostsPage } from "./post-cache";
+import { postDetailQueryKey, restoreCheckedPost, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 export {
@@ -22,9 +22,10 @@ async function requestPosts(
 ) {
   const prefix = authenticated ? "" : "/public";
   const url = `${apiBaseUrl}${prefix}/profiles/${encodeURIComponent(username)}/posts${suffix}`;
+  const timeout = AbortSignal.timeout(12_000);
   return fetch(url, {
     cache: "no-store",
-    signal,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: authenticated
       ? { authorization: `Bearer ${await getCurrentIdToken()}` }
       : undefined,
@@ -68,7 +69,7 @@ export async function fetchThumbnails(username: string, ids: string[], authentic
   return urls;
 }
 
-class PostUnavailable extends Error {}
+export class PostUnavailable extends Error {}
 
 export function detailOptions(username: string, postId: string, userId?: string) {
   return {
@@ -88,8 +89,8 @@ export function detailOptions(username: string, postId: string, userId?: string)
           } else if (userId && post.visibility === "MEMBERS") {
             void client.invalidateQueries({ queryKey: ["billing", "offer", userId, post.profileId] });
           }
-        } else if (userId && !signal.aborted && post.visibility === "FOLLOWERS") {
-          restoreFollowerPost(client, username, userId, post);
+        } else if (userId && !signal.aborted) {
+          restoreCheckedPost(client, username, userId, post);
         }
         return post;
       } catch (error) {

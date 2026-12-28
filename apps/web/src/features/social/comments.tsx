@@ -3,6 +3,7 @@ import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { avatarInitial } from "@/features/profile/avatar-initial";
+import { denyViewerPosts, PostAccessDenied, revokePostAccess } from "@/features/profile/post-cache";
 import { firebaseAuth } from "@/lib/firebase";
 import { useEditorial } from "./editorial";
 import { ReportContent, type CommentTarget } from "./post-options";
@@ -12,12 +13,13 @@ import styles from "./sheet.module.css";
 type Submission = { body: string; requestId: string };
 type Change = Submission | { deleteId: string };
 
-function accessDenied(error: unknown) {
+function accessDenied(error: unknown): error is SocialRequestError {
   return error instanceof SocialRequestError && [401, 403, 404].includes(error.status);
 }
 
-export function Comments({ postId, userId, edited, setEdited, report, onReport }: {
+export function Comments({ postId, username, userId, edited, setEdited, report, onReport }: {
   postId: string;
+  username: string;
   userId?: string;
   edited?: string;
   setEdited: (value: string | undefined) => void;
@@ -51,7 +53,13 @@ export function Comments({ postId, userId, edited, setEdited, report, onReport }
       try {
         return await socialApi.comments(postId, pageParam, signal);
       } catch (error) {
-        if (!signal.aborted && accessDenied(error)) discardDraft();
+        if (!signal.aborted && userId && firebaseUser && firebaseAuth.currentUser === firebaseUser && accessDenied(error)) {
+          discardDraft();
+          // GET checks the post itself. A 404 hides both locks and removed
+          // posts. Authentication and onboarding denials affect the session.
+          if (error.status === 404) revokePostAccess(client, username, userId, { kind: "recheck", postId });
+          else denyViewerPosts(client, userId, new PostAccessDenied());
+        }
         throw error;
       }
     },
@@ -104,9 +112,11 @@ export function Comments({ postId, userId, edited, setEdited, report, onReport }
       }
       if (!local) await client.invalidateQueries({ queryKey });
     },
-    onError: async error => {
+    onError: async (error, change) => {
       if (accessDenied(error)) {
-        discardDraft();
+        // A concurrent deletion can remove just this reply. Keep the
+        // writer's unrelated draft until the discussion GET checks access.
+        if (error.status !== 404 || !("deleteId" in change)) discardDraft();
         client.setQueryData(queryKey, { pages: [{ comments: [], commentCount: 0 }], pageParams: [undefined] });
         await client.invalidateQueries({ queryKey });
       }

@@ -57,7 +57,8 @@ export type ProfilePostSummary = {
   commentCount?: number;
   visibility?: PostVisibility;
   locked?: boolean;
-  // Local redaction after losing a paid grant. A separate follow may still apply.
+  // Keep the post hidden pending a fresh access check after a lost
+  // membership (a separate follow may still apply) or rejected discussion.
   checkFollowerAccess?: boolean;
 };
 

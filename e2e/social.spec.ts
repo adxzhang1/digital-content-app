@@ -590,10 +590,10 @@ test("comments revalidate before composing or revealing previously accessible re
   await expect(dialog.getByText("Loading comments…")).toBeVisible();
   await expect(dialog.getByText("Private discussion")).toHaveCount(0);
   release();
-  await expect(dialog.getByRole("alert")).toHaveText("Post unavailable.");
-  await expect(dialog.getByText("Private discussion")).toHaveCount(0);
-  await expect(dialog.getByRole("textbox")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Try again" }).tap();
+  await expect(dialog).toHaveCount(0);
+  // The fresh detail permits this post again. Reopen the discussion
+  // explicitly, without restoring the revoked draft.
+  await button.tap();
   await expect(dialog.getByRole("textbox")).toHaveValue("");
 });
 

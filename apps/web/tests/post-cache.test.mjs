@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient, QueryObserver, isCancelledError } from "@tanstack/react-query";
 import {
-  denyViewerPosts, PostAccessDenied, postDetailQueryKey, postsPageKey, restoreFollowerPost, revokePostAccess,
+  denyViewerPosts, PostAccessDenied, postDetailQueryKey, postsPageKey, restoreCheckedPost, revokePostAccess,
 } from "../src/features/profile/post-cache.ts";
 import { postHeadline } from "../src/features/profile/profile-data.ts";
 
@@ -114,7 +114,7 @@ test("a membership lock redacts both grants until an independent follow is confi
   assert.equal(client.getQueryData(grid).pages[0].posts[0].thumbnail, null);
   assert.equal(client.getQueryData(detailKey("alice")).locked, true);
   assert.equal(client.getQueryState(detailKey("alice")).isInvalidated, true);
-  restoreFollowerPost(client, "mira", "alice", { ...post, caption: "New", media: [{ url: "renewed" }] });
+  restoreCheckedPost(client, "mira", "alice", { ...post, caption: "New", media: [{ url: "renewed" }] });
   assert.equal(records()[1].caption, "New");
   assert.deepEqual(records()[1].media, [{ url: "renewed" }]);
   assert.equal(records()[1].locked, false);
@@ -128,7 +128,7 @@ test("a followers lock rules out paid access and cannot be reversed by a late fo
   revokePostAccess(client, "mira", "alice", {
     kind: "locked", profileId: "creator", postId: post.postId, visibility: "FOLLOWERS",
   });
-  restoreFollowerPost(client, "mira", "alice", post);
+  restoreCheckedPost(client, "mira", "alice", post);
   const rows = client.getQueryData(key).pages[0].posts;
   assert.deepEqual(rows.map(row => row.visibility), ["FOLLOWERS", "MEMBERS"]);
   assert.ok(rows.every(row => row.locked && !row.checkFollowerAccess && !row.caption && !row.media.length));
@@ -153,4 +153,49 @@ test("an in-flight profile refresh cannot revive a rejected thumbnail", async ()
   assert.equal(current.locked, true);
   assert.equal(current.visibility, "MEMBERS");
   assert.equal(current.thumbnail, null);
+});
+
+test("a denied discussion cancels the older detail and rechecks only the matching post and viewer", async () => {
+  const client = new QueryClient();
+  const key = detailKey("alice");
+  const grid = postsPageKey("mira", "alice");
+  const old = { ...post, visibility: "MEMBERS", publicPreview: "Retired line" };
+  const neighbor = { ...old, postId: "next" };
+  const list = pages([old, neighbor]);
+  for (const viewer of ["alice", "bob"]) {
+    client.setQueryData(detailKey(viewer), old);
+    client.setQueryData(feedKey(viewer), list);
+  }
+  client.setQueryData(grid, pages([{ ...old, thumbnail: old.media[0] }]));
+  const requests = [];
+  const observer = new QueryObserver(client, {
+    queryKey: key, staleTime: Infinity,
+    queryFn: ({ signal }) => new Promise(resolve => requests.push({ signal, resolve })),
+  });
+  const stop = observer.subscribe(() => {});
+  const pending = observer.refetch();
+  revokePostAccess(client, "mira", "alice", { kind: "recheck", postId: post.postId });
+  assert.equal(requests.length, 2);
+  assert.ok(requests[0].signal.aborted);
+  requests[0].resolve(old);
+  await pending;
+  const current = () => client.getQueryData(feedKey("alice")).pages[0].posts;
+  const [redacted, other] = current();
+  assert.equal(redacted.locked, true);
+  assert.equal(redacted.caption, "");
+  assert.equal(redacted.publicPreview, undefined);
+  assert.deepEqual(redacted.media, []);
+  assert.deepEqual(client.getQueryData(key), redacted);
+  assert.equal(client.getQueryData(grid).pages[0].posts[0].thumbnail, null);
+  assert.deepEqual(other, neighbor);
+  assert.deepEqual(client.getQueryData(detailKey("bob")), old);
+  assert.deepEqual(client.getQueryData(feedKey("bob")), list);
+  const fresh = { ...old, publicPreview: undefined, caption: "Renewed", media: [{ url: "fresh" }] };
+  restoreCheckedPost(client, "mira", "alice", fresh);
+  requests[1].resolve(fresh);
+  assert.equal(current()[0].locked, false);
+  assert.equal(current()[0].caption, "Renewed");
+  assert.deepEqual(current()[0].media, fresh.media);
+  assert.deepEqual(client.getQueryData(grid).pages[0].posts[0].thumbnail, fresh.media[0]);
+  stop();
 });

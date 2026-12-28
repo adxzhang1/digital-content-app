@@ -258,6 +258,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
           {(panel === "comments" || typeof panel === "object") && (
             <Comments
               postId={postId}
+              username={profile.username}
               userId={userId}
               edited={edited}
               setEdited={setEdited}

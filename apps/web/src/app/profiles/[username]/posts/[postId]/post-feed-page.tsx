@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
-import { detailOptions } from "@/features/profile/profile-post-api";
+import { detailOptions, PostUnavailable } from "@/features/profile/profile-post-api";
 import { PostAccessDenied } from "@/features/profile/post-cache";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import {
@@ -47,7 +47,9 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
   // single post directly rather than reading the creator's entire archive.
   const direct = useQuery({
     ...detailOptions(username, initialPostId, account?.userId),
-    enabled: !denied && !listed && !query.isPending,
+    // A definitive detail 404 also removes the post from this list. Don't
+    // repeat that same request as a permalink lookup. Try again stays manual.
+    enabled: detail => !denied && !listed && !query.isPending && !(detail.state.error instanceof PostUnavailable),
   });
   const directPosts = useMemo<PostFeedPost[]>(() => direct.data
     ? [{ ...direct.data, username, thumbnail: null }]

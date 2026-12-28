@@ -57,7 +57,8 @@ type Timeline = InfiniteData<{ posts: Post[] }>;
 type Revocation =
   | { kind: "unfollow"; profileId: string }
   | ({ kind: "locked" } & Pick<ProfilePostSummary, "profileId" | "postId" | "visibility" | "publicPreview" | "membershipPlan">)
-  | { kind: "deleted"; postId: string };
+  | { kind: "deleted"; postId: string }
+  | { kind: "recheck"; postId: string };
 
 // Invalidation alone leaves the old data visible while fetching, or indefinitely
 // on a network error. Strip the affected records first. A paid member may still
@@ -70,7 +71,7 @@ export function revokePostAccess(
 ) {
   const viewer = userId ?? null;
   function matches(post: Post) {
-    if (change.kind === "deleted") return post.postId === change.postId;
+    if (change.kind === "deleted" || change.kind === "recheck") return post.postId === change.postId;
     if (post.profileId !== change.profileId) return false;
     if (change.kind === "unfollow") return post.visibility === "FOLLOWERS";
     // A membership also grants followers-only access. A follower lock rules
@@ -83,8 +84,10 @@ export function revokePostAccess(
   const affected = new Set<string>();
   const redact = (post: Post) => ({
     ...post,
-    checkFollowerAccess: !!userId && change.kind === "locked" && change.visibility === "MEMBERS" &&
-      post.postId !== change.postId && post.visibility === "FOLLOWERS" && (!post.locked || post.checkFollowerAccess),
+    checkFollowerAccess: !!userId && (change.kind === "recheck" ||
+      (change.kind === "locked" && change.visibility === "MEMBERS" && post.postId !== change.postId &&
+       post.visibility === "FOLLOWERS" && (!post.locked || post.checkFollowerAccess))),
+    ...(change.kind === "recheck" && { publicPreview: undefined }),
     ...(change.kind === "locked" && post.postId === change.postId && {
       visibility: change.visibility ?? post.visibility,
       publicPreview: change.publicPreview, membershipPlan: change.membershipPlan,
@@ -123,11 +126,12 @@ export function revokePostAccess(
       // A 403 returns its own redacted detail. Don't cancel that response.
       if (change.kind === "locked" && key[2] === change.postId) continue;
       void client.cancelQueries({ queryKey: key, exact: true });
-      if (!post) continue;
-      const safe = redact(post);
-      client.setQueryData(key, safe);
-      if (safe.checkFollowerAccess) {
-        void client.invalidateQueries({ queryKey: key, exact: true });
+      const safe = post && redact(post);
+      if (safe) client.setQueryData(key, safe);
+      // A denied discussion read cannot tell a new lock from a removal.
+      // Discard any pre-denial request, then recheck only the active detail.
+      if (safe?.checkFollowerAccess || change.kind === "recheck") {
+        void client.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false });
       }
     }
   }
@@ -135,10 +139,14 @@ export function revokePostAccess(
   if (userId) client.removeQueries({ queryKey: ["social", userId, "saved"], type: "inactive" });
 }
 
-// Restore only the selected post from its new response. Replaying an entire
-// paginated feed to check a single follower grant can be very expensive.
-export function restoreFollowerPost(client: QueryClient, username: string, userId: string, detail: ProfilePostDetail) {
-  if (detail.locked || detail.visibility !== "FOLLOWERS") return;
+// Restore only the selected post from its new response, without replaying
+// entire profile and feed pages to check a single grant.
+export function restoreCheckedPost(client: QueryClient, username: string, userId: string, detail: ProfilePostDetail) {
+  if (detail.locked || detail.checkFollowerAccess) return;
+  // Ordinary media renewals have no redactions to repair. A cold detail
+  // lookup can still be serving a provisionally hidden entry in a list.
+  const previous = client.getQueryData<ProfilePostDetail>([...postDetailQueryKey(username, detail.postId), userId]);
+  if (previous && !previous.locked && !previous.checkFollowerAccess) return;
   const pending = (post: Post) => post.checkFollowerAccess && post.postId === detail.postId &&
     post.profileId === detail.profileId;
   for (const prefix of [postsPageKey(username, userId), ["feed", userId]]) {
@@ -150,8 +158,12 @@ export function restoreFollowerPost(client: QueryClient, username: string, userI
           ...page,
           posts: page.posts.map(post => !pending(post) ? post : {
             ...post, locked: false, checkFollowerAccess: false,
+            visibility: detail.visibility, publicPreview: detail.publicPreview, membershipPlan: detail.membershipPlan,
             caption: detail.caption, likeCount: detail.likeCount, commentCount: detail.commentCount,
-            ...("media" in post && { media: detail.media, liked: detail.liked }),
+            ...("thumbnail" in post && { thumbnail: detail.media[0] ?? null }),
+            // Detail responses omit bookmarks. Let the active rail check
+            // the current flag instead of treating a redaction as unsaved.
+            ...("media" in post && { media: detail.media, liked: detail.liked, saved: undefined }),
           }),
         })),
       };
