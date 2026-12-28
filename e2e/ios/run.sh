@@ -65,4 +65,7 @@ else
   run_case orbit-1 testGallery "${base%/}/?post=orbit-1"
   run_case orbit-motion testVideo "${base%/}/?post=orbit-motion"
   run_case search testExplore "${base%/}/explore/"
+  if [[ "$mode" == --guest-fixture ]]; then
+    run_case editor testGuestOrbit "$base/orbits/"
+  fi
 fi

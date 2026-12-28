@@ -18,6 +18,8 @@ The gallery check verifies rotation, the five action targets inside the current 
 
 Explore checks that a landscape search field stays visible above the keyboard or dismisses it with guidance if there is too little space. It verifies that returning to portrait restores the original page scale and opens a matching Orbit Original from search.
 
+Only the temporary guest fixture creates a local orbit. It checks that consecutive creator taps keep their positions, the keyboard leaves the search result and Create button usable, and the selection survives clearing search, rotating and switching apps. It then saves and reopens the orbit and checks that an unchanged lineup cannot submit again.
+
 ## Signed-in creator fixture
 
 With the repository dependencies installed, run the following from the repository root. No running web server or cloud credentials are needed.

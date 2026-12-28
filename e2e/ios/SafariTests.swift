@@ -212,6 +212,72 @@ final class SafariTests: XCTestCase {
         capture("Original gallery")
     }
 
+    func testGuestOrbit() {
+        openSafari(link: "Orbit home")
+        defer { device.orientation = .portrait }
+        let web = safari.webViews.firstMatch
+        let newOrbit = web.buttons["New orbit"].firstMatch
+        XCTAssertTrue(newOrbit.waitForExistence(timeout: 8))
+        newOrbit.tap()
+        let name = web.textFields["Orbit name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Camera club\n")
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+
+        func artist(_ handle: String) -> XCUIElement {
+            web.switches.matching(NSPredicate(format: "label CONTAINS %@", handle)).firstMatch
+        }
+        let mia = artist("@miareyes")
+        let miles = artist("@mileswest")
+        XCTAssertTrue(miles.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let nextRow = miles.frame.midY
+        mia.tap()
+        XCTAssertEqual(miles.frame.midY, nextRow, accuracy: 2)
+        miles.tap()
+        XCTAssertEqual(mia.value as? String, "1")
+        XCTAssertEqual(miles.value as? String, "1")
+        capture("Two selections without moving the next row")
+
+        let search = web.searchFields["Find creators"].firstMatch
+        search.tap()
+        search.typeText("sofia")
+        let sofia = artist("@sofiarossi")
+        let create = web.buttons["Create orbit"].firstMatch
+        XCTAssertTrue(sofia.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        checkAboveKeyboard(search, sofia, create)
+        sofia.tap()
+        XCTAssertEqual(sofia.value as? String, "1")
+        let clear = web.buttons["Clear creator search"].firstMatch
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        XCTAssertTrue(mia.waitForExistence(timeout: 5))
+        XCTAssertFalse(clear.exists)
+        checkAboveKeyboard(search, create)
+        capture("Creator search above the keyboard")
+        device.orientation = .landscapeLeft
+        switchApps()
+        XCTAssertEqual(name.value as? String, "Camera club")
+        capture("Orbit after rotating and switching apps")
+        device.orientation = .portrait
+        if safari.keyboards.firstMatch.exists {
+            safari.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        create.tap()
+        let edit = web.buttons["Edit Camera club"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        capture("Saved guest orbit")
+        edit.tap()
+        let save = web.buttons["Save changes"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(web.buttons["Remove Sofia Rossi"].firstMatch.exists)
+        web.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    }
+
     private func fixtureLogin(moderator: Bool = false) {
         // The isolated loopback fixture serves a different entry link for each role.
         let start = moderator ? "Sign in to local moderator fixture" : "Sign in to local Orbit fixture"
