@@ -6,7 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { accessPrompt } from "@/features/profile/access-prompt";
-import { activePostRefreshOptions, hasExpiredMedia, refreshDelay } from "@/features/profile/media-refresh";
+import { activePostRefreshOptions, mediaExpiresAt, refreshDelay } from "@/features/profile/media-refresh";
+import { useMediaExpiry } from "@/features/profile/use-media-expiry";
 import { detailOptions } from "@/features/profile/profile-post-api";
 import { postHeadline } from "@/features/profile/profile-data";
 import { PostMedia } from "@/features/post-feed/post-media";
@@ -19,6 +20,7 @@ import { UpNext } from "./up-next";
 import { OriginalClip } from "./original-clip";
 import { creatorUrl, type FeedPost } from "./catalog";
 import { Avatar, Follow } from "./creator";
+import { previewOnly, withFeedDetail } from "./use-listing-posts";
 import styles from "./home.module.css";
 
 function Locked({ post }: { post: FeedPost }) {
@@ -99,16 +101,14 @@ export function Post({ item, active, next, step }: {
     enabled: !editorial && active && (!item.locked || item.checkFollowerAccess === true),
     initialData: !editorial && !item.locked && delay !== false && delay > 0 ? item : undefined,
   });
-  const post = !editorial && !item.locked && detail.data && !detail.data.checkFollowerAccess
-    ? { ...item, ...detail.data }
-    : item;
+  const post = withFeedDetail(item, detail.data);
   // A cached page can outlive the CDN signatures in it. Never preload
   // expired previews or mount a player while requesting fresh credentials.
-  const awaitingMedia = !editorial && !post.locked &&
-    (!active || !detail.data || detail.isFetching || detail.isError) && hasExpiredMedia(post);
+  const awaitingMedia = useMediaExpiry(editorial || post.locked ? Infinity : mediaExpiresAt(post));
+  const restricted = awaitingMedia && post.visibility !== "PUBLIC";
   const first = post.media[0];
   const hlsUrl = first?.sources?.hls?.url;
-  const video = active && !post.locked && hlsUrl ? {
+  const video = active && !post.locked && !awaitingMedia && hlsUrl ? {
     postId: post.postId,
     mediaItemId: first.mediaId,
     hlsUrl,
@@ -154,8 +154,8 @@ export function Post({ item, active, next, step }: {
         )}
       </div>
       <div className={styles.story}>
-        <Caption post={post} />
-        <ActionRail profile={post.profile} post={post} active={active} />
+        <Caption post={restricted ? previewOnly(post) : post} />
+        {!restricted && <ActionRail profile={post.profile} post={post} active={active} />}
         {active && <UpNext posts={next} step={step} />}
       </div>
     </article>

@@ -9,6 +9,7 @@ import { KeyboardGuide } from "@/app/keyboard-guide";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
+import { useListingPosts } from "@/features/discover/use-listing-posts";
 import { postHeadline } from "@/features/profile/profile-data";
 import { collections, creatorUrl, matches, originals, uniqueCreators, type Creator, type FeedPost } from "@/features/discover/catalog";
 import { postLink } from "@/features/social/editorial";
@@ -125,7 +126,8 @@ function Directory({ search, focus, topic, people }: {
   const username = search.trim().toLowerCase().replace(/^@/, "");
   const remote = useCreatorSearch(topic ? "" : search);
   const feature = !topic && !username && !people;
-  const { feed, posts, waiting } = useFeed({ gallery: feature ? gallery : originals });
+  const { feed, posts: entries, waiting } = useFeed({ gallery: feature ? gallery : originals });
+  const posts = useListingPosts(entries);
   const filtered = feature
     ? posts
     : posts.filter(post => (!topic || post.profile.topic === topic) && matches(post, search));

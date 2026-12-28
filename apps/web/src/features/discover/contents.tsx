@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
 import { Modal } from "@/app/modal";
-import { postHeadline } from "@/features/profile/profile-data";
+import { useAuth } from "@/features/auth/auth-provider";
+import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
+import { postDetailQueryKey } from "@/features/profile/profile-post-api";
+import { useListingPosts, withFeedDetail } from "./use-listing-posts";
 import { Avatar } from "./creator";
 import type { FeedPost } from "./catalog";
 import styles from "./contents.module.css";
@@ -19,6 +23,18 @@ export function Contents({ posts, index, step, close }: {
   const list = useRef<HTMLDivElement>(null);
   const offset = start >= posts.length ? 0 : start;
   const end = Math.min(offset + pageSize, posts.length);
+  // The active card can renew its links while this dialog is open. Observe
+  // that same detail without requesting the rest of the archive.
+  const { account } = useAuth();
+  const active = posts[index];
+  const { data } = useQuery<ProfilePostDetail>({
+    queryKey: [...postDetailQueryKey(active.profile.username, active.postId), account?.userId ?? null],
+    queryFn: skipToken,
+  });
+  const visible = useMemo(() => posts.slice(offset, end).map(post =>
+    post === active ? withFeedDetail(post, data) : post
+  ), [posts, offset, end, active, data]);
+  const listings = useListingPosts(visible);
 
   useEffect(() => {
     const el = list.current!;
@@ -29,7 +45,7 @@ export function Contents({ posts, index, step, close }: {
   return (
     <Modal title="Contents" onClose={close} dismissOnBackdrop>
       <div ref={list} className={styles.list}>
-        {posts.slice(offset, end).map((post, position) => {
+        {listings.map((post, position) => {
           const number = offset + position;
           const restricted = post.visibility === "MEMBERS" ? "Members only" : "Followers only";
           const title = postHeadline(post);
