@@ -6,7 +6,8 @@ import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { revokePostAccess } from "@/features/profile/post-cache";
 import { insightsKey } from "@/features/create-post/create-post-api";
-import { activePostRefreshOptions, isMediaExpired } from "@/features/profile/media-refresh";
+import { activePostRefreshOptions, isMediaExpired, mediaExpiresAt } from "@/features/profile/media-refresh";
+import { useNextMediaExpiry } from "@/features/profile/use-media-expiry";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import { useAuth } from "@/features/auth/auth-provider";
 import {
@@ -61,9 +62,6 @@ export function PostFeedViewer({
       ? detailOptions(activePost.username, activePost.postId, userId)
       : { queryKey: postDetailQueryRoot, queryFn: skipToken }),
   });
-  const activePostDetail = activePost?.locked || activePostDetailQuery.data?.checkFollowerAccess ||
-    activePostDetailQuery.isError ? null : activePostDetailQuery.data;
-
   const prefetchedAt = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!loadMore || !activePost || posts.length - activeIndex > 4) return;
@@ -72,7 +70,9 @@ export function PostFeedViewer({
     loadMore();
   }, [activeIndex, activePost, posts.length, loadMore]);
 
-  const neighbors = previewQueries(posts, activeIndex, isMediaExpired);
+  // Plan previews on navigation. Expiry of the active row must not start
+  // background detail requests for every visible neighbor.
+  const neighbors = useMemo(() => previewQueries(posts, activeIndex, isMediaExpired), [posts, activeIndex]);
   const adjacent = useQueries({
     queries: neighbors.map(({ post, fetchDetail }) => ({
       ...detailOptions(post.username, post.postId, userId),
@@ -80,6 +80,20 @@ export function PostFeedViewer({
       refetchOnMount: activePostRefreshOptions.refetchOnMount,
     })),
   });
+  function previewDetail(post: PostFeedPost) {
+    return adjacent[neighbors.findIndex(entry => entry.post === post)]?.data;
+  }
+
+  // Keep the query mounted for recovery, but never fall back to the summary
+  // or keep playing its video while an expired grant is being renewed.
+  const previews = posts.slice(Math.max(0, activeIndex - previewWindow.behind), activeIndex + previewWindow.ahead + 1)
+    .filter(post => post !== activePost && !post.locked)
+    .map(post => mediaExpiresAt(previewDetail(post) ?? post));
+  const deadline = mediaExpiresAt(activePost?.locked ? undefined : activePostDetailQuery.data ?? activePost);
+  const nextDeadline = useNextMediaExpiry(deadline, previews);
+  const expired = deadline < nextDeadline;
+  const activePostDetail = expired || activePost?.locked || activePostDetailQuery.data?.checkFollowerAccess ||
+    activePostDetailQuery.isError ? null : activePostDetailQuery.data;
 
   const retriedImage = useRef(false);
   const { refetch } = activePostDetailQuery;
@@ -151,9 +165,16 @@ export function PostFeedViewer({
   );
 
   function renderFeedPost(post: PostFeedPost, isActive: boolean) {
-    const detail = isActive
-      ? activePostDetail
-      : adjacent[neighbors.findIndex(entry => entry.post === post)]?.data;
+    if (isActive && expired) {
+      return (
+        <div className={styles.locked}>
+          <p role="status">{activePostDetailQuery.isFetching ? "Checking post access…" : "Couldn’t refresh this post."}</p>
+          <button type="button" onClick={() => void refetch()}>Try again</button>
+        </div>
+      );
+    }
+    const detail = isActive ? activePostDetail : previewDetail(post);
+    if (!isActive && mediaExpiresAt(detail ?? post) < nextDeadline) return null;
 
     return (
       <PostFeedItem

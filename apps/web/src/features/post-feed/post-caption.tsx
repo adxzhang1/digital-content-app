@@ -1,30 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { BookOpen } from "lucide-react";
 import { Modal } from "@/app/modal";
-import { mediaExpiresAt } from "@/features/profile/media-refresh";
 import type { ProfilePostDetail } from "@/features/profile/profile-data";
 import styles from "./post-feed.module.css";
 
-// The viewer renews the active post. If that request is still pending when
-// the current grant expires, remove both the excerpt and any open dialog.
 export function PostCaption({ post }: { post: ProfilePostDetail }) {
-  const expires = mediaExpiresAt(post);
-  const subscribe = useCallback((notify: () => void) => {
-    if (!Number.isFinite(expires)) return () => {};
-    let timer: number;
-    function schedule() {
-      const remaining = expires - Date.now();
-      if (remaining <= 0) notify();
-      else timer = window.setTimeout(schedule, Math.min(remaining, 2_147_483_647));
-    }
-    schedule();
-    return () => clearTimeout(timer);
-  }, [expires]);
-  const expired = useSyncExternalStore(subscribe, () => Date.now() >= expires, () => true);
-  return expired ? null : <Caption text={post.caption} />;
-}
-
-function Caption({ text }: { text: string }) {
+  const text = post.caption;
   const frame = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [clipped, setClipped] = useState(false);

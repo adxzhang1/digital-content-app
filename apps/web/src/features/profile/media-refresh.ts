@@ -1,8 +1,8 @@
-import type { ProfilePostDetail } from "./profile-data";
+import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 type MediaData = ProfilePostDetail | undefined;
 
-function expiresAt(url?: string) {
+export function expiresAt(url?: string) {
   if (!url) return Infinity;
 
   try {
@@ -25,8 +25,9 @@ export function isMediaExpired(url?: string, now = Date.now()) {
 
 const renewalLeadMs = 60_000;
 
-export function mediaExpiresAt(data: MediaData) {
+export function mediaExpiresAt(data: MediaData | ProfilePostSummary) {
   if (!data) return Infinity;
+  if (!("media" in data)) return expiresAt(data.thumbnail?.url);
   let expiry = Infinity;
   for (const item of data.media) {
     expiry = Math.min(expiry, expiresAt(item?.url), expiresAt(item?.sources?.hls?.url));

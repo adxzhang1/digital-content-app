@@ -14,6 +14,7 @@ async function fixture(page: Page, baseURL: string, username = "jules") {
   const state = {
     path: "/profiles/" + username + "/posts/painting/",
     caption, expires: 0, details: 0, hold: false, denied: false, release,
+    members: false, neighbors: 0, otherDetails: 0,
   };
   const profile = { profileId: "creator", username, displayName: "Jules", bio: "", counts: { posts: 1, likes: "92" } };
   await page.route("**/*", async route => {
@@ -26,6 +27,10 @@ async function fixture(page: Page, baseURL: string, username = "jules") {
     const send = (json: unknown, status = 200) => route.fulfill({ headers: cors, status, json });
     if (request.method() === "OPTIONS") return send({});
     if (url.pathname === "/me") return send({ status: "ready", user: viewer });
+    if (url.pathname === "/feed" || url.pathname === "/discover") return send({ posts: [] });
+    if (url.pathname === "/posts/painting/comments") return send({ comments: [{
+      commentId: "c", username, displayName: "Jules", body: "Private discussion", createdAt: "2026-12-27T12:00:00.000Z",
+    }], commentCount: 1 });
     if (url.pathname === "/subscriptions/profile/creator") return send({ subscribed: !state.denied });
     const path = url.pathname.replace(/^\/public/, "");
     if (path === "/profiles/" + username) return send({ profile });
@@ -35,12 +40,18 @@ async function fixture(page: Page, baseURL: string, username = "jules") {
     }));
     const post = {
       postId: "painting", profileId: profile.profileId, caption: state.caption, mediaCount: 2,
-      status: "READY", locked: false, visibility: request.headers().authorization ? "FOLLOWERS" : "PUBLIC",
+      status: "READY", locked: false, visibility: state.members ? "MEMBERS" : request.headers().authorization ? "FOLLOWERS" : "PUBLIC",
       createdAt: "2026-12-27T12:00:00.000Z", liked: false, saved: false, likeCount: 92,
     };
     if (path === "/profiles/" + username + "/posts") {
-      return send({ posts: [{ ...post, caption: summaryText, thumbnail: media[0] }] });
+      if (state.members && !request.headers().authorization) {
+        return send({ posts: [{ ...post, locked: true, caption: "", thumbnail: null, membershipPlan: null }] });
+      }
+      return send({ posts: Array.from({ length: state.neighbors + 1 }, (_, index) => ({
+        ...post, postId: index ? "neighbor" + index : post.postId, caption: summaryText, thumbnail: media[0],
+      })) });
     }
+    if (path.includes("/posts/neighbor")) state.otherDetails++;
     if (path === state.path.slice(0, -1)) {
       state.details++;
       if (state.hold) await wait;
@@ -133,13 +144,121 @@ test("a stalled renewal cannot leave an expired caption open or revive it on den
   await expect(page.getByRole("dialog")).toContainText(caption);
   api.hold = true;
   api.denied = true;
-  await page.clock.fastForward(40_000);
+  // Simulate waking a suspended tab shortly before its grant expires.
+  // Cross that deadline while still inside the 12-second request timeout.
+  await page.clock.fastForward(89_000);
   await expect.poll(() => api.details).toBe(2);
-  await page.clock.fastForward(60_000);
+  await page.clock.fastForward(8_000);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText(caption)).toHaveCount(0);
   await expect(more(page)).toHaveCount(0);
+  await expect(page.locator("img[src*='Expires=']")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Comments" })).toHaveCount(0);
   api.release();
   await expect(page.getByText("Public introduction")).toBeVisible();
   await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+test("expired member photos and a discussion vanish until a stalled renewal succeeds", async ({ page, baseURL }) => {
+  const api = await fixture(page, baseURL!);
+  await page.clock.install();
+  api.members = true;
+  api.neighbors = 20;
+  api.expires = Math.floor(Date.now() / 1000) + 95;
+  await login(page, api.path);
+  await page.getByRole("button", { name: "Comments" }).tap();
+  const discussion = page.getByRole("dialog", { name: "Comments" });
+  await expect(discussion).toContainText("Private discussion");
+  await discussion.getByRole("textbox").fill("Unsent reply");
+  const photos = page.locator("img[src*='Expires=']");
+  await expect(photos.first()).toBeVisible();
+  api.hold = true;
+  api.expires += 3600;
+  await page.clock.fastForward(89_000);
+  await expect.poll(() => api.details).toBe(2);
+  await page.clock.fastForward(8_000);
+  await expect(discussion).toHaveCount(0);
+  await expect(photos).toHaveCount(0);
+  await expect(page.getByText(caption)).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Post actions" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Close post" })).toBeVisible();
+  api.release();
+  await expect(page.locator("img[src*='Expires=" + api.expires + "']").first()).toBeVisible();
+  await expect(discussion).toHaveCount(0);
+  await page.getByRole("button", { name: "Comments" }).tap();
+  await expect(discussion.getByRole("textbox")).toHaveValue("");
+  expect(api.details).toBe(2);
+  expect(api.otherDetails).toBe(0);
+});
+
+test("a timely renewal keeps the caption open past the original deadline", async ({ page, baseURL }) => {
+  const api = await fixture(page, baseURL!);
+  await page.clock.install();
+  api.members = true;
+  api.neighbors = 2;
+  api.expires = Math.floor(Date.now() / 1000) + 95;
+  await login(page, api.path);
+  await more(page).tap();
+  const dialog = page.getByRole("dialog", { name: "Caption" });
+  await expect(dialog).toContainText(caption);
+  const previews = page.locator('[aria-label="Post feed"] > [inert] img');
+  await expect(previews).toHaveCount(2);
+  api.expires += 3600;
+  api.caption += " The new layer is dry.";
+  await page.clock.fastForward(40_000);
+  await expect(dialog).toContainText(api.caption);
+  await page.clock.fastForward(60_000);
+  await expect(dialog).toContainText(api.caption);
+  await expect(page.locator("img[src*='Expires=']").first()).toBeVisible();
+  await expect(previews).toHaveCount(0);
+  expect(api.otherDetails).toBe(0);
+  expect(api.details).toBe(2);
+});
+
+test("a protected thumbnail expires even if the first detail request stalls", async ({ page, baseURL }) => {
+  const api = await fixture(page, baseURL!);
+  await page.clock.install();
+  api.members = true;
+  api.hold = true;
+  api.expires = Math.floor(Date.now() / 1000) + 6;
+  await login(page, api.path);
+  const photos = page.locator("img[src*='Expires=']");
+  await expect(photos.first()).toBeVisible();
+  await expect.poll(() => api.details).toBe(1);
+  await page.clock.fastForward(8_000);
+  await expect(photos).toHaveCount(0);
+  await expect(page.getByText(summaryText)).toHaveCount(0);
+  expect(api.details).toBe(1);
+  api.expires += 3600;
+  api.release();
+  await expect(more(page)).toBeVisible();
+  await expect(photos.first()).toBeVisible();
+});
+
+test("a member renewal cannot restore a private post after sign-out in another tab", async ({ page, baseURL }) => {
+  const api = await fixture(page, baseURL!);
+  await page.clock.install();
+  api.members = true;
+  api.expires = Math.floor(Date.now() / 1000) + 95;
+  await login(page, api.path);
+  await more(page).tap();
+  await expect(page.getByRole("dialog")).toContainText(caption);
+  api.hold = true;
+  api.expires += 3600;
+  await page.clock.fastForward(40_000);
+  await expect.poll(() => api.details).toBe(2);
+  const other = await page.context().newPage();
+  await fixture(other, baseURL!);
+  await other.goto("/");
+  await other.getByRole("button", { name: "More", exact: true }).tap();
+  await other.getByRole("button", { name: "Sign out" }).tap();
+  await page.bringToFront();
+  const lock = page.getByRole("heading", { name: "Members only" });
+  await expect(lock).toBeVisible();
+  api.release();
+  await page.clock.fastForward(60_000);
+  await expect(lock).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(caption)).toHaveCount(0);
+  await expect(page.locator("img[src*='Expires=']")).toHaveCount(0);
 });
