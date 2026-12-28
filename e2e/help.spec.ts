@@ -327,6 +327,63 @@ test("refreshing a stale conversation preserves text and retries use the same re
   expect(state.submissions[2]).toEqual(state.submissions[3]);
 });
 
+test("a draft survives canceled Activity links and leaves only after confirmation", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const path = "/help/?category=APPEAL";
+  const draft = "Private unfinished appeal";
+  await login(page, path);
+  const historyLength = await page.evaluate(() => history.length);
+  const field = page.getByRole("textbox");
+  await field.fill(draft);
+  const warnings: string[] = [];
+  let discard = false;
+  page.on("dialog", prompt => {
+    warnings.push(prompt.message());
+    return discard ? prompt.accept() : prompt.dismiss();
+  });
+
+  await page.getByRole("banner").getByRole("link", { name: "Activity" }).tap();
+  await expect(page).toHaveURL(path);
+  await expect(field).toHaveValue(draft);
+  await page.getByRole("button", { name: "More", exact: true }).tap();
+  const menu = page.getByRole("dialog");
+  await menu.getByRole("link", { name: "Activity" }).tap();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "Close more on orbit" }).tap();
+  await page.getByText("Can I appeal a moderation decision?").tap();
+  const notices = page.getByRole("link", { name: "Activity → Notices" });
+  await notices.tap();
+  await expect(field).toHaveValue(draft);
+  expect(warnings).toEqual(Array(3).fill("Discard your unsent message?"));
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
+  discard = true;
+  await notices.tap();
+  await expect(page).toHaveURL("/activity/?notices=1");
+  expect(warnings).toHaveLength(4);
+  await page.goBack();
+  await expect(page).toHaveURL(path);
+  await expect(field).toHaveValue("");
+  expect(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage]))).not.toContain(draft);
+  expect(state.submissions).toEqual([]);
+});
+
+test("Back can be canceled without adding history or trapping an empty support editor", async ({ page, baseURL }) => {
+  await services(page, baseURL);
+  await login(page, "/activity/?notices=1");
+  await page.getByRole("link", { name: "Appeal decision" }).tap();
+  await page.getByRole("button", { name: "Insert case ID" }).tap();
+  const prompt = page.waitForEvent("dialog");
+  await page.evaluate(() => history.back());
+  const warning = await prompt;
+  expect(warning.message()).toBe("Discard your unsent message?");
+  await warning.dismiss();
+  await expect(page).toHaveURL("/help/?category=APPEAL");
+  await expect(page.getByRole("textbox")).toHaveValue("Case ID " + noticeCaseId + "\n");
+  await page.getByRole("textbox").fill("");
+  await page.goBack();
+  await expect(page).toHaveURL("/activity/?notices=1");
+});
+
 test("private messages and unsent text disappear on sign-out", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   state.cases = [conversation("ACCOUNT", "REPLIED")];

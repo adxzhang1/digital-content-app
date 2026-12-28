@@ -5,6 +5,7 @@ import { ArrowLeft, FilePlus2, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { appealPath, useAppealNotice } from "./appeal-notice";
+import { discardQuestion, useDraftGuard } from "./use-draft-guard";
 import {
   ownsSupportSession, SupportAccessError, supportKey, topics, updateCase,
   type Category, type Submission, type SupportCase,
@@ -78,6 +79,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   const confirmingWithdrawal = !!item && withdrawal === item.revision;
   const message = body.trim();
   const canSend = !!message && !busy && (category !== "CLOSURE" || confirmed);
+  useDraftGuard(user, !!message, action.isPending);
   useLayoutEffect(() => {
     notice.current?.scrollIntoView({ block: "nearest" });
   }, [action.status]);
@@ -114,7 +116,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
     <>
       <div className={styles.toolbar}>
         <button type="button" className={styles.back} disabled={busy} onClick={() => {
-          if (!message || window.confirm("Discard your unsent message?")) onBack();
+          if (!message || window.confirm(discardQuestion)) onBack();
         }}>
           <ArrowLeft size={16} aria-hidden /> All requests
         </button>
