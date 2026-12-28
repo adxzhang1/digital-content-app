@@ -45,23 +45,36 @@ final class SafariTests: XCTestCase {
         }
     }
 
-    private func checkGallery(_ name: String) {
+    private func checkGallery(_ name: String) -> [String] {
         let article = safari.otherElements.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Post by Mia Reyes")
         ).firstMatch
         XCTAssertTrue(article.waitForExistence(timeout: 5))
         capture(name)
 
+        // A returning guest may have already liked or saved this Original.
+        // Verify the accessible name and pressed state without toggling either.
+        func reaction(off: String, on: String) -> XCUIElement {
+            let control = article.switches.matching(
+                NSPredicate(format: "label == %@ OR label == %@", off, on)
+            ).firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 5), off)
+            XCTAssertEqual(control.value as? String, control.label == on ? "1" : "0")
+            return control
+        }
+        let like = reaction(off: "Like post", on: "Unlike post")
+        let save = reaction(off: "Save post", on: "Remove from saved")
+
         // A short landscape viewport used to crop the first action and expose the next post.
         let bounds = article.frame.insetBy(dx: -1, dy: -1)
         for action in [
-            safari.switches["Like post"], safari.buttons["Guest notes"],
-            safari.switches["Save post"], safari.buttons["Share post"],
-            safari.buttons["More options"],
+            like, article.buttons["Guest notes"], save, article.buttons["Share post"],
+            article.buttons["More options"],
         ] {
             XCTAssertTrue(action.isHittable, action.label)
             XCTAssertTrue(bounds.contains(action.frame), "\(action.label) \(action.frame) outside \(bounds)")
         }
+        return [like.label, save.label]
     }
 
     private func checkPhotoSelection() {
@@ -99,15 +112,15 @@ final class SafariTests: XCTestCase {
         openSafari()
         defer { device.orientation = .portrait }
         XCTAssertLessThan(safari.frame.width, safari.frame.height)
-        checkGallery("Portrait")
+        let initial = checkGallery("Portrait")
         device.orientation = .landscapeLeft
         XCTAssertGreaterThan(safari.frame.width, safari.frame.height)
-        checkGallery("Landscape")
+        XCTAssertEqual(checkGallery("Landscape"), initial)
         device.orientation = .portrait
         XCTAssertLessThan(safari.frame.width, safari.frame.height)
-        checkGallery("Restored")
+        XCTAssertEqual(checkGallery("Restored"), initial)
         switchApps()
-        checkGallery("After switching apps")
+        XCTAssertEqual(checkGallery("After switching apps"), initial)
         checkPhotoSelection()
 
         // Safari can obscure the composer if the portrait keyboard stays up in landscape.
@@ -485,6 +498,10 @@ final class SafariTests: XCTestCase {
         let insert = safari.buttons["Insert case ID"].firstMatch
         XCTAssertTrue(insert.waitForExistence(timeout: 5))
         reveal(insert, above: moreMenu)
+        // Returning from Safari's address bar refreshes the inbox. The
+        // first tap should still edit the draft while that read is in flight.
+        checkAppealAddress()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
         insert.tap()
         XCTAssertTrue(insert.waitForNonExistence(timeout: 5))
         XCTAssertEqual(draft.value as? String, "Case ID 0193eeda-036f-7048-82ab-4f927c129aba\n")
@@ -494,6 +511,14 @@ final class SafariTests: XCTestCase {
             XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         }
 
+        checkAppealAddress()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        moreMenu.tap()
+        safari.buttons["Sign out"].tap()
+        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    private func checkAppealAddress() {
         // The collapsed address only shows the host. Inspect the actual destination
         // without copying anything to the shared clipboard or submitting a request.
         let bar = safari.descendants(matching: .any).matching(
@@ -510,10 +535,6 @@ final class SafariTests: XCTestCase {
         XCTAssertNotNil(url?.range(of: expected, options: .regularExpression))
         let close = safari.buttons["CancelBarItemButton"].firstMatch
         (close.exists ? close : safari.buttons["Cancel"].firstMatch).tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        moreMenu.tap()
-        safari.buttons["Sign out"].tap()
-        XCTAssertTrue(safari.links["Spotlight"].firstMatch.waitForExistence(timeout: 5))
     }
 
     private func reveal(_ control: XCUIElement, above bar: XCUIElement) {

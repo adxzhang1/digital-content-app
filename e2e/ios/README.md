@@ -1,6 +1,6 @@
 # Optional Safari simulator tests
 
-These XCUITests run the web app in Mobile Safari on a Mac with full Xcode 16 or newer and an iOS 18+ simulator runtime. Use a dedicated, already booted iPhone simulator with its default name, English language, portrait lock off, Reduce Motion off and Safari setup complete. Use a fresh signed-out Safari profile. The tests open tabs, rotate the device, briefly switch to Settings and return to Safari. They leave the device running.
+These XCUITests run the web app in Mobile Safari on a Mac with full Xcode 16 or newer and an iOS 18+ simulator runtime. Use a dedicated, already booted iPhone simulator with its default name, English language, portrait lock off, Reduce Motion off and Safari setup complete. Use a signed-out Safari profile. Existing likes and saves on the gallery can stay in place. The tests open tabs, rotate the device, briefly switch to Settings and return to Safari. They leave the device running.
 
 ## Guest flows
 
@@ -14,7 +14,7 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh
 
 Set `ORBIT_BASE_URL` to override the default `http://127.0.0.1:3030/` with a trusted Orbit origin. The site can make normal guest reads from its configured API. To run the same guest tests against a fresh temporary export and a loopback API, install repository dependencies and run `ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --guest-fixture` instead.
 
-The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It swipes to the second photo, checks Safari’s accessible photo position across rotation and an app switch, then swipes back to the first photo. It verifies the browser visibility notice and rotates while editing an unsaved guest note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume in both orientations.
+The gallery check verifies rotation, the five action targets inside the current card, and the visible creator after switching apps. It checks that the like and save labels agree with their pressed states and remain unchanged throughout. It swipes to the second photo, checks Safari’s accessible photo position across rotation and an app switch, then swipes back to the first photo. It verifies the browser visibility notice and rotates while editing an unsaved guest note to check that the keyboard dismisses and the draft stays visible. The clip check uses Safari accessibility labels to distinguish active playback, intentional pause, and automatic resume in both orientations.
 
 Explore checks that a landscape search field stays visible above the keyboard or dismisses it with guidance if there is too little space. It verifies that returning to portrait restores the original page scale and opens a matching Orbit Original from search.
 
@@ -34,7 +34,7 @@ The Studio test saves and edits a text draft in Safari's local IndexedDB and che
 
 The discussion test opens a two-post creator feed from the list layout of Saved, using the same routing function as CloudFront. It checks the comment field and send control against Safari's keyboard toolbar. Rotating, switching apps, reading the full caption and reopening the thread must preserve its text. A swipe to the second post must show an empty composer there. Closing the viewer must restore the Saved list.
 
-The Activity test opens a synthetic hidden-post notice alongside a like. It filters to Notices, opens Case details, follows Appeal decision and checks Safari’s address bar for the exact Help path and appeal category. It verifies that only an explicit tap inserts the case ID into the draft, then signs out.
+The Activity test opens a synthetic hidden-post notice alongside a like. It filters to Notices, opens Case details, follows Appeal decision and checks Safari’s address bar for the exact Help path and appeal category. After cancelling the address bar, the first tap on Insert case ID must insert the reference exactly once as Safari regains focus. The test checks the address again before signing out.
 
 The runner fails if it sees an attempted comment or support submission. These tests do not exercise real account verification, uploads, billing or cloud persistence.
 
