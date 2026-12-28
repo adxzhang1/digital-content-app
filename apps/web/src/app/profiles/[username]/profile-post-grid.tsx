@@ -1,11 +1,19 @@
 "use client";
 
 import { Crown, Images, LoaderCircle } from "lucide-react";
+import { useMemo, useSyncExternalStore } from "react";
+import { mediaExpiresAt } from "@/features/profile/media-refresh";
 import { useHistoryFlag } from "@/features/profile/use-history-flag";
+import { useNextMediaExpiry } from "@/features/profile/use-media-expiry";
 import type { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
 import styles from "./page.module.css";
 import { PostThumbnail } from "./post-thumbnail";
+
+function watchVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
 
 export function ProfilePostGrid({ username, query }: {
   username: string;
@@ -13,8 +21,15 @@ export function ProfilePostGrid({ username, query }: {
 }) {
   const [membersOnly, setMembersOnly] = useHistoryFlag("orbitMembersOnly");
   const renew = useThumbnailRefresh(username);
-  const posts = query.data?.pages.flatMap(page => page.posts) ?? [];
-  const visible = membersOnly ? posts.filter(post => post.visibility === "MEMBERS") : posts;
+  const visible = useMemo(() => {
+    const posts = query.data?.pages.flatMap(page => page.posts) ?? [];
+    return membersOnly ? posts.filter(post => post.visibility === "MEMBERS") : posts;
+  }, [membersOnly, query.data]);
+  // One deadline timer for the entire grid. Redact every expired card,
+  // but only observe tiles for renewal when the tab is in the foreground.
+  const deadlines = useMemo(() => visible.map(mediaExpiresAt), [visible]);
+  const next = useNextMediaExpiry(Infinity, deadlines);
+  const foreground = useSyncExternalStore(watchVisibility, () => !document.hidden, () => false);
 
   return (
     <section aria-label="Posts">
@@ -35,8 +50,9 @@ export function ProfilePostGrid({ username, query }: {
         </div>
       ) : visible.length > 0 ? (
         <div className={styles.grid}>
-          {visible.map((post) => (
-            <PostThumbnail key={post.postId} post={post} username={username} renew={renew} />
+          {visible.map((post, index) => (
+            <PostThumbnail key={post.postId} post={post} username={username} renew={renew}
+              preview={deadlines[index] < next ? foreground ? "renew" : "hidden" : "current"} />
           ))}
         </div>
       ) : !query.isError ? (

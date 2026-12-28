@@ -9,6 +9,7 @@ import styles from "./page.module.css";
 type Props = {
   post: ProfilePostSummary;
   username: string;
+  preview: "current" | "hidden" | "renew";
   renew: (id: string) => Promise<string | undefined>;
 };
 
@@ -18,14 +19,19 @@ const dateFormat = new Intl.DateTimeFormat("en", {
   year: "numeric",
 });
 
-export const PostThumbnail = memo(function PostThumbnail({ post, username, renew }: Props) {
+export const PostThumbnail = memo(function PostThumbnail({ post, username, renew, preview }: Props) {
+  const locked = post.locked || post.checkFollowerAccess;
+  const restricted = locked || (preview !== "current" && post.visibility !== "PUBLIC");
+  const observeExpired = useCallback((tile: HTMLSpanElement | null) => {
+    if (tile) return observeThumbnail(tile, () => void renew(post.postId));
+  }, [post.postId, renew]);
   const audience = post.visibility === "MEMBERS" ? "Members only"
-    : post.visibility === "FOLLOWERS" ? "Followers only" : "Sign in";
+    : post.visibility === "FOLLOWERS" ? "Followers only" : locked ? "Sign in" : "Open post";
   const video = post.thumbnail?.type === "VIDEO";
   const createdAt = new Date(post.createdAt);
   const date = Number.isNaN(createdAt.getTime()) ? "" : dateFormat.format(createdAt);
-  const headline = postHeadline(post);
-  const label = post.locked ? [audience, headline, date].filter(Boolean).join(" · ")
+  const headline = postHeadline(restricted ? { ...post, locked: true } : post);
+  const label = restricted ? [audience, headline, date].filter(Boolean).join(" · ")
     : headline || (video ? "Play video" : "Open post");
 
   return (
@@ -34,12 +40,14 @@ export const PostThumbnail = memo(function PostThumbnail({ post, username, renew
       className={styles.post}
       href={`/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}/`}
     >
-      <span className={styles.art}>
-        {post.locked ? (
+      <span className={styles.art} ref={!locked && preview === "renew" ? observeExpired : undefined}>
+        {restricted ? (
           <span className={styles.locked} data-audience={post.visibility}>
             <LockKeyhole size={24} aria-hidden />
             {audience}
           </span>
+        ) : preview !== "current" ? (
+          <span className={styles.previewFallback}>Open post</span>
         ) : (
           <>
             <PreviewImage postId={post.postId} original={post.thumbnail?.url} renew={renew} />
@@ -52,14 +60,14 @@ export const PostThumbnail = memo(function PostThumbnail({ post, username, renew
       </span>
       <span className={styles.credit}>
         <time dateTime={post.createdAt}>{date}</time>
-        {!post.locked && <span><Heart size={14} aria-hidden /> {post.likeCount.toLocaleString("en")}</span>}
+        {!restricted && <span><Heart size={14} aria-hidden /> {post.likeCount.toLocaleString("en")}</span>}
       </span>
       {headline && <span className={styles.caption} dir="auto">{headline}</span>}
     </a>
   );
 });
 
-type Preview = "waiting" | "original" | "loading" | "failed" | { renewedUrl: string };
+type Preview = "waiting" | "original" | { rejected: string; loading: boolean };
 
 function PreviewImage({ postId, original, renew }: {
   postId: string;
@@ -68,26 +76,21 @@ function PreviewImage({ postId, original, renew }: {
 }) {
   const [preview, setPreview] = useState<Preview>("waiting");
 
-  const refresh = useCallback(async () => {
-    setPreview("loading");
-    const renewedUrl = await renew(postId);
-    setPreview(renewedUrl ? { renewedUrl } : "failed");
-  }, [postId, renew]);
-
   const observe = useCallback((tile: HTMLSpanElement | null) => {
     if (!tile) return;
     return observeThumbnail(tile, () => {
-      if (isMediaExpired(original)) void refresh();
-      else setPreview("original");
+      if (!isMediaExpired(original)) setPreview("original");
     });
-  }, [refresh, original]);
+  }, [original]);
 
-  if (!original || preview === "failed") return <span className={styles.previewFallback}>Open post</span>;
+  if (!original) return <span className={styles.previewFallback}>Open post</span>;
   if (preview === "waiting") {
     return <span className={styles.previewFallback} ref={observe} />;
   }
-  if (preview === "loading") {
-    return <span role="status" aria-label="Loading preview" className={styles.previewLoading} />;
+  if (typeof preview === "object" && preview.rejected === original) {
+    return preview.loading
+      ? <span role="status" aria-label="Loading preview" className={styles.previewLoading} />
+      : <span className={styles.previewFallback}>Open post</span>;
   }
 
   return (
@@ -96,8 +99,16 @@ function PreviewImage({ postId, original, renew }: {
       unoptimized
       alt=""
       className={styles.postImage}
-      src={preview === "original" ? original : preview.renewedUrl}
-      onError={preview === "original" ? refresh : () => setPreview("failed")}
+      src={original}
+      onError={async () => {
+        // Renew one failed image once. Read the replacement only from the
+        // authorized query, so the grid always tracks its actual expiry.
+        setPreview({ rejected: original, loading: preview === "original" });
+        if (preview !== "original") return;
+        await renew(postId);
+        setPreview(current => typeof current === "object" && current.rejected === original
+          ? { ...current, loading: false } : current);
+      }}
     />
   );
 }
