@@ -39,6 +39,17 @@ svg { flex-shrink: 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 ::selection { background: #bba9ff77; }
 html:has(dialog[open]) { overflow: hidden; }
+/* Keep scroll geometry when Safari freezes a signed-in document. Native
+   dialogs and their backdrops live above any ordinary full-screen overlay. */
+html[data-session-pending] body,
+html[data-session-pending] body *,
+html[data-session-pending] dialog::backdrop { visibility: hidden !important; }
+html[data-session-pending] { background: var(--background); }
+.session-restart { display: grid; justify-items: center; gap: 16px; padding: 12vh 24px; }
+.session-restart button {
+  min-height: 44px; padding: 0 24px; border: none; border-radius: 24px;
+  background: var(--accent); color: var(--accent-foreground); font-weight: 600;
+}
 @media (max-width: 760px) {
   :root {
     --masthead: calc(56px + env(safe-area-inset-top));

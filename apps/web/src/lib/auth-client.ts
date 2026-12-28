@@ -7,6 +7,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from "firebase/auth";
+import { completeSignOut } from "@/features/auth/session-history";
 import { firebaseAuth } from "./firebase";
 
 export function assertCurrentAccount(uid: string) {
@@ -37,6 +38,7 @@ export async function createFirebaseUser(email: string, password: string) {
 
 export async function signOutCurrentUser() {
   await signOut(firebaseAuth);
+  if (!firebaseAuth.currentUser) completeSignOut(window);
 }
 
 export async function requestPasswordReset(email: string) {

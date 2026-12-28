@@ -7,7 +7,9 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { firebaseAuth } from "@/lib/firebase";
@@ -17,6 +19,7 @@ import {
   type AppAccount,
 } from "@/features/auth/account-api";
 import { clearSessionCache } from "./session-cache";
+import { guardSessionHistory, recordSession, type HistorySession } from "./session-history";
 
 export type AccountState = "unauthenticated" | "needs_onboarding" | "ready";
 
@@ -51,8 +54,15 @@ export const isAuthSessionLoading = (session: AuthSessionState) =>
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [isCheckingFirebase, setIsCheckingFirebase] = useState(true);
+  const [identity, setIdentity] = useState<{ user: User | null; history: HistorySession | null }>();
+  const [restarting, setRestarting] = useState(false);
+  const firebaseUser = identity?.user ?? null;
+  const isCheckingFirebase = identity === undefined;
+  const rendered = useRef<HistorySession | null>(null);
+  useLayoutEffect(() => {
+    // The last committed screen can lag the Firebase observer during sign-out.
+    rendered.current = identity?.history ?? null;
+  }, [identity]);
   const accountQuery = useQuery({
     enabled: Boolean(firebaseUser),
     queryKey: firebaseUser ? accountQueryKey(firebaseUser.uid) : ["account"],
@@ -89,12 +99,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   useEffect(() => {
-    return onAuthStateChanged(firebaseAuth, (nextUser) => {
+    if (restarting) {
+      // The old tree and its unsaved-change handlers have now unmounted.
+      // A fresh document re-reads actual Firebase persistence before rendering.
+      window.location.reload();
+      return;
+    }
+    let history: HistorySession | null = null;
+    const release = guardSessionHistory(
+      window,
+      () => rendered.current,
+      () => firebaseAuth.currentUser?.uid,
+      () => setRestarting(true),
+    );
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (nextUser) => {
+      history = recordSession(window, history, nextUser?.uid);
       clearSessionCache(queryClient);
-      setFirebaseUser(nextUser);
-      setIsCheckingFirebase(false);
+      setIdentity({ user: nextUser, history });
     });
-  }, [queryClient]);
+    return () => {
+      unsubscribe();
+      release();
+    };
+  }, [queryClient, restarting]);
 
   const session = useMemo<AuthSessionState>(() => {
     if (isCheckingFirebase) {
@@ -150,6 +177,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [account, firebaseUser, refreshAccount, session]
   );
 
+  if (restarting) return (
+    <main className="session-restart">
+      <p role="status">Checking your account…</p>
+      <button type="button" onClick={() => window.location.reload()}>Reload</button>
+    </main>
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

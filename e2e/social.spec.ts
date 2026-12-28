@@ -385,6 +385,32 @@ test("stale Safari viewport dimensions affect the sheet only while typing", asyn
   await expect(input).toHaveValue("");
 });
 
+test("a same-session history return keeps the selected post and its private draft", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await login(page, "/");
+  await expect(page.getByRole("article", { name: "Post by The Trails" })).toBeInViewport();
+  await page.keyboard.press("ArrowDown");
+  const mia = page.getByRole("article", { name: "Post by Mia Reyes" });
+  await expect(mia).toBeInViewport({ ratio: .98 });
+  await mia.getByRole("button", { name: "Your notes" }).tap();
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("textbox");
+  await input.fill("Private unsent note");
+  const concealed = await page.evaluate(() => {
+    const sheet = document.querySelector("dialog[open]")!;
+    const draft = sheet.querySelector("textarea, input")!;
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    return [document.body, sheet, draft].map(node => getComputedStyle(node).visibility)
+      .concat(getComputedStyle(sheet, "::backdrop").visibility);
+  });
+  expect(concealed).toEqual(["hidden", "hidden", "hidden", "hidden"]);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue("Private unsent note");
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await expect(mia).toBeInViewport({ ratio: .98 });
+});
+
 test("an unsent draft is discarded when leaving a post or signing out in another tab", async ({ page, baseURL }) => {
   const state = await socialMocks(page, baseURL);
   await login(page, "/");

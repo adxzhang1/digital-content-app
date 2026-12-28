@@ -13,7 +13,8 @@ export function bindPlaybackIntent(
   autoplay: boolean,
 ) {
   const page = video.ownerDocument;
-  const blocked = () => page.hidden || Boolean(page.querySelector?.("dialog[open]"));
+  const blocked = () => page.hidden || page.documentElement?.hasAttribute("data-session-pending") ||
+    Boolean(page.querySelector?.("dialog[open]"));
   let wanted = autoplay;
   let started = false;
 

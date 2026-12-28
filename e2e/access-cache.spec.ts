@@ -257,6 +257,59 @@ test("a denied permalink stops before fetching details and can be checked again"
   await expect(privateImage(page).first()).toBeVisible();
 });
 
+test("a second tab's sign-out keeps a restored followers-only post hidden from the first frame", async ({ page, context, baseURL }) => {
+  await createFixture(page, baseURL!);
+  await login(page, "/");
+  await expect(privateImage(page)).toBeVisible();
+  await expect(page.getByText(caption).first()).toBeVisible();
+  const other = await context.newPage();
+  await createFixture(other, baseURL!);
+  await other.goto("/");
+  await expect(other.getByRole("link", { name: "@tester" })).toBeVisible();
+  await other.getByRole("button", { name: "More", exact: true }).click();
+  await page.evaluate(() => {
+    // Route interception disables real Chrome bfcache. Restore at the instant
+    // of a genuine cross-tab storage event, before Firebase's next poll.
+    window.addEventListener("storage", event => {
+      if (event.key !== "orbit:session:v1" || event.newValue !== null) return;
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      sessionStorage.setItem("restoredVisibility", getComputedStyle(document.body).visibility);
+    });
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  });
+  await expect(privateImage(page)).toBeHidden();
+  const reloaded = page.waitForEvent("domcontentloaded");
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await reloaded;
+  expect(await page.evaluate(() => sessionStorage.getItem("restoredVisibility"))).toBe("hidden");
+  await expect(page.getByRole("heading", { name: "Followers only" })).toBeVisible();
+  await expect(privateImage(page)).toHaveCount(0);
+  await expect(page.getByText(caption)).toHaveCount(0);
+});
+
+test("an unreadable session marker starts a fresh check only on history return", async ({ page, baseURL }) => {
+  await createFixture(page, baseURL!);
+  await page.addInitScript(() => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (key === "orbit:session:v1") throw new DOMException("Blocked", "SecurityError");
+      return read.call(this, key);
+    };
+  });
+  await login(page, "/");
+  await expect(privateImage(page)).toBeVisible();
+  let loads = 0;
+  page.on("domcontentloaded", () => loads++);
+  const reloaded = page.waitForEvent("domcontentloaded");
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await reloaded;
+  await expect(privateImage(page)).toBeVisible();
+  expect(loads).toBe(1);
+});
+
 test("Studio checks insights again across a second tab's sign-out and sign-in", async ({ page, context, baseURL }) => {
   const fixture = await createFixture(page, baseURL!);
   await login(page);

@@ -55,6 +55,23 @@ test("iOS can pause the player before announcing the app switch", () => {
   assert.deepEqual(calls, ["dimensions", "play", "play"]);
 });
 
+test("a concealed history entry cannot resume private audio before the session check", () => {
+  const { bind, calls, fire, video } = player();
+  const page = video.ownerDocument;
+  page.defaultView = Object.assign(new EventTarget(), { matchMedia: () => null });
+  let pending = false;
+  page.documentElement = { hasAttribute: name => pending && name === "data-session-pending" };
+  bind();
+  fire("loadedmetadata");
+  pending = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  page.defaultView.dispatchEvent(new Event("pageshow"));
+  assert.deepEqual(calls, ["dimensions", "play", "pause"]);
+  pending = false;
+  page.defaultView.dispatchEvent(new Event("pageshow"));
+  assert.equal(calls.at(-1), "play");
+});
+
 test("hidden startup defers autoplay and cannot restart a replaced source", () => {
   const { bind, calls, fire, video } = player();
   video.ownerDocument.hidden = true;
