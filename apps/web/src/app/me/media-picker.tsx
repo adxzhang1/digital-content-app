@@ -16,13 +16,17 @@ function Preview({ file, onVideoTooLong }: Pick<Props, "onVideoTooLong"> & { fil
     if (!node) return;
     const url = URL.createObjectURL(file);
     node.src = url;
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      if (node instanceof HTMLVideoElement) node.pause();
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   if (file.type.startsWith("video/")) {
     return (
       <video
         ref={attach}
+        aria-label={"Video preview of " + file.name}
         controls
         playsInline
         preload="metadata"
@@ -35,6 +39,22 @@ function Preview({ file, onVideoTooLong }: Pick<Props, "onVideoTooLong"> & { fil
   }
   // eslint-disable-next-line @next/next/no-img-element -- Local blob URLs only exist while the preview is mounted.
   return <img ref={attach} draggable={false} alt={file.name} />;
+}
+
+export function ReviewMedia({ files, onVideoTooLong }: Pick<Props, "files" | "onVideoTooLong">) {
+  if (files[0]?.type.startsWith("video/")) {
+    return <Preview file={files[0]} onVideoTooLong={onVideoTooLong} />;
+  }
+  return (
+    <ol className={styles.reviewPhotos} role="list" aria-label="Photo order">
+      {files.map((file, index) => (
+        <li key={index}>
+          <Preview file={file} onVideoTooLong={onVideoTooLong} />
+          <span>{index === 0 ? "Cover" : index + 1}</span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export function MediaPicker({ files, onFiles, onError, onVideoTooLong, disabled }: Props) {

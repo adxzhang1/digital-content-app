@@ -254,9 +254,12 @@
 }
 .composer .discard { color: var(--danger); }
 .composer textarea { scroll-margin-block: 16px 82px; }
+.postingAs { margin-bottom: 12px; }
+.postingAs strong { color: var(--foreground); }
 .review { display: grid; gap: 14px; margin-bottom: 18px; }
 .review section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 16px;
   background: var(--background);
@@ -265,12 +268,61 @@
   min-width: 0;
 }
 .review section:first-child { background: var(--surface-muted); }
+.reviewHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
 .review h3 { display: flex; gap: 8px; align-items: center; font-size: .94rem; }
 .review h3 svg { color: var(--accent); }
 .review blockquote { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.45; }
+.review video {
+  width: 100%;
+  max-height: min(30dvh, 240px);
+  border-radius: 10px;
+  background: #171221;
+}
+.reviewPhotos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(60px, (100% - 12px) / 3), 1fr));
+  gap: 6px;
+  list-style: none;
+}
+.reviewPhotos:has(li:nth-child(4)) {
+  grid-template-columns: repeat(auto-fill, minmax(max(3rem, (100% - 16px) / 5), 1fr));
+  gap: 4px;
+}
+.reviewPhotos li {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  background: var(--surface-muted);
+}
+.reviewPhotos img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.reviewPhotos span {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  border-radius: 6px;
+  padding: 3px 5px;
+  color: white;
+  background: #171221dc;
+  font-size: .68rem;
+  font-weight: 650;
+}
 
+@media (max-height: 620px) {
+  .postingAs { margin-bottom: 6px; }
+  .review { margin-bottom: 8px; gap: 8px; }
+  .review section { gap: 6px; padding: 10px; }
+  .reviewPhotos:not(:has(li:nth-child(4))) { max-width: 204px; }
+}
 @media (max-height: 520px) {
-  .composer footer { position: static; box-shadow: none; padding-top: 0; border-top: 0; }
+  .composer form footer { position: static; box-shadow: none; padding-top: 0; border-top: 0; }
+  .review + footer { bottom: -6px; padding-top: 6px; }
   .composer form, .composer fieldset { gap: 12px; }
   .composer textarea { scroll-margin-block: 16px; min-height: 72px; }
   .picker { padding: 10px; }
@@ -284,6 +336,8 @@
     overflow-y: auto;
   }
   dialog:has(.composer) header { margin-bottom: 10px; }
+  dialog:has(.review) { padding-block: 8px; }
+  dialog:has(.review) header { margin-bottom: 4px; }
   .composer fieldset { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 12px 20px; }
   .media { grid-row: span 2; align-content: start; }
   .review { grid-template-columns: repeat(2, minmax(0, 1fr)); }

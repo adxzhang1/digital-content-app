@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "./local-test";
 import axe from "axe-core";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
@@ -838,3 +839,79 @@ for (const start of ["/me/", "/activity/"]) {
     expect(state.submissions).toHaveLength(0);
   });
 }
+
+test("Review post shows the account, private photo order and cover without starting an upload", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await login(page);
+  await page.getByRole("button", { name: "New post" }).tap();
+  const dialog = page.getByRole("dialog");
+  const attach = dialog.getByLabel("Attach media");
+  const caption = dialog.getByPlaceholder("Write a caption…");
+  const review = dialog.getByRole("button", { name: "Review post" });
+  const photos = dialog.getByRole("region", { name: "Restricted content" }).getByRole("list", { name: "Photo order" });
+  const filenames = ["01.webp", "02.webp", "03.webp"];
+  await attach.setInputFiles(filenames.map(name => "apps/web/public/editorial/" + name));
+  await dialog.getByRole("button", { name: "Move item 2 earlier" }).tap();
+  await caption.fill("Three frames at dusk.");
+  await dialog.getByRole("button", { name: "Add public preview" }).tap();
+  await dialog.getByLabel("Public preview").fill("A glimpse of the weekend.");
+  await review.tap();
+  await expect(dialog.getByText("Posting as @" + viewer.username)).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "Public preview" }).locator("img, video")).toHaveCount(0);
+  await expect(photos.getByRole("listitem")).toHaveText(["Cover", "2", "3"]);
+  const images = photos.getByRole("img");
+  await expect(images.first()).toHaveAttribute("alt", "02.webp");
+  await expect(images.nth(1)).toHaveAttribute("alt", "01.webp");
+  await expect(images.last()).toHaveAttribute("alt", "03.webp");
+  await expect(images.first()).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => images.evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await expect(dialog.getByRole("button", { name: "Publish" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Edit post" }).press("Enter");
+  await expect(caption).toHaveValue("Three frames at dusk.");
+  await attach.setInputFiles(["04", "05", "06", "07", "08", "09"].map(id => "apps/web/public/editorial/" + id + ".webp"));
+  await attach.setInputFiles({
+    name: "x".repeat(180) + ".webp", mimeType: "image/webp", buffer: await readFile("apps/web/public/editorial/10.webp"),
+  });
+  await caption.fill("x".repeat(2200));
+  await review.tap();
+  await expect(images).toHaveCount(10);
+  await expect(images.first()).toHaveAttribute("alt", "02.webp");
+  await expect(photos.getByRole("listitem").last()).toHaveText("10");
+  for (const viewport of [{ width: 320, height: 568 }, { width: 667, height: 305 }]) {
+    await page.setViewportSize(viewport);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await dialog.getByRole("button", { name: "Publish" }).focus();
+    await expect(dialog.getByRole("button", { name: "Publish" })).toBeInViewport({ ratio: 1 });
+  }
+  expect(state.uploaded).toBe(0);
+  expect(state.submissions).toEqual([]);
+});
+
+test("Review post keeps the video local and paused, then releases the URL on Edit", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.paymentsReady = true;
+  await login(page);
+  await page.getByRole("button", { name: "New post" }).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/motion.mp4");
+  await dialog.getByRole("button", { name: "Members", exact: true }).tap();
+  await dialog.getByRole("button", { name: "Add public preview" }).tap();
+  await dialog.getByLabel("Public preview").fill("An experiment in motion");
+  await dialog.getByRole("button", { name: "Review post" }).tap();
+  const restricted = dialog.getByRole("region", { name: "Restricted content" });
+  await expect(restricted).toContainText("Members only");
+  const clip = restricted.locator("video");
+  await expect(clip).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => clip.evaluate(node => (node as HTMLVideoElement).readyState)).toBeGreaterThan(0);
+  await expect(clip).toHaveJSProperty("controls", true);
+  await expect(clip).toHaveJSProperty("autoplay", false);
+  await expect(clip).toHaveJSProperty("paused", true);
+  const source = await clip.getAttribute("src");
+  await dialog.getByRole("button", { name: "Edit post" }).tap();
+  await expect(dialog.getByLabel("Public preview")).toHaveValue("An experiment in motion");
+  expect(await page.evaluate(async url => {
+    try { return (await fetch(url)).ok; } catch { return false; }
+  }, source!)).toBe(false);
+  expect(state.uploaded).toBe(0);
+  expect(state.submissions).toEqual([]);
+});

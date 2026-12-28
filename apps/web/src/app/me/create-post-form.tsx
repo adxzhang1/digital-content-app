@@ -12,7 +12,7 @@ import {
   allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
 } from "@/features/create-post/studio";
 import { Modal } from "../modal";
-import { MediaPicker } from "./media-picker";
+import { MediaPicker, ReviewMedia } from "./media-picker";
 import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
 import { KeyboardGuide } from "../keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
@@ -234,6 +234,7 @@ function Editor({
     return (
       <Modal key="review" title="Review post" onClose={() => setReviewing(false)}>
         <div className={styles.composer}>
+          <p className={styles.postingAs}>Posting as <strong>@{username}</strong></p>
           <div className={styles.review}>
             <section aria-label="Public preview">
               <h3><Globe size={16} aria-hidden /> Everyone</h3>
@@ -241,17 +242,21 @@ function Editor({
               <p>This preview is public, even for people who aren’t signed in.</p>
             </section>
             <section aria-label="Restricted content">
-              <h3><LockKeyhole size={16} aria-hidden />
-                {visibility === "MEMBERS" ? "Members only" : "Followers and members"}
-              </h3>
+              <div className={styles.reviewHeading}>
+                <h3><LockKeyhole size={16} aria-hidden />
+                  {visibility === "MEMBERS" ? "Members only" : "Followers and members"}
+                </h3>
+                <p>{files[0]?.type.startsWith("video/") ? "1 video" :
+                  files.length + (files.length === 1 ? " photo" : " photos")}</p>
+              </div>
+              <ReviewMedia files={files} onVideoTooLong={setVideoTooLong} />
+              {videoTooLong && <p role="alert">Choose a video up to 3 minutes long.</p>}
               {caption.trim() && <blockquote>{caption.trim()}</blockquote>}
-              <p>{files[0]?.type.startsWith("video/") ? "1 video" :
-                files.length + (files.length === 1 ? " photo" : " photos")}</p>
             </section>
           </div>
           <footer>
             <button type="button" onClick={() => setReviewing(false)}>Edit post</button>
-            <button type="button" className={styles.primary} disabled={!allowed}
+            <button type="button" className={styles.primary} disabled={!allowed || videoTooLong}
               onClick={() => void publish()}>Publish</button>
           </footer>
         </div>
