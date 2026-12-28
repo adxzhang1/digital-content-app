@@ -27,6 +27,96 @@ async function mockSearch(page: Page, respond: (q: string, cursor: string) => Re
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+test("rapid typing after rotation preserves every letter without replaying intermediate URLs", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [] } }));
+  // Count native writes beneath the App Router, including its own commits.
+  await page.addInitScript(() => {
+    const original = History.prototype.replaceState;
+    History.prototype.replaceState = function (data, unused, url) {
+      if (url && location.pathname === "/explore/") {
+        const term = new URL(url, location.href).searchParams.get("q");
+        if (term) performance.mark("query:" + term);
+      }
+      return original.call(this, data, unused, url);
+    };
+  });
+  await page.setViewportSize({ width: 874, height: 402 });
+  await page.goto("/explore/");
+  const field = input(page);
+  await expect(field).toHaveAttribute("autocorrect", "off");
+  await field.tap();
+  await field.blur();
+  await page.setViewportSize({ width: 402, height: 874 });
+  await field.tap();
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    await page.keyboard.type("miareyes", { delay: 9 });
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveValue("miareyes");
+    await expect(page).toHaveURL("/explore/?q=miareyes");
+    await expect(page.getByRole("link", { name: /^Mia Reyes @miareyes/ })).toBeVisible();
+  } finally {
+    await session.detach();
+  }
+  const writes = await page.evaluate(() => performance.getEntriesByType("mark")
+    .map(entry => entry.name).filter(name => name.startsWith("query:")));
+  expect([...new Set(writes)]).toEqual(["query:miareyes"]);
+  expect(writes.length).toBeLessThanOrEqual(2);
+  await page.reload();
+  await expect(field).toHaveValue("miareyes");
+});
+
+test("editing in the middle preserves the caret and incomplete composition stays off the URL", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [] } }));
+  await page.goto("/explore/?q=mareyes");
+  const field = input(page);
+  await field.focus();
+  await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 1));
+  await page.keyboard.type("i");
+  await expect(page).toHaveURL("/explore/?q=miareyes");
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(2);
+  await page.getByRole("button", { name: "Clear search" }).tap();
+  await expect(page).toHaveURL("/explore/");
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Input.imeSetComposition", { text: "やま", selectionStart: 2, selectionEnd: 2 });
+    await expect(field).toHaveValue("やま");
+    await page.waitForTimeout(400);
+    await expect(page).toHaveURL("/explore/");
+    await session.send("Input.insertText", { text: "山" });
+    await expect(field).toHaveValue("山");
+    await expect(page).toHaveURL("/explore/?q=%E5%B1%B1");
+  } finally {
+    await session.detach();
+  }
+});
+
+test("early link taps save the draft and URL navigation overrides an unfinished edit", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [] } }));
+  await page.goto("/explore/");
+  const field = input(page);
+  await field.pressSequentially("Mia");
+  await page.getByRole("link", { name: "Creators", exact: true }).tap();
+  await expect(page).toHaveURL("/explore/?view=creators&q=Mia");
+  await page.goBack();
+  await expect(page).toHaveURL("/explore/?q=Mia");
+  await expect(field).toHaveValue("Mia");
+  await field.pressSequentially("x");
+  await page.evaluate(() => history.replaceState(null, "", "/explore/?q=surf"));
+  await expect(field).toHaveValue("surf");
+  await page.waitForTimeout(400);
+  await expect(page).toHaveURL("/explore/?q=surf");
+  await field.pressSequentially("er");
+  await field.blur();
+  await expect(page).toHaveURL("/explore/?q=surfer");
+  await page.getByRole("button", { name: "Clear search" }).tap();
+  await page.reload();
+  await expect(page).toHaveURL("/explore/");
+  await expect(field).toHaveValue("");
+});
+
 test("typed searches replace the current URL, surviving result navigation, Back and reload without Return", async ({ page }) => {
   await mockSearch(page, () => ({ json: { profiles: [] } }));
   await page.goto("/explore/?search=1");
