@@ -17,32 +17,52 @@ export function Sheet({ title, close, children }: {
     // The fixed dialog is positioned in the layout viewport. iOS pans a
     // smaller visual viewport over it while the keyboard is up.
     const viewport = window.visualViewport;
+    function resetKeyboard() {
+      delete dialog.dataset.keyboard;
+      dialog.style.removeProperty("--visible-top");
+      dialog.style.removeProperty("--visible-height");
+    }
     function fitKeyboard() {
       if (window.innerHeight > window.innerWidth) setNeedsRoom(false);
-      if (!viewport || viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
-        delete dialog.dataset.keyboard;
+      // Safari can retain stale keyboard dimensions after rotating back to
+      // portrait. A short viewport alone doesn't mean anyone is typing.
+      const active = document.activeElement;
+      if (!(active instanceof HTMLInputElement) || active.type !== "text" || active.readOnly ||
+          !dialog.contains(active) || !viewport || viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
+        resetKeyboard();
         return;
       }
       // Safari's landscape tab bar and keyboard can leave zero visible rows.
       // Never strand the viewer with an invisible text field or save button.
-      const active = document.activeElement;
-      if (viewport.height < 48 && active instanceof HTMLInputElement && dialog.contains(active)) {
+      if (viewport.height < 48) {
         active.blur();
-        delete dialog.dataset.keyboard;
+        resetKeyboard();
         setNeedsRoom(true);
         return;
       }
+      setNeedsRoom(false);
       dialog.dataset.keyboard = viewport.height < 200 ? "compact" : "open";
       dialog.style.setProperty("--visible-top", viewport.offsetTop + "px");
       dialog.style.setProperty("--visible-height", viewport.height + "px");
     }
     const lifetime = new AbortController();
     const { signal } = lifetime;
+    // Give the focused field's submit or close button its click before
+    // moving the sheet back down, even when no resize follows a blur.
+    let blurFrame = 0;
+    dialog.addEventListener("focusout", () => {
+      cancelAnimationFrame(blurFrame);
+      blurFrame = requestAnimationFrame(fitKeyboard);
+    }, { signal });
+    dialog.addEventListener("focusin", event => {
+      if (event.target instanceof HTMLInputElement) fitKeyboard();
+    }, { signal });
     viewport?.addEventListener("resize", fitKeyboard, { signal });
     viewport?.addEventListener("scroll", fitKeyboard, { signal });
     fitKeyboard();
     return () => {
       lifetime.abort();
+      cancelAnimationFrame(blurFrame);
       closeDialog();
     };
   }, []);

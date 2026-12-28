@@ -94,6 +94,11 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   await expect(dialog.getByRole("textbox")).toHaveAccessibleDescription(guestScope);
   await expect(dialog.getByRole("textbox")).toHaveAttribute("placeholder", "Add a note…");
   await dialog.getByRole("textbox").fill("Bring the 35mm lens.");
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("Bring the 35mm lens.");
+  await actions.getByRole("button", { name: "Guest notes" }).tap();
+  await expect(dialog.getByRole("textbox")).toHaveValue("Bring the 35mm lens.");
+  await dialog.getByRole("textbox").tap();
   await page.setViewportSize({ width: 874, height: 293 });
   await expect(dialog.getByRole("textbox")).not.toBeFocused();
   await expect(dialog.getByRole("textbox")).toBeInViewport({ ratio: 1 });
@@ -101,6 +106,7 @@ test("editorial notes, hearts and saves stay on the device across navigation", a
   await expect(dialog.getByRole("textbox")).toHaveValue("Bring the 35mm lens.");
   await dialog.getByRole("button", { name: "Save note" }).tap();
   await expect(dialog.getByText("Bring the 35mm lens.")).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
   await expect(dialog.getByText("Guest", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).tap();
   await page.goto("/saved/");
@@ -341,6 +347,83 @@ test("the composer tracks the visible area above a mobile keyboard", async ({ pa
   await expect(page.getByText("Unsent draft")).toBeVisible();
 });
 
+test("stale Safari viewport dimensions affect the sheet only while typing", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await login(page, "/");
+  const open = page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" });
+  const dialog = page.getByRole("dialog", { name: "Comments" });
+  const input = dialog.getByRole("textbox");
+  // After rotation Safari can leave this size in place even though the
+  // keyboard is gone, then emit no resize at all when focus changes.
+  await page.evaluate(() => {
+    Object.defineProperties(window.visualViewport!, {
+      height: { configurable: true, value: 240 },
+      offsetTop: { configurable: true, value: 12 },
+    });
+  });
+  const bottom = () => dialog.evaluate(sheet => Math.round(sheet.getBoundingClientRect().bottom));
+  await open.tap();
+  await expect(input).toBeVisible();
+  await expect.poll(bottom).toBe(844);
+  await input.fill("A thought about this photo");
+  await expect.poll(bottom).toBe(252);
+  await input.blur();
+  await expect.poll(bottom).toBe(844);
+  await expect(dialog).not.toHaveAttribute("style", /--visible-/);
+  await input.focus();
+  await expect.poll(bottom).toBe(252);
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await expect(dialog).toHaveCount(0);
+  await open.tap();
+  await expect(input).toHaveValue("A thought about this photo");
+  await expect.poll(bottom).toBe(844);
+  await dialog.getByRole("button", { name: "Post comment" }).tap();
+  await expect(dialog.getByText("A thought about this photo")).toBeVisible();
+  await expect(input).toHaveValue("");
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await open.tap();
+  await expect(input).toHaveValue("");
+});
+
+test("an unsent draft is discarded when leaving a post or signing out in another tab", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await login(page, "/");
+  const article = page.getByRole("article", { name: "Post by The Trails" });
+  const mia = page.getByRole("article", { name: "Post by Mia Reyes" });
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("textbox");
+  const close = dialog.getByRole("button", { name: "Close" });
+  const comments = article.getByRole("button", { name: "Comments" });
+  await comments.tap();
+  await input.fill("Unsent comment");
+  await close.tap();
+  await page.keyboard.press("ArrowDown");
+  await expect(mia).toBeInViewport({ ratio: .98 });
+  await mia.getByRole("button", { name: "Your notes" }).tap();
+  await expect(input).toHaveValue("");
+  await close.tap();
+  await page.keyboard.press("ArrowUp");
+  await expect(article).toBeInViewport({ ratio: .98 });
+  await comments.tap();
+  await expect(input).toHaveValue("");
+  await close.tap();
+  await page.keyboard.press("ArrowDown");
+  await expect(mia).toBeInViewport({ ratio: .98 });
+  await mia.getByRole("button", { name: "Your notes" }).tap();
+  await input.fill("Unsent account note");
+  const tab = await page.context().newPage();
+  await socialMocks(tab, baseURL);
+  await tab.goto("/");
+  await tab.getByRole("button", { name: "More", exact: true }).tap();
+  await tab.getByRole("button", { name: "Sign out" }).tap();
+  await page.bringToFront();
+  await expect(dialog).toHaveCount(0);
+  await mia.getByRole("button", { name: "Guest notes" }).tap();
+  await expect(input).toHaveValue("");
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("Unsent");
+  expect(state.comment).toBe("");
+});
+
 test("when the keyboard takes the entire screen, dismiss it and keep the draft", async ({ page, baseURL }) => {
   await socialMocks(page, baseURL);
   await page.setViewportSize({ width: 874, height: 293 });
@@ -449,13 +532,14 @@ test("comments revalidate before composing or revealing previously accessible re
   await dialog.getByRole("textbox").fill("Private discussion");
   await dialog.getByRole("button", { name: "Post comment" }).tap();
   await expect(dialog.getByText("Private discussion")).toBeVisible();
+  await dialog.getByRole("textbox").fill("Discard after denial");
   await dialog.getByRole("button", { name: "Close" }).tap();
   const reopen = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/posts/post_record/comments", async route => {
     if (route.request().method() !== "GET") return route.fallback();
     await reopen;
     return route.fulfill({ headers: cors, status: 404, json: { message: "Post unavailable." } });
-  });
+  }, { times: 1 });
   await button.tap();
   await expect(dialog.getByText("Loading comments…")).toBeVisible();
   await expect(dialog.getByText("Private discussion")).toHaveCount(0);
@@ -463,6 +547,27 @@ test("comments revalidate before composing or revealing previously accessible re
   await expect(dialog.getByRole("alert")).toHaveText("Post unavailable.");
   await expect(dialog.getByText("Private discussion")).toHaveCount(0);
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Try again" }).tap();
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
+});
+
+test("denied comment delivery drops the draft and pending retry before access returns", async ({ page, baseURL }) => {
+  await socialMocks(page, baseURL);
+  await page.route("**/posts/post_record/comments", route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    return route.fulfill({ status: 403, headers: cors, json: { message: "Access denied." } });
+  });
+  await login(page, "/");
+  const open = page.getByRole("article", { name: "Post by The Trails" }).getByRole("button", { name: "Comments" });
+  const dialog = page.getByRole("dialog");
+  await open.tap();
+  await dialog.getByRole("textbox").fill("Private draft");
+  await dialog.getByRole("button", { name: "Post comment" }).tap();
+  await expect(dialog.getByRole("alert")).toHaveText("Access denied.");
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Close" }).tap();
+  await open.tap();
+  await expect(dialog.getByRole("textbox")).toHaveValue("");
 });
 
 async function openMuted(page: Page) {

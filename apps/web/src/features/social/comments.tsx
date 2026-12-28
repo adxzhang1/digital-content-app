@@ -3,6 +3,7 @@ import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { avatarInitial } from "@/features/profile/avatar-initial";
+import { firebaseAuth } from "@/lib/firebase";
 import { useEditorial } from "./editorial";
 import { ReportContent, type CommentTarget } from "./post-options";
 import { commentsKey, socialApi, SocialRequestError, type Comment } from "./social-api";
@@ -11,14 +12,19 @@ import styles from "./sheet.module.css";
 type Submission = { body: string; requestId: string };
 type Change = Submission | { deleteId: string };
 
-export function Comments({ postId, userId, report, onReport }: {
+function accessDenied(error: unknown) {
+  return error instanceof SocialRequestError && [401, 403, 404].includes(error.status);
+}
+
+export function Comments({ postId, userId, edited, setEdited, report, onReport }: {
   postId: string;
   userId?: string;
+  edited?: string;
+  setEdited: (value: string | undefined) => void;
   report?: CommentTarget;
   onReport: (target?: CommentTarget) => void;
 }) {
-  const { account } = useAuth();
-  const [edited, setEdited] = useState<string>();
+  const { account, firebaseUser } = useAuth();
   const [confirm, setConfirm] = useState<string>();
   const local = postId.startsWith("orbit-");
   const guestAuthor = local && !userId ? "Guest" : undefined;
@@ -35,9 +41,20 @@ export function Comments({ postId, userId, report, onReport }: {
   });
   const draft = edited ?? pending?.body ?? "";
   const busy = useIsMutating({ mutationKey: pendingKey }) > 0;
+  function discardDraft() {
+    setEdited(undefined);
+    if (!local) client.setQueryData(pendingKey, null);
+  }
   const query = useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam, signal }) => socialApi.comments(postId, pageParam, signal),
+    queryFn: async ({ pageParam, signal }) => {
+      try {
+        return await socialApi.comments(postId, pageParam, signal);
+      } catch (error) {
+        if (!signal.aborted && accessDenied(error)) discardDraft();
+        throw error;
+      }
+    },
     enabled: !local && Boolean(userId),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page, _pages, _last, previous) =>
@@ -70,6 +87,10 @@ export function Comments({ postId, userId, report, onReport }: {
     mutationKey: pendingKey,
     gcTime: 0,
     mutationFn: async (change: Change) => {
+      // A sign-in or sign-out from another tab can precede the React update.
+      if (firebaseAuth.currentUser?.uid !== firebaseUser?.uid || account?.userId !== userId) {
+        throw new Error("Your account changed. Open the post again.");
+      }
       if (local) return changeNote(change);
       if ("deleteId" in change) return socialApi.deleteComment(postId, change.deleteId);
       client.setQueryData(pendingKey, change);
@@ -78,14 +99,14 @@ export function Comments({ postId, userId, report, onReport }: {
     onSuccess: async (_, change) => {
       setConfirm(undefined);
       if ("body" in change) {
-        if (!local) client.setQueryData(pendingKey, null);
-        setEdited(undefined);
+        discardDraft();
         feed.current?.scrollTo({ top: 0 });
       }
       if (!local) await client.invalidateQueries({ queryKey });
     },
     onError: async error => {
-      if (error instanceof SocialRequestError && [401, 403, 404].includes(error.status)) {
+      if (accessDenied(error)) {
+        discardDraft();
         client.setQueryData(queryKey, { pages: [{ comments: [], commentCount: 0 }], pageParams: [undefined] });
         await client.invalidateQueries({ queryKey });
       }

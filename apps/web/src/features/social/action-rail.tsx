@@ -67,7 +67,7 @@ export function ActionRail(props: ActionProps) {
   const userId = account?.userId;
   const locked = Boolean(props.locked || props.post.locked || props.post.checkFollowerAccess);
   const preview = locked && postHeadline({ ...props.post, locked });
-  const key = [props.post.postId, userId, props.active, locked, preview].join(":");
+  const key = JSON.stringify([props.post.postId, userId, props.active, props.post.visibility, locked, preview]);
   return <Rail key={key} {...props} locked={locked} userId={userId} hasPreview={Boolean(preview)} />;
 }
 
@@ -188,6 +188,9 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
   ActionProps & { userId?: string; hasPreview: boolean }) {
   const [panel, setPanel] = useState<Panel>();
   const [notice, setNotice] = useState("");
+  // Closing a sheet to look at the photo keeps the draft. Switching the
+  // active post, account or access remounts this rail and drops the text.
+  const [edited, setEdited] = useState<string>();
   const { postId } = post;
   const url = shareUrl ?? postLink(profile.username, postId);
   const local = postId.startsWith("orbit-");
@@ -256,6 +259,8 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
             <Comments
               postId={postId}
               userId={userId}
+              edited={edited}
+              setEdited={setEdited}
               report={panel === "comments" ? undefined : panel}
               onReport={target => setPanel(target ?? "comments")}
             />
