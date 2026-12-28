@@ -43,6 +43,7 @@ export function OrbitEditor({ initial, creators, target, userId, busy, close, er
   const [removing, setRemoving] = useState(false);
   const [term, setTerm] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  const keepTyping = useRef(false);
   const { form, needsRoom } = useEditorViewport(removing);
   const lookup = useCreatorSearch(userId ? term : "");
   const follows = useInfiniteQuery({
@@ -138,9 +139,16 @@ export function OrbitEditor({ initial, creators, target, userId, busy, close, er
                 return (
                   <button type="button" key={p.profileId} aria-pressed={active} disabled={full && !active}
                     onPointerDown={event => {
-                      if (document.activeElement === search.current) event.preventDefault();
+                      keepTyping.current = document.activeElement === search.current;
+                      if (keepTyping.current) event.preventDefault();
                     }}
-                    onClick={() => toggle(p.profileId, p)}>
+                    onClick={event => {
+                      toggle(p.profileId, p);
+                      // Safari can blur search between pointerdown and click.
+                      // Leave keyboard and assistive activations on the row.
+                      if (keepTyping.current && event.detail > 0) search.current?.focus({ preventScroll: true });
+                    }}
+                  >
                     <Avatar creator={p} size={37} />
                     <span>{p.displayName}<small>@{p.username}{p.topic && " · Original"}</small></span>
                     {active ? <Check size={20} /> : <Plus size={18} />}

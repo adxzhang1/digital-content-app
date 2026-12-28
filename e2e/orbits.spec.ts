@@ -147,10 +147,17 @@ test("creator search clears for the next pick and keeps the editor above a mobil
   await expect(search).toHaveValue("");
   await expect(search).toBeFocused();
   await search.fill("nia");
-  await dialog.getByRole("button", { name: /@niajames/ }).tap();
+  const nia = dialog.getByRole("button", { name: /@niajames/ });
+  // Safari can blur the field as it synthesizes the click after a touch.
+  await search.evaluate(field => document.addEventListener("pointerup", () => field.blur(), { once: true }));
+  await nia.tap();
+  await expect(search).toBeFocused();
   await search.press("Enter");
   await keyboard(null);
   await expect(search).not.toBeFocused();
+  await nia.press("Space");
+  await expect(nia).toBeFocused();
+  await nia.press("Space");
   await expect(dialog.getByText("2 / 8 creators")).toBeVisible();
 
   await page.setViewportSize({ width: 874, height: 292 });
