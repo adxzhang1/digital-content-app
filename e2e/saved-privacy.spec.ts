@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
+import type { SavedPost } from "../apps/web/src/features/social/social-api";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -15,10 +16,12 @@ function barrier() {
   return { promise, resolve };
 }
 
-async function library(page: Page, baseURL: string) {
+async function library(page: Page, baseURL: string, firstPage: SavedPost[] = [first]) {
   const state = {
     switched: false, get: 200, remove: 200, reads: 0, deletes: [] as string[],
     readBarrier: Promise.resolve(), deleteBarrier: Promise.resolve(),
+    firstPage,
+    secondPage: [{ postId: "older", username: "casey" }] as SavedPost[],
   };
   const origin = new URL(baseURL).origin;
   await page.context().route("**/*", async route => {
@@ -47,8 +50,8 @@ async function library(page: Page, baseURL: string) {
       await state.readBarrier;
       if (state.get !== 200) return send({}, state.get);
       return send(url.searchParams.has("cursor")
-        ? { saved: [{ postId: "older", username: "casey" }] }
-        : { saved: [first], nextCursor: "next" });
+        ? { saved: state.secondPage }
+        : { saved: state.firstPage, nextCursor: "next" });
     }
     if (url.pathname === "/posts/first/saved" && req.method() === "DELETE") {
       state.deletes.push(token);
@@ -71,6 +74,66 @@ async function expectPrivateCardsGone(page: Page) {
   await expect(page.locator('img[src*="private=first"]')).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Open post by @(alex|casey)/ })).toHaveCount(0);
 }
+
+test("idle Saved redacts expired private cards across pages without renewing the library", async ({ page, baseURL }) => {
+  await page.clock.install();
+  const expires = Math.floor(Date.now() / 1000) + 60;
+  const signed = (image: string, at = expires) => baseURL + "/editorial/" + image + ".webp?Expires=" + at;
+  const api = await library(page, baseURL!, [
+    { ...first, visibility: "MEMBERS", thumbnail: signed("01") },
+    { postId: "public", username: "river", visibility: "PUBLIC", thumbnail: signed("02"), caption: "Public archive" },
+  ]);
+  api.secondPage = [
+    { postId: "older", username: "casey", visibility: "FOLLOWERS", thumbnail: signed("03", expires + 60), caption: "Second preview" },
+    { postId: "old", username: "chris", thumbnail: signed("04", expires - 120), caption: "Stale response" },
+    { postId: "bad", username: "lee", visibility: "MEMBERS", caption: "Missing cover" },
+  ];
+  await page.getByRole("button", { name: "Load more" }).tap();
+  const older = page.getByRole("link", { name: /Open post by @casey/ });
+  const alex = page.getByRole("link", { name: /Open post by @alex/ });
+  await expect(older).toContainText("Second preview");
+  await expect(alex.locator("img")).toBeVisible();
+  await expect(page.getByText("Stale response")).toHaveCount(0);
+  await expect(page.getByText("Missing cover")).toHaveCount(0);
+  await expect(page.locator('img[src*="04.webp?Expires="]')).toHaveCount(0);
+  await page.clock.fastForward(65_000);
+  await expect(alex.locator("img")).toHaveCount(0);
+  await expect(page.getByText(first.caption)).toHaveCount(0);
+  await expect(alex).not.toHaveAccessibleName(new RegExp(first.caption));
+  await expect(alex).toContainText("Open to check access");
+  await expect(alex).toHaveAttribute("href", "/profiles/alex/posts/first/");
+  await expect(older).toContainText("Second preview");
+  await page.getByRole("button", { name: "List view" }).tap();
+  await page.clock.fastForward(65_000);
+  await expect(older.locator("img")).toHaveCount(0);
+  await expect(older).not.toHaveAccessibleName(/Second preview/);
+  await expect(page.getByText("Second preview")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Public archive/ }).locator("img")).toBeVisible();
+  await expect(page.getByText("@miareyes")).toBeVisible();
+  expect(api.reads).toBe(2);
+  await page.getByRole("button", { name: /Remove @alex/ }).tap();
+  await expect(alex).toHaveCount(0);
+  expect(api.deletes).toHaveLength(1);
+});
+
+test("Saved redacts on wake before timers run and restores a preview only after a new check", async ({ page, baseURL }) => {
+  await page.clock.install();
+  const expires = Math.floor(Date.now() / 1000) + 60;
+  const cover = baseURL + first.thumbnail + "&Expires=";
+  const api = await library(page, baseURL!, [
+    { ...first, visibility: "SIGNED_IN", thumbnail: cover + expires },
+  ]);
+  await page.clock.setSystemTime(new Date((expires + 1) * 1000));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.getByText(first.caption)).toHaveCount(0);
+  await expect(page.locator('img[src*="private=first"]')).toHaveCount(0);
+  expect(api.reads).toBe(1);
+  api.firstPage = [{ ...first, visibility: "SIGNED_IN", thumbnail: cover + (expires + 240) }];
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText(first.caption)).toBeVisible();
+  await expect(page.locator('img[src*="private=first"]')).toHaveAttribute("src", cover + (expires + 240));
+  expect(api.reads).toBe(2);
+});
 
 test("a denied refresh clears all remote pages, with no private cards during revalidation", async ({ page, baseURL }) => {
   const api = await library(page, baseURL!);

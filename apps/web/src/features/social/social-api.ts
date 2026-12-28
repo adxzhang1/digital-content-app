@@ -1,5 +1,6 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import type { PostVisibility } from "@/features/profile/profile-data";
 
 export type Comment = {
   commentId: string;
@@ -13,6 +14,7 @@ export type Comment = {
 export type SavedPost = {
   postId: string;
   username?: string;
+  visibility?: PostVisibility;
   thumbnail?: string;
   caption?: string;
 };

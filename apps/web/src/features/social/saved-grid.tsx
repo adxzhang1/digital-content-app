@@ -1,13 +1,15 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowRight, Bookmark, ImageOff, LayoutGrid, List, UserRound } from "lucide-react";
+import { ArrowRight, Bookmark, ImageOff, LayoutGrid, List, LockKeyhole, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { isAuthSessionLoading, useAuth, type AuthSessionState } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { expiresAt } from "@/features/profile/media-refresh";
 import { useHistoryFlag } from "@/features/profile/use-history-flag";
+import { useNextMediaExpiry } from "@/features/profile/use-media-expiry";
 import { firebaseAuth } from "@/lib/firebase";
 import { postLink, useEditorial } from "./editorial";
 import { GuestOriginals, type OriginalRef } from "./guest-originals";
@@ -19,6 +21,25 @@ type Sample = OriginalRef & {
   media?: readonly { url?: string }[];
   shareUrl?: string;
 };
+
+type Card = SavedPost & { shareUrl?: string; expired?: boolean };
+
+// One deadline for the whole library. An expired private card remains a
+// bookmark, but only opening the post or revalidating can renew its preview.
+function useSavedPreviews(data?: InfiniteData<SavedPage>): Card[] {
+  const posts = useMemo(() => data?.pages.flatMap(page => page.saved) ?? [], [data]);
+  const deadlines = useMemo(() => posts.map(post => {
+    if (!post.username || post.visibility === "PUBLIC") return Infinity;
+    const deadline = expiresAt(post.thumbnail);
+    // A known restricted caption without a usable signed cover has no safe
+    // preview lifetime. Older API responses may lack the audience field.
+    return post.visibility && !Number.isFinite(deadline) ? 0 : deadline;
+  }), [posts]);
+  const next = useNextMediaExpiry(Infinity, deadlines);
+  return posts.map((post, index) => deadlines[index] < next
+    ? { postId: post.postId, username: post.username, expired: true }
+    : post);
+}
 
 function Cover({ src }: { src?: string }) {
   const [failed, setFailed] = useState(false);
@@ -149,7 +170,8 @@ function Library({ owner, samples }: {
   const loading = !!user && !locked && !ready && !query.isError;
   const more = ready && query.hasNextPage;
   const local = samples.filter(sample => editorial.collection[sample.postId]?.saved);
-  const posts: (SavedPost & { shareUrl?: string })[] = [
+  const remote = useSavedPreviews(ready ? query.data : undefined);
+  const posts: Card[] = [
     ...local.map(sample => ({
       postId: sample.postId,
       username: sample.profile.username,
@@ -157,7 +179,7 @@ function Library({ owner, samples }: {
       thumbnail: sample.thumbnail?.url ?? sample.media?.[0]?.url,
       shareUrl: sample.shareUrl,
     })),
-    ...(ready ? query.data?.pages.flatMap(page => page.saved) ?? [] : []),
+    ...remote,
   ];
   const empty = !locked && !loading && !query.isError && !posts.length && !more;
   return (
@@ -197,16 +219,19 @@ function Library({ owner, samples }: {
       )}
       {posts.length > 0 && (
         <ul className={styles.grid} data-view={list ? "list" : "grid"}>
-          {posts.map(({ postId, thumbnail, username, caption, shareUrl }) => (
+          {posts.map(({ postId, thumbnail, username, caption, shareUrl, expired }) => (
             <li key={postId}>
               {username ? (
                 <a
                   href={shareUrl ?? postLink(username, postId)}
-                  aria-label={"Open post by @" + username + (caption ? " – " + caption : "")}
+                  aria-label={"Open post by @" + username + (expired ? " to check access" : caption ? " – " + caption : "")}
                 >
-                  <span className={styles.cover}><Cover key={thumbnail} src={thumbnail} /></span>
+                  <span className={styles.cover}>
+                    {expired ? <LockKeyhole size={22} aria-hidden /> : <Cover key={thumbnail} src={thumbnail} />}
+                  </span>
                   <span className={styles.detail}>
                     <span>@{username}</span>
+                    {expired && <span className={styles.check}>Open to check access</span>}
                     {caption && <strong>{caption}</strong>}
                   </span>
                 </a>
