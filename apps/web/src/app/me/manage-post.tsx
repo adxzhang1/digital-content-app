@@ -14,7 +14,7 @@ import { useRefreshStudioPost } from "./use-refresh-studio-post";
 import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./page.module.css";
 
-type Props = { username: string; post: ProfilePostSummary; onClose: () => void };
+type Props = { username: string; post: ProfilePostSummary; onClose: (confirmation?: string) => void };
 
 export function ManagePost({ username, post, onClose }: Props) {
   const client = useQueryClient();
@@ -31,10 +31,15 @@ export function ManagePost({ username, post, onClose }: Props) {
   const mutation = useMutation({
     mutationFn: async (remove: boolean) => {
       if (remove) return deletePost({ username, post, deleteMode: eraseMedia ? "force" : "soft" });
-      return updatePostText(username, post.postId, {
+      const saved = await updatePostText(username, post.postId, {
         caption: captionChanged ? caption.trim() : undefined,
         publicPreview: previewChanged ? preview.trim() : undefined,
       });
+      if ((captionChanged && saved.caption !== caption.trim()) ||
+          (previewChanged && (saved.publicPreview ?? "") !== preview.trim())) {
+        throw new Error("Couldn’t confirm those changes. Please try again.");
+      }
+      return saved;
     },
     onSuccess: (updated, removed) => {
       // A removed preview is absent in the response. Replace it explicitly in
@@ -54,7 +59,17 @@ export function ManagePost({ username, post, onClose }: Props) {
         );
       }
       refreshPost(username, post, removed ? "removed" : "edited");
-      onClose();
+      if ("incomplete" in updated) {
+        // A partial purge already has its own persistent recovery panel.
+        if (updated.incomplete) onClose();
+        else onClose(eraseMedia ? "Post and media deleted." : "Post removed.");
+      } else if (captionChanged && previewChanged) {
+        onClose("Post changes saved.");
+      } else if (previewChanged) {
+        onClose(updated.publicPreview ? "Public preview saved." : "Public preview removed.");
+      } else {
+        onClose("Caption saved.");
+      }
     },
   });
   const busy = mutation.isPending;

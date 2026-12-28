@@ -188,6 +188,7 @@ for (const source of ["Studio", "post viewer"]) {
       await expect(page).toHaveURL("/me/");
       const panel = page.getByRole("region", { name: "Incomplete media deletion" });
       await expect(panel.getByText("post_test")).toBeVisible();
+      await expect(page.getByText("Post and media deleted.")).toHaveCount(0);
       await expect(page.getByText("Hidden archive")).toHaveCount(0);
       expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Hidden archive");
       await page.reload();
@@ -348,16 +349,86 @@ test("public previews are separate, reviewed, restored and editable without chan
   await preview.fill("A new preview");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Public preview saved." })).toBeInViewport();
   await page.getByRole("searchbox").fill("A new preview");
   await manage.click();
   await expect(preview).toHaveValue("A new preview");
   await dialog.getByRole("button", { name: "Remove preview" }).click();
   state.failLibrary = true;
   await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Public preview removed." })).toBeInViewport();
   await expect(page.getByText(/Couldn’t refresh/)).toBeVisible();
   await expect(page.getByText("No matching posts.")).toBeVisible();
   expect(state.edits).toEqual([{ publicPreview: "A new preview" }, { publicPreview: "" }]);
   expect(state.caption).toBe("Private studio notes");
+});
+
+test("Manage confirms a successful edit at the current scroll position and retires stale notices", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.visibility = "FOLLOWERS";
+  state.caption = "One last waterfall";
+  state.publicPreview = "After the rain";
+  const otherPosts = Array.from({ length: 24 }, (_, index) => ({
+    postId: "post_" + index, profileId: viewer.profileId, caption: "Trip " + index, visibility: "PUBLIC",
+    createdAt: "2026-07-13T18:00:00Z", status: "READY", likeCount: 0, commentCount: 0, mediaCount: 1,
+  }));
+  await page.route("**/profiles/tester/posts", route => route.request().method() === "GET"
+    ? route.fulfill({ headers: cors, json: { posts: [...otherPosts, {
+      ...otherPosts[0], postId: "post_test", caption: state.caption, publicPreview: state.publicPreview, visibility: state.visibility,
+    }] } })
+    : route.fallback());
+  let tries = 0;
+  await page.route("**/profiles/tester/posts/post_test", route => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    if (++tries === 1) return route.fulfill({ status: 503, headers: cors, json: { message: "Save failed." } });
+    if (tries === 2) return route.fulfill({ headers: cors, json: { post: {
+      postId: "post_test", caption: state.caption, publicPreview: state.publicPreview,
+    } } });
+    return route.fallback();
+  });
+  await page.clock.install();
+  await login(page);
+  const manage = page.getByRole("button", { name: "Manage post" }).last();
+  const dialog = page.getByRole("dialog");
+  const preview = dialog.getByRole("textbox", { name: "Public preview" });
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  const confirmation = page.getByRole("status").filter({ hasText: "Public preview saved." });
+  await manage.evaluate(button => button.scrollIntoView({ block: "center" }));
+  const position = await page.evaluate(() => window.scrollY);
+  expect(position).toBeGreaterThan(1600);
+  await manage.tap();
+  await preview.fill("Cold mountain air");
+  await save.tap();
+  await expect(dialog.getByRole("alert")).toHaveText("Save failed.");
+  await expect(page.getByText("Public preview saved.")).toHaveCount(0);
+  await save.tap();
+  await expect(dialog.getByRole("alert")).toContainText("Couldn’t confirm");
+  await expect(page.getByText("Public preview saved.")).toHaveCount(0);
+  await expect(preview).toHaveValue("Cold mountain air");
+  await save.tap();
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await expect(confirmation).toHaveAttribute("aria-atomic", "true");
+  expect(await confirmation.evaluate(notice => notice.getBoundingClientRect().bottom)).toBeLessThan(844 - 60);
+  expect(await page.evaluate(() => window.scrollY)).toBe(position);
+
+  await manage.tap();
+  await expect(preview).toHaveValue("Cold mountain air");
+  await expect(page.getByText("Public preview saved.")).toHaveCount(0);
+  await dialog.getByRole("textbox", { name: /Caption/ }).fill("A second trip");
+  await save.tap();
+  const captionSaved = page.getByRole("status").filter({ hasText: "Caption saved." });
+  await expect(captionSaved).toBeInViewport({ ratio: 1 });
+  await page.clock.fastForward(5000);
+  await expect(captionSaved).toHaveCount(0);
+  await manage.tap();
+  await preview.fill("Behind the waterfall");
+  await save.tap();
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: /Drafts/ }).tap();
+  await expect(confirmation).toHaveCount(0);
+  await page.getByRole("button", { name: "Posts", exact: true }).tap();
+  await expect(manage).toBeVisible();
+  await expect(confirmation).toHaveCount(0);
 });
 
 test("the mobile create button works from Studio and preserves the sign-in destination", async ({ page, baseURL }) => {
@@ -557,6 +628,7 @@ test("Studio filters, edits and confirms deletion of a published post", async ({
   await erase.check();
   await dialog.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(page.getByText("Share your first post")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Post and media deleted." })).toBeInViewport();
   expect(state.deleted).toBe(true);
   expect(state.permanent).toBe(true);
 });
@@ -797,6 +869,7 @@ test("a confirmed deletion stays removed if the follow-up library request fails"
   await dialog.getByRole("button", { name: "Delete post", exact: true }).click();
   await refresh;
   await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Post removed." })).toBeInViewport();
   await expect(page.getByText("Retired post")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Manage post" })).toHaveCount(0);
   expect(state.deleted).toBe(true);

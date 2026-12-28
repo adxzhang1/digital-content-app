@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
-import { Film, Heart, Images, MessageCircle, Pencil, Search, UploadCloud } from "lucide-react";
+import { CircleCheck, Film, Heart, Images, MessageCircle, Pencil, Search, UploadCloud } from "lucide-react";
 import { KeyboardGuide } from "@/app/keyboard-guide";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
@@ -11,7 +11,37 @@ import styles from "./page.module.css";
 
 type Props = { username: string; onCreate: () => void };
 
-export function StudioLibrary({ username, onCreate }: Props) {
+export function StudioLibrary(props: Props) {
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    if (!notice) return;
+    const clear = () => setNotice(undefined);
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    const timer = window.setTimeout(clear, 4500);
+    document.addEventListener("orbit:dialogchange", () => {
+      if (document.querySelector("dialog[open]")) clear();
+    }, { signal });
+    document.addEventListener("input", clear, { signal });
+    window.addEventListener("pagehide", clear, { signal });
+    return () => {
+      window.clearTimeout(timer);
+      lifetime.abort();
+    };
+  }, [notice]);
+
+  // Keep the live region mounted even when the last visible row disappears.
+  return (
+    <>
+      <PostList {...props} onNotice={setNotice} />
+      <div role="status" aria-atomic="true" className={styles.postNotice}>
+        {notice && <span><CircleCheck size={18} aria-hidden />{notice}</span>}
+      </div>
+    </>
+  );
+}
+
+function PostList({ username, onCreate, onNotice }: Props & { onNotice: (message?: string) => void }) {
   const query = useProfilePosts(username, true);
   const renew = useThumbnailRefresh(username);
   const [selected, setSelected] = useState<ProfilePostSummary>();
@@ -102,7 +132,10 @@ export function StudioLibrary({ username, onCreate }: Props) {
           {query.isFetchingNextPage ? "Loading…" : query.isFetchNextPageError ? "Try loading more again" : "Load more"}
         </button>
       )}
-      {selected && <ManagePost username={username} post={selected} onClose={() => setSelected(undefined)} />}
+      {selected && <ManagePost username={username} post={selected} onClose={message => {
+        setSelected(undefined);
+        onNotice(message);
+      }} />}
     </section>
   );
 }
