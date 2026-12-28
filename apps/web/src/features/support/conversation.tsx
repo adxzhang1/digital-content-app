@@ -70,7 +70,10 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
       setWithdrawal(undefined);
     },
   });
-  const busy = action.isPending || refreshing;
+  // Window focus can start a read between touchend and click on mobile.
+  // Keep local navigation and editing available until a write starts.
+  const writing = action.isPending;
+  const busy = writing || refreshing;
   const followUp = item?.status === "REPLIED";
   const active = item?.status === "OPEN" || followUp;
   const canUpdate = item?.status === "OPEN" && item.canAddDetails === true &&
@@ -79,7 +82,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   const confirmingWithdrawal = !!item && withdrawal === item.revision;
   const message = body.trim();
   const canSend = !!message && !busy && (category !== "CLOSURE" || confirmed);
-  useDraftGuard(user, !!message, action.isPending);
+  useDraftGuard(user, !!message, writing);
   useLayoutEffect(() => {
     notice.current?.scrollIntoView({ block: "nearest" });
   }, [action.status]);
@@ -107,7 +110,8 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
         (updated.id !== item?.id || updated.messages.length > item.messages.length) &&
         latest?.body === attempted.message && attempted.message === message) {
       previous.current = null;
-      setBody("");
+      // Text and case IDs can still change while the read is in flight.
+      setBody(current => current.trim() === attempted.message ? "" : current);
       setAddingTo(undefined);
     }
   }
@@ -115,7 +119,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
   return (
     <>
       <div className={styles.toolbar}>
-        <button type="button" className={styles.back} disabled={busy} onClick={() => {
+        <button type="button" className={styles.back} disabled={writing} onClick={() => {
           if (!message || window.confirm(discardQuestion)) onBack();
         }}>
           <ArrowLeft size={16} aria-hidden /> All requests
@@ -141,7 +145,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
           <h3>Withdraw this request?</h3>
           <p>This clears the conversation, including any replies and unsent text. You can’t undo it.</p>
           <div className={styles.actions}>
-            <button type="button" className={styles.secondary} disabled={busy}
+            <button type="button" className={styles.secondary} disabled={writing}
               onClick={() => setWithdrawal(undefined)}>Keep request</button>
             <button type="button" className={styles.danger} disabled={busy}
               onClick={() => action.mutate({ category, revision: item.revision })}>
@@ -152,7 +156,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
       ) : (
         <>
           {canUpdate && !adding && (
-            <button type="button" className={styles.secondary} disabled={busy} onClick={() => {
+            <button type="button" className={styles.secondary} disabled={writing} onClick={() => {
               action.reset();
               setAddingTo(item.id);
             }}>{category === "APPEAL" ? "Add another case" : "Add an incident"}</button>
@@ -172,7 +176,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               )}
               {reference && (
                 <>
-                  <button type="button" className={styles.secondary} disabled={busy || tooLong}
+                  <button type="button" className={styles.secondary} disabled={writing || tooLong}
                     onClick={() => {
                       if (!ownsSupportSession(user) || location.pathname + location.search !== appealPath) return;
                       setBody(reference + body);
@@ -190,7 +194,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               <textarea
                 id="support-message" ref={field} aria-describedby="support-guidance support-privacy"
                 value={body} maxLength={maxMessageLength}
-                autoComplete="off" rows={5} disabled={action.isPending}
+                autoComplete="off" rows={5} disabled={writing}
                 onChange={event => setBody(event.target.value)}
               />
               <p id="support-privacy">Never include passwords, sign-in codes, card numbers or bank details.
@@ -204,7 +208,7 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
               )}
               <button type="button" className={styles.primary} disabled={!canSend} onClick={send}>
                 <Send size={16} aria-hidden />
-                {action.isPending ? "Sending…" : adding ? "Send update" : followUp ? "Send follow-up" :
+                {writing ? "Sending…" : adding ? "Send update" : followUp ? "Send follow-up" :
                   category === "CLOSURE" ? "Request a review" : "Send request"}
               </button>
             </div>

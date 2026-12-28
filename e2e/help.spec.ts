@@ -28,6 +28,7 @@ async function services(page: Page, baseURL?: string) {
     failRead: 0,
     failWithdrawal: 0,
     reads: 0,
+    holdRead: Promise.resolve(),
   };
   await page.route("**/*", async route => {
     const request = route.request();
@@ -51,6 +52,7 @@ async function services(page: Page, baseURL?: string) {
     if (!request.headers().authorization?.startsWith("Bearer ")) return send({}, 401);
     if (request.method() === "GET") {
       state.reads++;
+      await state.holdRead;
       if (state.failRead) return send({}, state.failRead);
       return send({ cases: state.cases });
     }
@@ -80,6 +82,12 @@ async function services(page: Page, baseURL?: string) {
     return send({ case: updated });
   });
   return state;
+}
+
+function holdInboxRead(state: { holdRead: Promise<void> }) {
+  let release!: () => void;
+  state.holdRead = new Promise<void>(resolve => { release = resolve; });
+  return release;
 }
 
 test("both guest navigation links keep the selected support topic through sign-in", async ({ page, baseURL }) => {
@@ -175,6 +183,45 @@ test("inserting a notice ID preserves the draft, message limit and explicit upda
   });
   expect(state.submissions[1]).toEqual(state.submissions[0]);
   expect(destinations.every(url => !url.includes(noticeCaseId))).toBe(true);
+});
+
+test("a focus refresh allows local appeal edits while blocking writes and duplicate reads", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.cases = [{ ...conversation("APPEAL", "OPEN"), canAddDetails: true }];
+  await login(page, "/activity/?notices=1");
+  await page.getByRole("link", { name: "Appeal decision" }).tap();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Withdraw request").tap();
+  await expect(button("Confirm withdrawal")).toBeEnabled();
+  const reads = state.reads;
+  const release = holdInboxRead(state);
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const message = page.getByRole("textbox");
+  const draft = "Please review my photograph.";
+  try {
+    await focus();
+    await expect.poll(() => state.reads).toBe(reads + 1);
+    await expect(button("Refresh requests")).toBeDisabled();
+    await expect(button("Confirm withdrawal")).toBeDisabled();
+    await expect(button("All requests")).toBeEnabled();
+    await button("Keep request").tap();
+    await button("Add another case").tap();
+    await message.fill(draft);
+    await focus();
+    await expect(button("Insert case ID")).toBeEnabled();
+    await button("Insert case ID").tap();
+    await expect(message).toBeFocused();
+    await expect(message).toHaveValue("Case ID " + noticeCaseId + "\n" + draft);
+    await expect(button("Send update")).toBeDisabled();
+    await expect(button("Withdraw request")).toBeDisabled();
+    expect(state.reads).toBe(reads + 1);
+  } finally {
+    release();
+  }
+  await expect(button("Send update")).toBeEnabled();
+  await expect(message).toHaveValue("Case ID " + noticeCaseId + "\n" + draft);
+  expect(state.submissions).toHaveLength(0);
+  expect(state.withdrawals).toHaveLength(0);
 });
 
 test("a private case ID offer expires on support revision changes or loss of access", async ({ page, baseURL }) => {
@@ -420,6 +467,32 @@ test("refresh reconciles a lost response without sending a duplicate follow-up",
   await expect(page.getByRole("button", { name: "Send follow-up" })).toBeDisabled();
   await page.getByRole("button", { name: "All requests" }).click();
   await expect(page).toHaveURL("/help/");
+  expect(state.submissions).toHaveLength(1);
+});
+
+test("a case ID inserted while checking a lost response stays in the edited draft", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.failPost = -1;
+  await login(page, "/activity/?notices=1");
+  await page.getByRole("link", { name: "Appeal decision" }).tap();
+  const message = page.getByRole("textbox");
+  await message.fill("A private question");
+  await page.getByRole("button", { name: "Send request" }).tap();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn’t confirm");
+  state.cases = [conversation("APPEAL", "REPLIED")];
+  const refresh = page.getByRole("button", { name: "Refresh requests" });
+  const release = holdInboxRead(state);
+  try {
+    await refresh.tap();
+    await expect(refresh).toBeDisabled();
+    await page.getByRole("button", { name: "Insert case ID" }).tap();
+    await expect(message).toHaveValue("Case ID " + noticeCaseId + "\nA private question");
+  } finally {
+    release();
+  }
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await expect(message).toHaveValue("Case ID " + noticeCaseId + "\nA private question");
+  await expect(page.getByRole("button", { name: "Insert case ID" })).toHaveCount(0);
   expect(state.submissions).toHaveLength(1);
 });
 
