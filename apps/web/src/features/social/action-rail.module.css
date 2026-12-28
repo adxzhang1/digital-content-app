@@ -8,6 +8,20 @@
   border-top: 1px solid var(--border);
   pointer-events: auto;
 }
+.rail[data-locked] { gap: clamp(8px, 1.6vw, 16px); }
+.rail[data-locked] .action { min-width: 44px; flex-shrink: 0; }
+.guidance {
+  display: flex;
+  align-items: center;
+  margin-right: auto;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 540;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.guidance svg { flex-shrink: 0; }
 .action {
   display: flex;
   align-items: center;
@@ -48,10 +62,16 @@
   pointer-events: none;
 }
 @media (max-width: 960px), (max-height: 600px) {
+  .guidance { font-size: 12px; }
   .action { font-size: 12px; gap: 4px; }
   .icon svg { width: 20px; height: 20px; }
   .rail { min-height: 49px; }
 }
 @media (max-width: 363px), (max-height: 500px) and (max-width: 740px), (min-width: 761px) and (max-width: 825px) {
   .action .icon + span { display: none; }
+}
+/* A narrow landscape post viewer leaves about 200px for the entire row. */
+@media (min-width: 540px) and (max-width: 660px) and (max-height: 500px) {
+  .rail[data-locked] { gap: 3px; }
+  .guidance svg { display: none; }
 }

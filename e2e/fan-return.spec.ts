@@ -80,11 +80,30 @@ for (const visibility of ["MEMBERS", "FOLLOWERS"] as const) {
   test(`Spotlight returns to the selected ${visibility} lock after sign-in without joining`, async ({ page, baseURL }) => {
     const { article, writes } = await openSecondPost(page, baseURL!, visibility);
     const members = visibility === "MEMBERS";
+    const hint = (members ? "Members" : "Followers") + " can like, reply and save";
+    await expect(article.getByRole("group", { name: "Post actions" })).toContainText(hint);
     if (members) await expect(article).toContainText("Test mode · $5 USD per month before tax.");
     await article.getByRole("button", { name: members ? "Sign in to join" : "Follow", exact: true }).tap();
     await completeSignIn(page, permalink);
     await expect(page.getByRole("heading", { name: members ? "Members only" : "Followers only" })).toBeVisible();
     await expect(page.getByRole("button", { name: members ? /Join · \$5\/mo/ : /^Follow$/ })).toBeVisible();
+    const actions = page.getByRole("group", { name: "Post actions" });
+    for (const [width, height] of [[390, 844], [568, 320], [874, 293], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await expect(actions.getByText(hint)).toBeInViewport({ ratio: 1 });
+      expect((await actions.getByText(hint).boundingBox())!.height).toBeLessThanOrEqual(34);
+      await expect(actions.getByRole("button")).toHaveCount(2);
+      for (const name of ["Share post", "More options"]) {
+        const target = actions.getByRole("button", { name });
+        await expect(target).toBeInViewport({ ratio: 1 });
+        const box = (await target.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+    await actions.getByRole("button", { name: "More options" }).tap();
+    await expect(page.getByRole("button", { name: "Mute @mira" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add creator to an orbit" })).toHaveAttribute("href", "/orbits/?add=mira");
     expect(writes).toEqual([]);
   });
 }

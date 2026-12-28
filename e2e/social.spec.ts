@@ -471,20 +471,44 @@ async function openMuted(page: Page) {
   return page.getByRole("dialog", { name: "Muted creators" });
 }
 
-test("a locked post redacts stale counters, hearts and saves but keeps mute available", async ({ page, baseURL }) => {
-  await socialMocks(page, baseURL);
+test("a locked post hides stale social data and only offers share and options at every size", async ({ page, baseURL }) => {
+  const state = await socialMocks(page, baseURL);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (url: string) => {
+      document.documentElement.dataset.copiedPost = url;
+    } } });
+  });
   await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: [{
     ...post, media: [], caption: "", visibility: "FOLLOWERS", locked: true,
     liked: true, saved: true, likeCount: 930, commentCount: 125,
   }] } }));
   await login(page, "/");
   const actions = page.getByRole("article", { name: "Post by The Trails" }).getByRole("group", { name: "Post actions" });
-  await expect(actions.getByRole("button", { name: "Like post" })).toHaveAttribute("aria-pressed", "false");
-  await expect(actions.getByRole("button", { name: "Save post" })).toHaveAttribute("aria-pressed", "false");
-  await expect(actions).not.toContainText(/930|125/);
-  await actions.getByRole("button", { name: "More options" }).tap();
+  const share = actions.getByRole("button", { name: "Share post" });
+  const more = actions.getByRole("button", { name: "More options" });
+  const hint = actions.getByText("Followers can like, reply and save");
+  for (const [width, height] of [[390, 844], [320, 650], [568, 320], [874, 293], [768, 1024], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(hint).toBeInViewport({ ratio: 1 });
+    await expect(actions.getByRole("button")).toHaveCount(2);
+    await expect(actions.locator("[aria-pressed]")).toHaveCount(0);
+    await expect(actions).not.toContainText(/930|125/);
+    for (const target of [share, more]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+      const box = (await target.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await share.tap();
+  await expect(page.locator("html")).toHaveAttribute("data-copied-post", new URL("/profiles/trails/posts/post_record/", baseURL).href);
+  await expect(actions.getByRole("status")).toHaveText("Link copied");
+  await more.tap();
   await expect(page.getByRole("button", { name: "Mute @trails" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add creator to an orbit" })).toHaveAttribute("href", "/orbits/?add=trails");
   await expect(page.getByRole("button", { name: /^Report / })).toHaveCount(0);
+  expect(state.socialRequests).toBe(0);
 });
 
 test("a preview retry and a subsequent full post report share a private confirmation", async ({ page, baseURL }) => {
@@ -524,6 +548,10 @@ test("a preview retry and a subsequent full post report share a private confirma
   await dialog.getByRole("button", { name: "Close" }).tap();
   await article.getByRole("button", { name: "Follow", exact: true }).tap();
   await expect(article).toContainText(post.caption);
+  await expect(article.getByText("Followers can like, reply and save")).toHaveCount(0);
+  for (const name of ["Comments", "Like post", "Save post"]) {
+    await expect(article.getByRole("button", { name })).toBeEnabled();
+  }
   await more.tap();
   await dialog.getByRole("button", { name: "Report post" }).tap();
   await dialog.getByLabel("Copyright or privacy concerns").check();
@@ -543,18 +571,19 @@ for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
     const state = await socialMocks(page, baseURL);
     const preview = "Public line for review";
     await page.route("**/feed", route => route.fulfill({ headers: cors, json: { posts: [{
-      ...post, media: [], publicPreview: preview, visibility, locked: true,
+      ...post, saved: undefined, media: [], publicPreview: preview, visibility, locked: true,
     }] } }));
     await login(page, "/");
     const article = page.getByRole("article", { name: "Post by The Trails" });
     const dialog = page.getByRole("dialog");
     await expect(article.getByText(preview)).toBeVisible();
     await expect(article).not.toContainText(post.caption);
-    for (const name of ["Comments", "Like post", "Save post"]) {
-      await article.getByRole("button", { name }).tap();
-      await expect(article.getByRole("status")).toHaveText("Unlock this post to interact.");
-      await expect(dialog).toHaveCount(0);
-    }
+    const actions = article.getByRole("group", { name: "Post actions" });
+    await expect(actions).toContainText((visibility === "MEMBERS" ? "Members" : "Followers") + " can like, reply and save");
+    await expect(actions.getByRole("button")).toHaveCount(2);
+    await expect(actions.getByRole("button", { name: "Share post" })).toBeVisible();
+    await expect(actions.getByRole("button", { name: /Comments|like post|saved|save post/i })).toHaveCount(0);
+    expect(state.socialRequests).toBe(0);
     await article.getByRole("button", { name: "More options" }).tap();
     await expect(article.getByRole("status")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Report preview" }).tap();

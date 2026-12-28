@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import { Bookmark, Ellipsis, Forward, Heart, MessageCircle } from "lucide-react";
+import { Bookmark, Check, Ellipsis, Forward, Heart, LockKeyhole, MessageCircle } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
@@ -26,6 +26,7 @@ type ActionProps = {
     liked?: boolean;
     saved?: boolean;
     locked?: boolean;
+    checkFollowerAccess?: boolean;
     commentCount?: number;
   };
   profile: { username: string; displayName?: string };
@@ -64,28 +65,31 @@ function Action({ icon, label, caption, pressed, onClick, disabled }: {
 export function ActionRail(props: ActionProps) {
   const { account } = useAuth();
   const userId = account?.userId;
-  const locked = props.locked ?? props.post.locked;
+  const locked = Boolean(props.locked || props.post.locked || props.post.checkFollowerAccess);
   const preview = locked && postHeadline({ ...props.post, locked });
   const key = [props.post.postId, userId, props.active, locked, preview].join(":");
-  return <Rail key={key} userId={userId} hasPreview={Boolean(preview)} {...props} />;
+  return <Rail key={key} {...props} locked={locked} userId={userId} hasPreview={Boolean(preview)} />;
 }
 
-function Rail({ post, profile, active = true, locked = post.locked, shareUrl, userId, hasPreview }:
-  ActionProps & { userId?: string; hasPreview: boolean }) {
-  const [panel, setPanel] = useState<Panel>();
-  const [notice, setNotice] = useState("");
+// A locked view never mounts private controls or subscribes to their cached
+// counts. Switching access also resets any open discussion and pending panel.
+function Reactions({ post, profile, active, userId, discussionLabel, setPanel, setNotice }:
+  Pick<ActionProps, "post" | "profile"> & {
+    active: boolean;
+    userId?: string;
+    discussionLabel: string;
+    setPanel: (panel: "signin" | "comments") => void;
+    setNotice: (message: string) => void;
+  }) {
   const client = useQueryClient();
   const { postId } = post;
-  const url = shareUrl ?? postLink(profile.username, postId);
   const local = postId.startsWith("orbit-");
-  const reportLabel = hasPreview ? "Report preview" : "Report post";
-  const discussionLabel = local ? (userId ? "Your notes" : "Guest notes") : "Comments";
   const editorial = useEditorial(userId);
   const localPost = editorial.collection[postId];
   const saveKey = isSavedKey(userId, postId);
   const bookmark = useQuery({
     queryKey: saveKey,
-    enabled: Boolean(active && !locked && !local && userId && post.saved === undefined),
+    enabled: Boolean(active && !local && userId && post.saved === undefined),
     queryFn: ({ signal }) => socialApi.isSaved(postId, signal),
   });
   const saved = local ? Boolean(localPost?.saved) : (bookmark.data ?? post.saved ?? false);
@@ -96,7 +100,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     queryFn: skipToken,
     select: (data: InfiniteData<CommentPage>) => data.pages[0]?.commentCount,
   });
-  const replies = locked ? 0 : local ? localPost?.comments?.length ?? 0 : commentCount ?? post.commentCount ?? 0;
+  const replies = local ? localPost?.comments?.length ?? 0 : commentCount ?? post.commentCount ?? 0;
 
   const likeKey = ["social", userId, "like", postId];
   const cached = useQuery<Pick<ProfilePostDetail, "likeCount" | "liked">>({
@@ -104,7 +108,7 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     queryFn: skipToken,
   });
   const liked = local ? Boolean(localPost?.liked) : (cached.data?.liked ?? post.liked ?? false);
-  const likes = locked ? 0 : local ? Number(liked) : (cached.data?.likeCount ?? post.likeCount);
+  const likes = local ? Number(liked) : (cached.data?.likeCount ?? post.likeCount);
 
   const like = useMutation({
     mutationFn: async () => {
@@ -138,36 +142,15 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
     onError: error => setNotice(error.message),
   });
 
-  useEffect(() => {
-    if (!notice) return;
-    const id = setTimeout(() => setNotice(""), 2400);
-    return () => clearTimeout(id);
-  }, [notice]);
-
   function interact(action: () => void) {
-    if (locked) setNotice("Unlock this post to interact.");
-    else if (!local && !userId) setPanel("signin");
+    if (!local && !userId) setPanel("signin");
     else action();
   }
 
-  async function share() {
-    const href = new URL(url, window.location.origin).href;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: "@" + profile.username + " on Orbit", url: href });
-      } else {
-        await navigator.clipboard.writeText(href);
-        setNotice("Link copied");
-      }
-    } catch (error) {
-      if (!(error instanceof Error && error.name === "AbortError")) setPanel("share");
-    }
-  }
-
-  const heart = !locked && (like.isPending && !local ? !liked : liked);
-  const marked = !locked && (save.isPending && !local ? !saved : saved);
+  const heart = like.isPending && !local ? !liked : liked;
+  const marked = save.isPending && !local ? !saved : saved;
   return (
-    <div className={styles.rail} role="group" aria-label="Post actions">
+    <>
       <Action
         icon={<Heart fill={heart ? "currentColor" : "none"} />}
         caption={likes ? count.format(likes) : "Like"}
@@ -190,9 +173,68 @@ function Rail({ post, profile, active = true, locked = post.locked, shareUrl, us
         disabled={save.isPending || bookmark.isFetching}
         onClick={() => interact(() => save.mutate())}
       />
+    </>
+  );
+}
+
+function lockedHint(post: ActionProps["post"]) {
+  if (post.checkFollowerAccess) return "Checking access…";
+  if (post.visibility === "FOLLOWERS") return "Followers can like, reply and save";
+  if (post.visibility === "MEMBERS") return "Members can like, reply and save";
+  return "Sign in to like, reply and save";
+}
+
+function Rail({ post, profile, active = true, locked = post.locked, shareUrl, userId, hasPreview }:
+  ActionProps & { userId?: string; hasPreview: boolean }) {
+  const [panel, setPanel] = useState<Panel>();
+  const [notice, setNotice] = useState("");
+  const { postId } = post;
+  const url = shareUrl ?? postLink(profile.username, postId);
+  const local = postId.startsWith("orbit-");
+  const reportLabel = hasPreview ? "Report preview" : "Report post";
+  const discussionLabel = local ? (userId ? "Your notes" : "Guest notes") : "Comments";
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(""), 2400);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  async function share() {
+    const href = new URL(url, window.location.origin).href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "@" + profile.username + " on Orbit", url: href });
+      } else {
+        await navigator.clipboard.writeText(href);
+        setNotice("Link copied");
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) setPanel("share");
+    }
+  }
+
+  return (
+    <div className={styles.rail} role="group" aria-label="Post actions" data-locked={locked || undefined}>
+      {locked ? (
+        <span className={styles.guidance}>
+          {notice ? <><Check size={16} aria-hidden /><span role="status">{notice}</span></> :
+            <><LockKeyhole size={15} aria-hidden />{lockedHint(post)}</>}
+        </span>
+      ) : (
+        <Reactions
+          post={post}
+          profile={profile}
+          active={active}
+          userId={userId}
+          discussionLabel={discussionLabel}
+          setPanel={setPanel}
+          setNotice={setNotice}
+        />
+      )}
       <Action icon={<Forward />} caption="Share" label="Share post" onClick={share} />
       <Action icon={<Ellipsis />} label="More options" onClick={() => setPanel("options")} />
-      {notice && !panel && <span className={styles.notice} role="status">{notice}</span>}
+      {!locked && notice && !panel && <span className={styles.notice} role="status">{notice}</span>}
       {panel && active && (
         <Sheet
           title={typeof panel === "object" ? "Report comment" : {
