@@ -18,6 +18,7 @@ dialog .hint:not([hidden]) { top: 0; }
   margin-bottom: 12px;
 }
 .scrollRoom { padding-block: var(--typing-insets); }
+.pageRoom { margin-block-end: var(--typing-room); }
 body:has(.hideNavigation) > header { visibility: hidden; }
 dialog[open].alignTop { inset-block: var(--typing-top) auto; margin-block: 0; }
 :is(input, textarea).compact:focus {

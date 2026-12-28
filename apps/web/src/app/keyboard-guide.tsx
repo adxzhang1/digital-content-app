@@ -45,15 +45,17 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       compact?.style.removeProperty("--typing-height");
       compact = undefined;
       region?.classList.remove(styles.scrollRoom);
+      region?.classList.remove(styles.pageRoom);
       region?.classList.remove(styles.hideNavigation);
       region?.style.removeProperty("--typing-insets");
+      region?.style.removeProperty("--typing-room");
       dialog?.classList.remove(styles.alignTop);
       dialog?.style.removeProperty("--typing-top");
       if (dialog && restore !== undefined) dialog.scrollTop = restore;
     }
 
     function fit() {
-      if (!viewport || document.hidden || !document.hasFocus() || (!dialog && !landscape.matches)) return;
+      if (!viewport || document.hidden || !document.hasFocus() || (!dialog && !inline && !landscape.matches)) return;
       const field = document.activeElement;
       if (!region?.contains(field) || !textControl(field)) return;
       if (viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
@@ -66,7 +68,7 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       // second time would move a visible field back under the keyboard.
       // Only the fixed dialog needs the layout-to-visual offset.
       const offset = dialog ? Math.max(0, viewport.offsetTop) : 0;
-      const portrait = dialog && !landscape.matches;
+      const portrait = !landscape.matches;
       const visibleTop = offset + (portrait ? 12 : 2);
       // Leave room for Safari's floating address and keyboard controls.
       const inset = portrait ? Math.min(56, viewport.height / 5) : 2;
@@ -81,8 +83,8 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       }
 
       setNeedsPortrait(false);
-      const footer = portrait ? region.querySelector(":scope > footer") : null;
-      if (portrait) {
+      const footer = portrait && dialog ? region.querySelector(":scope > footer") : null;
+      if (portrait && dialog) {
         const rect = dialog.getBoundingClientRect();
         const edge = footer?.getBoundingClientRect().top ?? rect.bottom;
         const box = field.getBoundingClientRect();
@@ -101,7 +103,7 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       // A centered dialog or fixed masthead can consume the strip left
       // above the keyboard. Move it only if a full line couldn't fit.
       const headerBottom = masthead?.getBoundingClientRect().bottom ?? 0;
-      const hideNavigation = !dialog && visibleBottom - headerBottom < minimumLineHeight + 2;
+      const hideNavigation = !dialog && !portrait && visibleBottom - headerBottom < minimumLineHeight + 2;
       region.classList.toggle(styles.hideNavigation, hideNavigation);
       if (dialog) {
         const rect = dialog.getBoundingClientRect();
@@ -113,9 +115,10 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       const bounds = dialog?.getBoundingClientRect();
       const frameTop = bounds?.top ?? (hideNavigation ? 0 : headerBottom);
       const frameBottom = bounds?.bottom ?? window.innerHeight;
-      const top = Math.max(frameTop + 2, visibleTop);
+      const top = Math.max(frameTop + (portrait && !dialog ? 8 : 2), visibleTop);
       const bottom = Math.min(frameBottom - 2, visibleBottom, (footer?.getBoundingClientRect().top ?? Infinity) - 8);
       const room = Math.floor(bottom - top);
+      if (portrait && !dialog && room < minimumLineHeight) return;
       if (room < field.getBoundingClientRect().height || compact === field) {
         compact = field;
         field.style.setProperty("--typing-height", room + "px");
@@ -130,6 +133,13 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       const box = field.getBoundingClientRect();
       if (box.top < top || box.bottom > bottom) {
         const shift = (box.top + box.bottom - top - bottom) / 2;
+        if (portrait && !dialog && shift > 0 &&
+            window.scrollY + shift > document.documentElement.scrollHeight - window.innerHeight) {
+          // Filtering may leave too little content to scroll a search field
+          // above the keyboard. Keep the page's existing padding intact.
+          region.style.setProperty("--typing-room", (window.innerHeight - bottom) + "px");
+          region.classList.add(styles.pageRoom);
+        }
         if (dialog) dialog.scrollTop += shift;
         else window.scrollBy({ top: shift, behavior: "instant" });
       }
@@ -138,7 +148,7 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
 
     function schedule() {
       window.clearTimeout(timer);
-      if (!landscape.matches && !dialog) return;
+      if (!landscape.matches && !dialog && !inline) return;
       if (!document.hidden) {
         // Wait out intermediate zero-height frames during rotation, keyboard
         // animation and app switching before deciding if a line really fits.
@@ -152,11 +162,17 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
       schedule();
     }, { signal });
     region.addEventListener("focusout", () => {
-      // Finish a tap on a dialog action before changing the scroll position.
+      // Finish a tap on a result or action before changing the scroll position.
       cancelAnimationFrame(blurFrame);
-      if (correction) blurFrame = requestAnimationFrame(resetField);
+      if (correction || region.classList.contains(styles.pageRoom)) blurFrame = requestAnimationFrame(resetField);
       else resetField();
     }, { signal });
+    // A short filtered list can clamp the page's scroll position even
+    // when the keyboard and visual viewport don't change at all.
+    const observer = inline ? new ResizeObserver(() => {
+      if (!landscape.matches && region.contains(document.activeElement)) schedule();
+    }) : null;
+    observer?.observe(region);
     viewport.addEventListener("resize", schedule, { signal });
     viewport.addEventListener("scroll", schedule, { signal });
     document.addEventListener("visibilitychange", schedule, { signal });
@@ -168,10 +184,11 @@ export function KeyboardGuide({ inline = false }: { inline?: boolean }) {
     return () => {
       window.clearTimeout(timer);
       cancelAnimationFrame(blurFrame);
+      observer?.disconnect();
       lifetime.abort();
       resetField();
     };
-  }, []);
+  }, [inline]);
 
   return (
     <p ref={hint} role="status" className={styles.hint} data-inline={inline} hidden={!needsPortrait}>
