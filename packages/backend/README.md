@@ -76,7 +76,11 @@ Image workers validate and resize all photos before writing the first output. Ea
 
 The worker copies each video into an uploader-inaccessible prefix before calling [MediaConvert Probe](https://docs.aws.amazon.com/mediaconvert/latest/apireference/probe.html). It rejects absent or excessive duration, then conditionally claims a dispatch and submits that exact input for 30 fps HLS encoding. The job uses [automatic rotation](https://docs.aws.amazon.com/mediaconvert/latest/ug/auto-rotate.html) and omits audio output for silent clips. Redelivery cannot start another job for the same claim. EventBridge completes the matching job. Drain active video jobs before deploying a change to the MediaConvert role's permitted prefixes.
 
-New temporary originals and video snapshots under `posts/original-v2/`, `profiles/original-v2/` and `posts/input-v2/` expire after 30 days. Previous originals and processed assets are outside that lifecycle policy.
+### Location privacy
+
+The browser sends the selected files unchanged to private storage. Originals, video input copies and browser drafts may contain GPS coordinates. Remove location information before selecting files if it must stay off the service. S3 schedules new inputs under `posts/original-v2/`, `profiles/original-v2/` and `posts/input-v2/` for expiration after 30 days. Earlier originals, processed assets and local drafts are outside that policy.
+
+[Synthetic tests](src/handlers/media-location.test.ts) verify that Sharp strips EXIF and XMP location data from published photos, both avatar sizes and WebP previews, including previews made from video posters. The original MediaConvert JPEG poster and HLS output can also reach viewers. Their metadata has not been verified.
 
 ## DynamoDB keys
 
