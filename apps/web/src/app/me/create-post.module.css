@@ -85,13 +85,13 @@
 }
 .picker {
   display: grid;
-  gap: 5px;
+  gap: 4px;
   position: relative;
   background: var(--surface-muted);
   border: 1px dashed var(--accent);
   border-radius: 14px;
   text-align: center;
-  padding: 18px 12px;
+  padding: 10px;
   justify-items: center;
   color: var(--accent);
 }
@@ -180,7 +180,8 @@
   }
 }
 .media { display: grid; gap: 12px; min-width: 0; }
-.picker svg { margin-bottom: 3px; }
+.picker strong { display: inline-flex; align-items: center; gap: 8px; }
+.picker span { font-size: .8rem; line-height: 1.4; }
 .composer .primary, .composer footer button { border-radius: 99px; }
 .composer footer button { flex: 1 1 110px; }
 .result {
@@ -325,8 +326,7 @@
   .review + footer { bottom: -6px; padding-top: 6px; }
   .composer form, .composer fieldset { gap: 12px; }
   .composer textarea { scroll-margin-block: 16px; min-height: 72px; }
-  .picker { padding: 10px; }
-  .composer p, .picker span { font-size: .8rem; }
+  .composer p { font-size: .8rem; }
 }
 @media (min-width: 640px) and (max-height: 520px) {
   dialog:has(.composer) {
@@ -341,6 +341,5 @@
   .composer fieldset { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 12px 20px; }
   .media { grid-row: span 2; align-content: start; }
   .review { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .picker:only-child { padding: 24px 10px; }
   .audience button { gap: 6px; padding: 8px 0; }
 }

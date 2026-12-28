@@ -129,6 +129,13 @@ export default function About() {
               handle, profile photo and bio are public. People with access
               to a post can read comments and see who wrote them.
             </p>
+            <h3>Location in photos and videos</h3>
+            <p>
+              Original files can include the location where you took a photo or video.
+              To keep it private, remove it before uploading a post or profile picture.
+              Turn off <strong>Location</strong> in your photo app’s sharing options
+              if available, or upload a copy without location data.
+            </p>
             <h3>Your account</h3>
             <p>
               Sign in on another device to see your saved creator posts and
@@ -152,8 +159,9 @@ export default function About() {
             <h3>On this device</h3>
             <p>
               Creator Studio saves drafts, including attached photos and videos,
-              in this browser. Return to the same browser and account to finish
-              one. Clearing site data removes drafts, guest orbits and Orbit
+              only in this browser. Signing out leaves them here. Return to
+              the same browser and account to finish a draft. Clearing site
+              data removes drafts, guest orbits and Orbit
               Originals activity.
             </p>
             <p>

@@ -913,6 +913,24 @@ for (const start of ["/me/", "/activity/"]) {
   });
 }
 
+test("Studio explains location data before file selection and About clarifies local drafts", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  await page.goto("/about/#privacy");
+  const privacy = page.locator("#privacy");
+  await expect(privacy).toContainText("upload a copy without location data");
+  await expect(privacy).toContainText("only in this browser. Signing out leaves them here.");
+
+  await login(page);
+  await page.getByRole("button", { name: "New post" }).tap();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Attach media")).toHaveAccessibleDescription(/10 MB.*JPEG.*location data.*sharing options/i);
+  const hint = dialog.getByText(/Original files can include location data/);
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 874, height: 292 });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  expect(state.uploaded).toBe(0);
+});
+
 test("Review post shows the account, private photo order and cover without starting an upload", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   await login(page);
