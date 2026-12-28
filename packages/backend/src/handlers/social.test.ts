@@ -91,7 +91,7 @@ test("saved lists use server-bound pagination, suppress stale media, and restore
       assert.equal(command.input.Limit, 24);
       assert.deepEqual(command.input.ExclusiveStartKey, { PK: "USER#viewer", SK: "SAVED#last" });
       return {
-        Items: [{ postId: "locked" }, { postId: "abc" }, { postId: "deleted" }],
+        Items: [{ postId: "locked" }, { postId: "abc" }, { postId: "legacy" }, { postId: "deleted" }],
         LastEvaluatedKey: { PK: "USER#viewer", SK: "SAVED#deleted" }
       };
     }
@@ -102,13 +102,19 @@ test("saved lists use server-bound pagination, suppress stale media, and restore
     };
     return { Responses: { posts: [
       { ...post, PK: "POST#deleted", postId: "deleted", status: "DELETED", caption: "private" },
+      { ...post, PK: "POST#legacy", postId: "legacy", visibility: undefined },
       post,
       { ...post, PK: "POST#locked", postId: "locked", visibility: "MEMBERS", media: [{ processedKey: "private" }] }
     ] } };
   });
   const result = await handler({ ...event("GET /me/saved"), queryStringParameters: { cursor: "last" } });
   assert.deepEqual(JSON.parse(result.body!), {
-    saved: [{ postId: "locked" }, { postId: "abc", username: "writer" }, { postId: "deleted" }],
+    saved: [
+      { postId: "locked" },
+      { postId: "abc", username: "writer", visibility: "PUBLIC" },
+      { postId: "legacy", username: "writer", visibility: "SIGNED_IN" },
+      { postId: "deleted" }
+    ],
     nextCursor: "deleted"
   });
 });

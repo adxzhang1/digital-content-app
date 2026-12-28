@@ -4,7 +4,7 @@ import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { getMediaSigningConfig } from "./media-config.js";
-import { batchPostAccess } from "./post-access.js";
+import { batchPostAccess, visibilityOf } from "./post-access.js";
 import { getSignedProcessedMediaUrl } from "./posts.js";
 import { activeProfiles } from "./profiles.js";
 
@@ -92,6 +92,7 @@ export async function listSaved(viewer: OnboardedUser, cursor?: string) {
     return {
       postId,
       caption: post.caption,
+      visibility: visibilityOf(post),
       username: profile.username,
       thumbnail: key ? await getSignedProcessedMediaUrl(getMediaSigningConfig(), key) : undefined
     };
