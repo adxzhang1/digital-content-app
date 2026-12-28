@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
+import { firebaseAuth } from "@/lib/firebase";
 import { detailOptions } from "@/features/profile/profile-post-api";
 import { PostAccessDenied } from "@/features/profile/post-cache";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
@@ -11,6 +12,7 @@ import {
   type PostFeedPost,
 } from "@/features/post-feed/post-feed-viewer";
 import { ProfileLoading, ProfileRoute, ProfileUnavailable } from "../../../profile-route";
+import { canReturnToPostSource } from "../../../viewer-return";
 import styles from "./post-feed-page.module.css";
 
 export function PostFeedPage() {
@@ -26,7 +28,13 @@ export function PostFeedPage() {
 }
 
 function PostFeed({ initialPostId, username }: { initialPostId: string; username: string }) {
-  const { account } = useAuth();
+  const { account, firebaseUser, session } = useAuth();
+  const entryUser = useRef<typeof firebaseUser | undefined>(undefined);
+  useEffect(() => {
+    if (entryUser.current === undefined && (session.status === "ready" || session.status === "unauthenticated")) {
+      entryUser.current = firebaseUser;
+    }
+  }, [firebaseUser, session.status]);
   const query = useProfilePosts(username, true);
   const posts = useMemo<PostFeedPost[]>(() =>
     query.data?.pages.flatMap(page => page.posts.map(post => ({ ...post, username }))) ?? [],
@@ -45,16 +53,19 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
     ? [{ ...direct.data, username, thumbnail: null }]
     : [], [direct.data, username]);
 
+  const viewProfile = useCallback(() => {
+    location.replace(`/profiles/${encodeURIComponent(username)}/`);
+  }, [username]);
+
   const closeFeed = useCallback(() => {
-    const profile = `/profiles/${encodeURIComponent(username)}/`;
-    const referrer = document.referrer && new URL(document.referrer);
-    if (referrer && referrer.origin === location.origin &&
-        referrer.pathname === profile && history.length > 1) {
+    if ((session.status === "ready" || session.status === "unauthenticated") &&
+        entryUser.current === firebaseUser && firebaseAuth.currentUser === firebaseUser &&
+        canReturnToPostSource(username, account?.username)) {
       history.back();
     } else {
-      location.replace(profile);
+      viewProfile();
     }
-  }, [username]);
+  }, [account?.username, firebaseUser, session.status, username, viewProfile]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -72,7 +83,7 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
       <main className={styles.unavailable}>
         <p role="alert">{(denied ? query.error : direct.error)?.message ?? "This post is unavailable."}</p>
         <button onClick={() => void (denied ? query : direct).refetch()}>Try again</button>
-        <button onClick={closeFeed}>View profile</button>
+        <button onClick={viewProfile}>View profile</button>
       </main>
     );
   }
@@ -87,7 +98,7 @@ function PostFeed({ initialPostId, username }: { initialPostId: string; username
           if (path !== location.pathname) history.replaceState(history.state, "", path);
         }}
         onClose={closeFeed}
-        onPostDeleted={() => location.replace(`/profiles/${encodeURIComponent(username)}/`)}
+        onPostDeleted={viewProfile}
         posts={listed ? posts : directPosts}
         loadMore={listed && query.hasNextPage && !query.isFetching && !query.isFetchNextPageError
           ? query.fetchNextPage : undefined}

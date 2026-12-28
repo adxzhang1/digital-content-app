@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { isAuthSessionLoading, useAuth, type AuthSessionState } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
+import { useHistoryFlag } from "@/features/profile/use-history-flag";
 import { firebaseAuth } from "@/lib/firebase";
 import { postLink, useEditorial } from "./editorial";
 import { GuestOriginals, type OriginalRef } from "./guest-originals";
@@ -77,7 +78,7 @@ function Library({ owner, samples }: {
   owner?: Extract<AuthSessionState, { status: "ready" }>;
   samples: readonly Sample[];
 }) {
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [list, showList] = useHistoryFlag("orbitSavedList");
   const [locked, setLocked] = useState(false);
   const account = owner?.account;
   const user = owner?.firebaseUser;
@@ -170,10 +171,10 @@ function Library({ owner, samples }: {
             {posts.length}{more && "+"} {posts.length === 1 && !more ? "post" : "posts"}
           </span>
           <div role="group" aria-label="Library layout">
-            <button type="button" aria-label="Grid view" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
+            <button type="button" aria-label="Grid view" aria-pressed={!list} onClick={() => showList(false)}>
               <LayoutGrid size={18} aria-hidden />
             </button>
-            <button type="button" aria-label="List view" aria-pressed={view === "list"} onClick={() => setView("list")}>
+            <button type="button" aria-label="List view" aria-pressed={list} onClick={() => showList(true)}>
               <List size={20} aria-hidden />
             </button>
           </div>
@@ -195,7 +196,7 @@ function Library({ owner, samples }: {
         </p>
       )}
       {posts.length > 0 && (
-        <ul className={styles.grid} data-view={view}>
+        <ul className={styles.grid} data-view={list ? "list" : "grid"}>
           {posts.map(({ postId, thumbnail, username, caption, shareUrl }) => (
             <li key={postId}>
               {username ? (

@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import { Crown, Images, LoaderCircle } from "lucide-react";
+import { useHistoryFlag } from "@/features/profile/use-history-flag";
 import type { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
 import styles from "./page.module.css";
@@ -11,7 +11,7 @@ export function ProfilePostGrid({ username, query }: {
   username: string;
   query: ReturnType<typeof useProfilePosts>;
 }) {
-  const [membersOnly, setMembersOnly] = useState(false);
+  const [membersOnly, setMembersOnly] = useHistoryFlag("orbitMembersOnly");
   const renew = useThumbnailRefresh(username);
   const posts = query.data?.pages.flatMap(page => page.posts) ?? [];
   const visible = membersOnly ? posts.filter(post => post.visibility === "MEMBERS") : posts;
