@@ -179,6 +179,7 @@ export async function reportPost(
   requestedTarget?: PostTarget
 ) {
   const missing = json(404, { message: "Post unavailable." });
+  if (viewer.profileId === post.profileId) return missing;
   const preview = publicPreviewOf(post);
   // Older clients omit the target. If a preview is visible, choose the
   // narrower scope even when the reporter can also see the full post.

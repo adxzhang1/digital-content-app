@@ -183,6 +183,29 @@ test("reports accept only known reasons and preserve the first report per user",
   assert.equal((await handler(event(route, { reason: "spam", target: "post" }))).statusCode, 202);
 });
 
+test("a creator's own post and preview report attempts match an unavailable post and never write", async t => {
+  let item: Record<string, unknown> | undefined;
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    assert.ok(command instanceof GetCommand);
+    assert.deepEqual(command.input.Key, { PK: "POST#abc", SK: "METADATA" });
+    return { Item: item };
+  });
+  const report = (target?: string) => handler(event("POST /posts/{postId}/reports", {
+    reason: "spam", target, profileId: "reader", reporterId: "forged"
+  }, "creator", "owner"));
+  const unavailable = await report();
+  assert.equal(unavailable.statusCode, 404);
+  item = post;
+  assert.deepEqual(await report(), unavailable);
+  assert.deepEqual(await report("post"), unavailable);
+  for (const visibility of ["FOLLOWERS", "MEMBERS"]) {
+    item = { ...post, visibility, publicPreview: "Published line" };
+    for (const target of [undefined, "post", "preview"]) {
+      assert.deepEqual(await report(target), unavailable);
+    }
+  }
+});
+
 test("post targets require real access even with a preview, and legacy clients default to the preview", async t => {
   const route = "POST /posts/{postId}/reports";
   let follows = false;
@@ -370,9 +393,9 @@ test("comment reports bind the viewer and current target, with independent idemp
     });
     return {};
   });
-  const report = () => handler(event(route, {
+  const report = (profileId = "reader") => handler(event(route, {
     reason: "harassment", target: "post", commentId: "forged", reporterId: "forged", body: "private text"
-  }));
+  }, profileId));
   assert.equal((await handler(event(route, { reason: "nope" }))).statusCode, 400);
   const invalid = event(route, { reason: "spam" });
   invalid.pathParameters!.commentId = "wrong#key";
@@ -380,6 +403,9 @@ test("comment reports bind the viewer and current target, with independent idemp
   const first = await report();
   assert.equal(first.statusCode, 202);
   assert.deepEqual(JSON.parse(first.body!), { received: true });
+  // A report targets the reply's author independently of post ownership.
+  assert.deepEqual(await report("creator"), first);
+  assert.equal((await report("author")).statusCode, 404);
   failure = 2;
   assert.deepEqual(await report(), first);
   for (failure of [0, 1]) assert.equal((await report()).statusCode, 404);
@@ -389,5 +415,5 @@ test("comment reports bind the viewer and current target, with independent idemp
   assert.equal((await report()).statusCode, 404);
   comment = undefined;
   assert.equal((await report()).statusCode, 404);
-  assert.equal(writes, 4);
+  assert.equal(writes, 5);
 });

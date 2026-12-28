@@ -1,6 +1,6 @@
 # Social interactions
 
-All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to read, add or report comments or add a bookmark. A viewer may report the post itself if they can see the full post or its public preview. New comments, likes and follows check the actor’s active profile and account ownership inside the transaction. A viewer can withdraw a follow even after a creator’s profile becomes inactive. A viewer can always inspect and remove their own bookmarks, including after membership expiry.
+All social endpoints require a Firebase token and completed account setup. The requester must currently have access to a published post to read, add or report comments or add a bookmark. A viewer may report another creator’s post or public preview if they can see it. New comments, likes and follows check the actor’s active profile and account ownership inside the transaction. A viewer can withdraw a follow even after a creator’s profile becomes inactive. A viewer can always inspect and remove their own bookmarks, including after membership expiry.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -54,6 +54,8 @@ An affected author can use **Activity → Notices → Appeal decision** and choo
 Pass the newest seen event ID to `PUT /me/activity/read` as `{"throughId":"…"}`. The transaction checks that the event still exists in this recipient’s inbox and has not expired. It advances the read boundary by UUIDv7 order. Older or repeated requests return the existing boundary. If the event is gone, refresh the inbox after the 404 response.
 
 ## Report review
+
+Reporting your own post, preview or comment returns the same 404 response as an unavailable target. Creators can still report other people’s comments on their posts.
 
 For a locked post, **More options → Report preview** is available when the creator publishes a public line on a `FOLLOWERS` or `MEMBERS` post. Signing in is required. The server checks the stored preview independently of the request. The transaction requires a matching preview and audience, a `READY` post and an active creator. It never fetches the private caption or media. Reporting does not follow the creator, grant access, or send them an activity event.
 
