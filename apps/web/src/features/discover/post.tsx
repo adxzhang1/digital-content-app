@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Aperture, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
+import { Aperture, BookOpen, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
+import { Modal } from "@/app/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { accessPrompt } from "@/features/profile/access-prompt";
 import { activePostRefreshOptions, mediaExpiresAt, refreshDelay } from "@/features/profile/media-refresh";
@@ -45,11 +46,118 @@ function Locked({ post }: { post: FeedPost }) {
   );
 }
 
-function Caption({ post }: { post: FeedPost }) {
-  const { location, profile } = post;
+// Fit whole words including the ellipsis in the actual display font. A long
+// unspaced line can still be shortened at a grapheme boundary (e.g. 👩🏽‍🎨).
+function fitExcerpt(text: string, fits: (candidate: string) => boolean) {
+  if (fits(text)) return null;
+  const line = text.replace(/\s+/gu, " ").trim();
+  function fit(ends: number[]) {
+    let start = 0, end = ends.length;
+    while (start < end) {
+      const mid = Math.floor((start + end) / 2);
+      if (fits(line.slice(0, ends[mid]) + "…")) start = mid + 1;
+      else end = mid;
+    }
+    return ends[start - 1] ?? 0;
+  }
+  const words = Array.from(line.matchAll(/\s/gu), match => match.index);
+  let cut = fit(words);
+  if (!cut && typeof Intl.Segmenter === "function") {
+    const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    cut = fit(Array.from(graphemes.segment(line), part => part.index));
+  }
+  return cut;
+}
+
+function CaptionReader({ caption, preview, clipped }: { caption: string; preview: boolean; clipped: boolean }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  if (!clipped && !open) return null;
+  const label = preview ? "preview" : "caption";
+
+  function close() {
+    setOpen(false);
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" className={styles.readCaption}
+        aria-label={"Read full " + label} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <BookOpen size={16} aria-hidden />
+        <span>Read full </span>{label}
+      </button>
+      {open && (
+        <Modal title={preview ? "Public preview" : "Caption"} dismissOnBackdrop onClose={close}>
+          <div className={mediaStyles.fullCaption} role="region" tabIndex={0} dir="auto"
+            aria-label={preview ? "Full public preview" : "Full caption"}>
+            {caption}
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function useExcerpt(caption: string) {
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const box = paragraph.current;
+    if (!box) return;
+    let measured = "";
+    function measure() {
+      const width = box?.getBoundingClientRect().width;
+      if (!box || !width) return;
+      const style = getComputedStyle(box);
+      const lines = Number(style.getPropertyValue("--excerpt-lines"));
+      // Changing the excerpt changes the paragraph height. Measure again
+      // only if the available width, line count or font has changed.
+      const dimensions = [width, lines, style.fontSize, style.lineHeight].join("/");
+      if (measured === dimensions) return;
+      measured = dimensions;
+      if (!lines) return setCut(0);
+      const height = Math.ceil(parseFloat(style.lineHeight) * lines);
+      // Only measure the current, authorized text. Don't leave a hidden
+      // copy of the full caption mounted in the feed.
+      const probe = box.cloneNode(false) as HTMLParagraphElement;
+      probe.style.cssText = `position:fixed;visibility:hidden;width:${width}px`;
+      box.after(probe);
+      try {
+        setCut(fitExcerpt(caption, candidate => {
+          probe.textContent = candidate;
+          return probe.offsetHeight <= height;
+        }));
+      } finally {
+        probe.remove();
+      }
+    }
+    function fontLoaded() {
+      measured = "";
+      measure();
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    window.addEventListener("resize", measure);
+    document.fonts.addEventListener("loadingdone", fontLoaded);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      document.fonts.removeEventListener("loadingdone", fontLoaded);
+    };
+  }, [caption]);
+
+  const excerpt = cut === null ? caption : cut ? caption.replace(/\s+/gu, " ").trim().slice(0, cut) + "…" : "";
+  return { paragraph, excerpt, clipped: cut !== null };
+}
+
+function Caption({ post, active, expired }: { post: FeedPost; active: boolean; expired: boolean }) {
+  const { account } = useAuth();
+  const { profile, location } = post;
   const caption = postHeadline(post);
-  const [expanded, setExpanded] = useState(false);
-  const long = caption.length > 92 || caption.split("\n").length > 2;
+  const { paragraph, excerpt, clipped } = useExcerpt(caption);
   return (
     <div className={styles.caption}>
       <div className={styles.author}>
@@ -62,25 +170,26 @@ function Caption({ post }: { post: FeedPost }) {
         </a>
         {!post.locked && <Follow creator={profile} />}
       </div>
-      {caption && (
-        <p data-expanded={expanded || undefined} dir="auto">
-          {long && !expanded ? caption.replace(/\s+/g, " ").slice(0, 88) + "…" : caption}
-          {long && <button onClick={() => setExpanded(!expanded)}>{expanded ? "Less" : "More"}</button>}
-        </p>
-      )}
-      {location ? (
-        <div className={styles.meta}>
-          <MapPin size={14} />{location}
-          <i />
-          <Link href={"/explore/?topic=" + profile.topic}>{profile.topic}</Link>
-        </div>
-      ) : (
-        <div className={styles.meta}>
-          {post.visibility === "MEMBERS" ? <><Crown size={15} />Members only<i /></>
-            : post.visibility === "FOLLOWERS" && <><UsersRound size={15} />Followers only<i /></>}
-          <time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" })}</time>
-        </div>
-      )}
+      {caption && <p dir="auto" ref={paragraph}>{excerpt}</p>}
+      <div className={styles.meta}>
+        {location ? (
+          <>
+            <MapPin size={14} />{location}
+            <i />
+            <Link href={"/explore/?topic=" + profile.topic}>{profile.topic}</Link>
+          </>
+        ) : (
+          <>
+            {post.visibility === "MEMBERS" ? <><Crown size={15} />Members only<i /></>
+              : post.visibility === "FOLLOWERS" && <><UsersRound size={15} />Followers only<i /></>}
+            <time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" })}</time>
+          </>
+        )}
+        {/* Native dialogs escape inert frames. Unmount on changes of audience or active post. */}
+        {caption && <CaptionReader
+          key={JSON.stringify([post.postId, account?.userId, post.visibility, post.locked, active, expired])}
+          caption={caption} clipped={clipped} preview={Boolean(post.locked)} />}
+      </div>
     </div>
   );
 }
@@ -154,7 +263,7 @@ export function Post({ item, active, next, step }: {
         )}
       </div>
       <div className={styles.story}>
-        <Caption post={restricted ? previewOnly(post) : post} />
+        <Caption post={restricted || post.checkFollowerAccess ? previewOnly(post) : post} active={active} expired={awaitingMedia} />
         {!restricted && <ActionRail profile={post.profile} post={post} active={active} />}
         {active && <UpNext posts={next} step={step} />}
       </div>
