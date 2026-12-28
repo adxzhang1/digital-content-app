@@ -1,14 +1,17 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { useAuth } from "@/features/auth/auth-provider";
+import { firebaseAuth } from "@/lib/firebase";
 import {
   updateCurrentProfile,
   type Profile,
 } from "@/features/profile/profile-api";
 import { Modal } from "../../modal";
 import { KeyboardGuide } from "../../keyboard-guide";
+import { useUnsavedEditor } from "../use-unsaved-editor";
 import styles from "../page.module.css";
 
 type EditProfileFormProps = {
@@ -24,40 +27,40 @@ export function EditProfileForm({
   onClose,
   onUpdated,
 }: EditProfileFormProps) {
+  const { account, firebaseUser } = useAuth();
   const [displayNameInput, setDisplayNameInput] = useState(displayName);
   const [bioInput, setBioInput] = useState(bio);
-  const [error, setError] = useState("");
-  const updateProfileMutation = useMutation({
-    mutationFn: () =>
-      updateCurrentProfile({
-        bio: bioInput,
-        displayName: displayNameInput,
-      }),
-    onSuccess: (updatedProfile) => {
-      setError("");
-      onUpdated(updatedProfile);
+  // Match the profile endpoint's normalization before deciding to write.
+  const next = { displayName: displayNameInput.trim(), bio: bioInput.trim() };
+  const dirty = next.displayName !== displayName.trim() || next.bio !== bio.trim();
+  const submitting = useRef(false);
+  const update = useMutation({
+    gcTime: 0,
+    mutationFn: async (values: typeof next) => {
+      if (!firebaseUser || firebaseAuth.currentUser !== firebaseUser) throw new Error("Your account changed.");
+      const saved = await updateCurrentProfile(values);
+      if (firebaseAuth.currentUser !== firebaseUser || saved.profileId !== account?.profileId) {
+        throw new Error("Couldn’t verify the updated profile.");
+      }
+      return saved;
     },
-    onError: (error) => {
-      setError(
-        error instanceof Error ? error.message : "Could not update profile.",
-      );
-    },
+    onSettled: () => { submitting.current = false; },
   });
+  const busy = update.isPending;
+  const canSave = dirty && !!next.displayName && !busy;
+  useUnsavedEditor(dirty, busy, "Leave while saving your profile? Your changes may still be saved.");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    updateProfileMutation.mutate();
+    if (!canSave || submitting.current) return;
+    submitting.current = true;
+    // Per-call callbacks are detached if the editor unmounts during the request.
+    update.mutate(next, { onSuccess: onUpdated });
   }
 
   function close() {
-    if (updateProfileMutation.isPending) return;
-    if (
-      (displayNameInput !== displayName || bioInput !== bio) &&
-      !window.confirm("Discard your changes?")
-    )
-      return;
-    onClose();
+    if (busy || submitting.current) return;
+    if (!dirty || window.confirm("Discard your profile changes?")) onClose();
   }
 
   return (
@@ -67,21 +70,29 @@ export function EditProfileForm({
         <label>
           Display name
           <input
-            disabled={updateProfileMutation.isPending}
+            disabled={busy}
             maxLength={80}
-            onChange={(event) => setDisplayNameInput(event.target.value)}
+            onChange={(event) => {
+              if (update.isError) update.reset();
+              setDisplayNameInput(event.target.value);
+            }}
+            aria-invalid={!next.displayName}
             placeholder="Display name"
             required
             value={displayNameInput}
           />
+          {!next.displayName && <small>Enter a display name.</small>}
         </label>
 
         <label>
           Bio
           <textarea
-            disabled={updateProfileMutation.isPending}
+            disabled={busy}
             maxLength={160}
-            onChange={(event) => setBioInput(event.target.value)}
+            onChange={(event) => {
+              if (update.isError) update.reset();
+              setBioInput(event.target.value);
+            }}
             placeholder="Bio"
             rows={4}
             value={bioInput}
@@ -90,16 +101,13 @@ export function EditProfileForm({
         </label>
 
         <div className={styles.formFooter}>
-          <p role="alert" className={error ? styles.error : styles.idle}>
-            {error}
+          <p role="alert" className={update.isError ? styles.error : undefined}>
+            {update.error instanceof TypeError
+              ? "Couldn’t save your profile. Check your connection and try again."
+              : update.error?.message}
           </p>
-          <button
-            disabled={
-              updateProfileMutation.isPending || !displayNameInput.trim()
-            }
-            type="submit"
-          >
-            {updateProfileMutation.isPending ? "Saving..." : "Save"}
+          <button disabled={!canSave} type="submit">
+            {busy ? "Saving…" : "Save"}
           </button>
         </div>
       </form>

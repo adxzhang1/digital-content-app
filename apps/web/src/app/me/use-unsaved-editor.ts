@@ -1,6 +1,10 @@
 import { useEffect } from "react";
 
-export function useUnsavedEditor(dirty: boolean, busy: boolean) {
+export function useUnsavedEditor(
+  dirty: boolean,
+  busy: boolean,
+  busyMessage = "Leave while saving? An upload could be interrupted or a post may still publish.",
+) {
   useEffect(() => {
     if (!dirty && !busy) return;
     const { navigation } = window as Window & { navigation?: EventTarget };
@@ -15,9 +19,7 @@ export function useUnsavedEditor(dirty: boolean, busy: boolean) {
     function confirmLeave(event: Event) {
       const visit = event as Event & { navigationType: string; destination: { sameDocument: boolean } };
       if (!visit.cancelable || visit.navigationType !== "traverse" || !visit.destination.sameDocument) return;
-      const question = busy
-        ? "Leave while saving? An upload could be interrupted or a post may still publish."
-        : "Discard your unsaved changes and leave the editor?";
+      const question = busy ? busyMessage : "Discard your unsaved changes and leave the editor?";
       if (!window.confirm(question)) visit.preventDefault();
     }
 
@@ -27,5 +29,5 @@ export function useUnsavedEditor(dirty: boolean, busy: boolean) {
       window.removeEventListener("beforeunload", warn);
       navigation?.removeEventListener("navigate", confirmLeave);
     };
-  }, [dirty, busy]);
+  }, [dirty, busy, busyMessage]);
 }
