@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, ImageOff, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes } from "react";
 import type HlsPlayer from "hls.js";
 import { createPlaybackLoader, playbackResource } from "../post-feed/hls-authorization";
 import styles from "./review-media.module.css";
@@ -35,8 +35,47 @@ function Unavailable() {
   );
 }
 
-function Photo({ src, label }: { src: string; label: string }) {
+type Move = (step: -1 | 1) => void;
+
+// Listen only on the currently visible photo. Leave native scrolling, zoom
+// and pinch gestures alone, and never carry a touch across review changes.
+function usePhotoSwipe(move?: Move): HTMLAttributes<HTMLImageElement> {
+  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  if (!move) return {};
+  const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.05;
+  return {
+    onTouchStart({ touches }) {
+      const point = touches[0];
+      start.current = touches.length === 1 && !zoomed()
+        ? { id: point.identifier, x: point.clientX, y: point.clientY } : null;
+    },
+    onTouchMove({ touches }) {
+      const origin = start.current;
+      if (!origin) return;
+      const point = touches[0];
+      if (touches.length !== 1 || point.identifier !== origin.id) {
+        start.current = null;
+        return;
+      }
+      const dy = Math.abs(point.clientY - origin.y);
+      if (dy > 12 && dy > Math.abs(point.clientX - origin.x)) start.current = null;
+    },
+    onTouchCancel() { start.current = null; },
+    onTouchEnd({ touches, changedTouches }) {
+      const origin = start.current;
+      start.current = null;
+      const point = changedTouches[0];
+      if (!origin || touches.length || changedTouches.length !== 1 || point.identifier !== origin.id || zoomed()) return;
+      const dx = point.clientX - origin.x;
+      const dy = point.clientY - origin.y;
+      if (Math.abs(dx) >= Math.max(44, 1.5 * Math.abs(dy))) move(dx < 0 ? 1 : -1);
+    },
+  };
+}
+
+function Photo({ src, label, move }: { src: string; label: string; move?: Move }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const swipe = usePhotoSwipe(move);
   if (status === "error") return <Unavailable />;
   return (
     <>
@@ -44,6 +83,7 @@ function Photo({ src, label }: { src: string; label: string }) {
       {/* A signed, short-lived URL must not go through an image optimizer. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
+        {...swipe}
         src={src}
         alt={label}
         referrerPolicy="no-referrer"
@@ -174,23 +214,27 @@ export function ReviewMedia({ items }: { items: ReviewMediaItem[] }) {
   const image = reviewSource(item.url);
   const stream = item.type === "VIDEO" ? reviewSource(item.hlsUrl) : undefined;
   const label = `${item.type === "IMAGE" ? "Photo" : "Video"} ${index + 1} of ${items.length}`;
+  const photos = items.length > 1 && items.every(entry => entry.type === "IMAGE");
+  const move: Move = step => {
+    if (items[index + step]) setSelected(index + step);
+  };
 
   return (
     <div className={styles.inspector} role="group" aria-label="Media for review">
       <div className={styles.frame} onContextMenu={event => event.preventDefault()}>
         {item.type === "IMAGE" && image ? (
-          <Photo key={image} src={image} label={label} />
+          <Photo key={image} src={image} label={label} move={photos ? move : undefined} />
         ) : stream ? (
           <Video key={stream} src={stream} poster={image} />
         ) : <Unavailable />}
       </div>
       {items.length > 1 && (
         <div className={styles.controls}>
-          <button type="button" aria-label="Previous photo" disabled={!index} onClick={() => setSelected(index - 1)}>
+          <button type="button" aria-label="Previous photo" disabled={!index} onClick={() => move(-1)}>
             <ChevronLeft size={20} aria-hidden="true" />
           </button>
           <span aria-live="polite" aria-atomic="true">{label}</span>
-          <button type="button" aria-label="Next photo" disabled={index === items.length - 1} onClick={() => setSelected(index + 1)}>
+          <button type="button" aria-label="Next photo" disabled={index === items.length - 1} onClick={() => move(1)}>
             <ChevronRight size={20} aria-hidden="true" />
           </button>
         </div>

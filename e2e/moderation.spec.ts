@@ -1,5 +1,5 @@
 import axe from "axe-core";
-import { expect, test, type Page } from "./local-test";
+import { expect, test, type Locator, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 import type {
   Action, Decision, Rationale, Report, Review, ReviewSource,
@@ -320,6 +320,63 @@ test("a post review fetches media only on request, uses its new token, and can b
   await expect(page.getByText(caption)).toHaveCount(0);
   await expect(button(page, /^Review hidden post/)).toHaveCount(0);
   expect(state.writes[1]).toEqual({ reviewToken: "review-3", action: "restore-post", rationale: "appeal", confirm: true });
+});
+
+test("only intentional swipes on revealed photos change the review image", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL!);
+  await page.setViewportSize({ width: 390, height: 640 });
+  await login(page, "/moderation/");
+  await button(page, /^Review post/).tap();
+  const touch = await page.context().newCDPSession(page);
+  async function swipe(element: Locator, dx: number, dy = 0, twoFingers = false) {
+    const before = await element.evaluate(node => {
+      node.scrollIntoView({ block: "center", behavior: "instant" });
+      return window.scrollY;
+    });
+    const box = (await element.boundingBox())!;
+    const points = (fraction: number) => {
+      const x = box.x + box.width / 2 + dx * fraction;
+      const y = box.y + box.height / 2 + dy * fraction;
+      return twoFingers ? [{ x, y, id: 1 }, { x, y: y + 55, id: 2 }] : [{ x, y }];
+    };
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(-0.5) });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(0.5) });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    return before;
+  }
+  await swipe(page.getByText(caption), -160);
+  expect(state.photos).toEqual([]);
+  await button(page, "Show media").tap();
+  const first = page.getByRole("img", { name: "Photo 1 of 2" });
+  const second = page.getByRole("img", { name: "Photo 2 of 2" });
+  await expect(first).toBeVisible();
+  await swipe(first, -18);
+  await swipe(first, -120, 0, true);
+  await page.evaluate(() => { Object.defineProperty(window.visualViewport, "scale", { configurable: true, value: 2 }); });
+  await swipe(first, -160);
+  await page.evaluate(() => Reflect.deleteProperty(window.visualViewport!, "scale"));
+  await swipe(first, 160);
+  await expect(first).toBeVisible();
+  expect(state.photos).toEqual(["/editorial/01.webp"]);
+  await swipe(first, -160, 10);
+  await expect(second).toBeVisible();
+  await expect(button(page, "Next photo")).toBeDisabled();
+  await expect(page.locator('img[src*="review-photo"]')).toHaveCount(1);
+  expect(state.photos).toEqual(["/editorial/01.webp", "/editorial/02.webp"]);
+  await swipe(second, 160);
+  await expect(first).toBeVisible();
+  const before = await swipe(first, -60, -145);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+  await expect(first).toBeVisible();
+  await touch.detach();
+  await expect(page).toHaveURL("/moderation/");
+  expect(state.reviews).toHaveLength(2);
+  expect(state.writes).toEqual([]);
+  await button(page, "Next photo").tap();
+  await expect(second).toBeVisible();
+  await button(page, "Reload media").tap();
+  await expect(first).toBeVisible();
+  expect(state.reviews).toHaveLength(3);
 });
 
 test("appeal lookup shows only the matching decision and checks restore eligibility separately", async ({ page, baseURL }) => {
