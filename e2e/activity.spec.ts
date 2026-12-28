@@ -264,7 +264,35 @@ test("Notices pages independently, keeps the All history and never acknowledges 
     await appeal.click();
     await expect(page).toHaveURL("/help/?category=APPEAL");
     await expect(page.getByRole("textbox")).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Insert case ID" })).toBeVisible();
+    expect(copies).toEqual([hidden.caseId]);
   });
+
+test("the case ID offer belongs only to the selected notice and its immediate appeal", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const hidden = notice("hide-post");
+  const comment = notice("remove-comment");
+  api.recentNotices = [hidden, comment];
+  await login(page, noticesPath);
+  const appeal = page.getByRole("link", { name: "Appeal decision" });
+  const insert = page.getByRole("button", { name: "Insert case ID" });
+  await appeal.first().click();
+  await expect(insert).toBeVisible();
+  await page.goBack();
+  await expect(appeal).toHaveCount(2);
+  await page.goForward();
+  await expect(page.getByRole("textbox")).toHaveValue("");
+  await expect(insert).toHaveCount(0);
+  await page.goBack();
+  await appeal.last().click();
+  await insert.click();
+  await expect(page.getByRole("textbox")).toHaveValue("Case ID " + comment.caseId + "\n");
+  await page.getByRole("textbox").fill("");
+  await page.getByRole("button", { name: "All requests" }).click();
+  await page.getByRole("button", { name: "Moderation appeal" }).click();
+  await expect(page.getByRole("textbox")).toHaveValue("");
+  await expect(insert).toHaveCount(0);
+});
 
 test("a direct notice link fetches no social history, retries only the failed page and refreshes page one", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);

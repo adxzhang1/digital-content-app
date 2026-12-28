@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, RefreshCw, Send } from "lucide-react";
+import { ArrowLeft, FilePlus2, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import { KeyboardGuide } from "@/app/keyboard-guide";
+import { appealPath, useAppealNotice } from "./appeal-notice";
 import {
   ownsSupportSession, SupportAccessError, supportKey, topics, updateCase,
   type Category, type Submission, type SupportCase,
@@ -11,6 +12,7 @@ import {
 import styles from "./support.module.css";
 
 const labels = { OPEN: "Open", REPLIED: "Reply received", CLOSED: "Closed", WITHDRAWN: "Withdrawn" };
+const maxMessageLength = 1200;
 
 export function Status({ status }: { status: SupportCase["status"] }) {
   return <span className={styles.badge} data-status={status}>{labels[status]}</span>;
@@ -39,7 +41,11 @@ type Props = {
 
 export function Conversation({ category, item, user, userId, refreshing, onRefresh, onDenied, onBack }: Props) {
   const client = useQueryClient();
+  const caseId = useAppealNotice(user, userId, category, item);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState("");
+  const reference = caseId && !body.toLowerCase().includes(caseId) ? "Case ID " + caseId + "\n" : "";
+  const tooLong = reference.length + body.length > maxMessageLength;
   const [confirmed, setConfirmed] = useState(false);
   const [addingTo, setAddingTo] = useState<string>();
   const [withdrawal, setWithdrawal] = useState<string>();
@@ -157,13 +163,31 @@ export function Conversation({ category, item, user, userId, refreshing, onRefre
                   Sending a new request will replace the previous {item.status === "CLOSED" ? "conversation" : "withdrawn request"}.
                 </p>
               )}
-              {(!followUp || category !== "CLOSURE") && <p id="support-guidance">{guidance[category]}</p>}
+              {(!followUp || category !== "CLOSURE") && (
+                <p id="support-guidance">{caseId
+                  ? "Tell us why we should review the decision. Include the case ID from your notice."
+                  : guidance[category]}</p>
+              )}
+              {reference && (
+                <>
+                  <button type="button" className={styles.secondary} disabled={busy || tooLong}
+                    onClick={() => {
+                      if (!ownsSupportSession(user) || location.pathname + location.search !== appealPath) return;
+                      setBody(reference + body);
+                      field.current?.focus();
+                    }}>
+                    <FilePlus2 size={16} aria-hidden /> Insert case ID
+                  </button>
+                  {tooLong && <p>Shorten your message to leave room for the case ID.</p>}
+                </>
+              )}
               <label htmlFor="support-message">
                 {adding ? "Additional details" : followUp ? "Your follow-up" : "Your message"}
                 <span>{body.length} / 1,200</span>
               </label>
               <textarea
-                id="support-message" aria-describedby="support-guidance support-privacy" value={body} maxLength={1200}
+                id="support-message" ref={field} aria-describedby="support-guidance support-privacy"
+                value={body} maxLength={maxMessageLength}
                 autoComplete="off" rows={5} disabled={action.isPending}
                 onChange={event => setBody(event.target.value)}
               />

@@ -1,7 +1,10 @@
 import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, ChevronDown, Copy, ShieldCheck } from "lucide-react";
 import Link from "next/link";
+import { useAuth } from "@/features/auth/auth-provider";
 import { actions, rationales } from "@/features/moderation/labels";
+import { appealPath, offerAppeal } from "@/features/support/appeal-notice";
 import type { ModerationEvent } from "./activity-api";
 import styles from "./activity.module.css";
 import notice from "./moderation-notice.module.css";
@@ -14,6 +17,8 @@ const outcome = {
 } satisfies Record<ModerationEvent["action"], string>;
 
 export function ModerationNotice({ event, time }: { event: ModerationEvent; time: string }) {
+  const { session } = useAuth();
+  const client = useQueryClient();
   const details = useRef<HTMLDetailsElement>(null);
   const [copy, setCopy] = useState<"idle" | "copied" | "manual">("idle");
   const restored = event.action === "restore-post";
@@ -44,7 +49,7 @@ export function ModerationNotice({ event, time }: { event: ModerationEvent; time
       </div>
       <p>
         {outcome[event.action]}
-        {!restored && " Paste your case ID into your appeal so we can find this decision."}
+        {!restored && " You can insert the case ID when you write your appeal."}
       </p>
       <details ref={details} className={notice.details}>
         <summary>Case details <ChevronDown size={16} aria-hidden /></summary>
@@ -62,7 +67,11 @@ export function ModerationNotice({ event, time }: { event: ModerationEvent; time
               {copy === "copied" ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
               <span aria-live="polite">{copy === "copied" ? "Case ID copied" : "Copy case ID"}</span>
             </button>
-            <Link prefetch={false} href="/help/?category=APPEAL">
+            <Link prefetch={false} href={appealPath} onNavigate={() => {
+              if (session.status === "ready") {
+                offerAppeal(client, session.firebaseUser, session.account.userId, event.caseId);
+              }
+            }}>
               Appeal decision <ArrowUpRight size={16} aria-hidden />
             </Link>
           </div>

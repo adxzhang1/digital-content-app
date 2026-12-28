@@ -4,6 +4,7 @@ import type { Category, Submission, SupportCase } from "../apps/web/src/features
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const noticeCaseId = "0193eeda-036f-7048-82ab-4f927c129aba";
 
 function conversation(category: Category, status: SupportCase["status"]): SupportCase {
   const now = new Date().toISOString();
@@ -38,6 +39,11 @@ async function services(page: Page, baseURL?: string) {
       return mockIdentity(route);
     }
     if (url.pathname === "/me") return send({ status: "ready", user: viewer });
+    if (url.pathname === "/me/activity") return send({ events: [{
+      id: "0193ee1b-036f-7f97-895f-6d1279c1753a", caseId: noticeCaseId,
+      kind: "MODERATION", action: "hide-post", rationale: "rights", postId: "post-test",
+      createdAt: new Date().toISOString(), read: true,
+    }] });
     if (url.pathname === "/me/memberships") return send({ enabled: false, memberships: [] });
     if (url.pathname === "/profiles/tester") return send({ profile: { ...viewer, counts: { posts: 0, likes: "0" } } });
     if (url.pathname === "/profiles/tester/posts") return send({ posts: [] });
@@ -127,6 +133,79 @@ test("guests see guidance and sign in to explicitly request a closure review", a
   expect(state.reads).toBe(1);
 });
 
+test("inserting a notice ID preserves the draft, message limit and explicit update retries", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const open = conversation("APPEAL", "OPEN");
+  open.canAddDetails = true;
+  state.cases = [open];
+  const destinations: string[] = [];
+  page.on("request", request => destinations.push(request.url()));
+  await login(page, "/activity/?notices=1");
+  await page.getByRole("link", { name: "Appeal decision" }).tap();
+  const insert = page.getByRole("button", { name: "Insert case ID" });
+  const message = page.getByRole("textbox");
+  await expect(page.getByRole("button", { name: "Add another case" })).toBeVisible();
+  await expect(insert).toHaveCount(0);
+  await page.getByRole("button", { name: "Add another case" }).tap();
+  await expect(message).toHaveValue("");
+  const reference = "Case ID " + noticeCaseId + "\n";
+  const draft = "I own this image.".padEnd(1200 - reference.length, "x");
+  await message.fill(draft + "x");
+  await expect(insert).toBeDisabled();
+  await expect(message).toHaveValue(draft + "x");
+  await message.fill(draft);
+  await insert.tap();
+  await expect(message).toHaveValue(reference + draft);
+  await expect(message).toBeFocused();
+  await expect(insert).toHaveCount(0);
+  expect(state.submissions).toHaveLength(0);
+  expect(await page.evaluate(() => JSON.stringify([location.href, history.state, localStorage, sessionStorage])))
+    .not.toContain(noticeCaseId);
+  const send = page.getByRole("button", { name: "Send update" });
+  state.failPost = 429;
+  await send.tap();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Wait a minute");
+  await expect(message).toHaveValue(reference + draft);
+  state.failPost = 0;
+  await send.tap();
+  await expect(page.getByText("Message sent for manual review.")).toBeVisible();
+  expect(state.submissions).toHaveLength(2);
+  expect(state.submissions[0]).toEqual({
+    category: "APPEAL", message: reference + draft, revision: open.revision, requestId: expect.any(String),
+  });
+  expect(state.submissions[1]).toEqual(state.submissions[0]);
+  expect(destinations.every(url => !url.includes(noticeCaseId))).toBe(true);
+});
+
+test("a private case ID offer expires on support revision changes or loss of access", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  const insert = page.getByRole("button", { name: "Insert case ID" });
+  const appeal = page.getByRole("link", { name: "Appeal decision" });
+  await login(page, "/activity/?notices=1");
+  await appeal.tap();
+  await expect(insert).toBeVisible();
+  state.cases = [conversation("APPEAL", "REPLIED")];
+  await page.getByRole("button", { name: "Refresh requests" }).tap();
+  await expect(page.getByText("A private reply")).toBeVisible();
+  await expect(insert).toHaveCount(0);
+  await page.goBack();
+  await appeal.tap();
+  await expect(insert).toBeVisible();
+  state.failRead = 403;
+  await page.getByRole("button", { name: "Refresh requests" }).tap();
+  await expect(page.getByRole("heading", { name: "Sign in again" })).toBeVisible();
+  await expect(insert).toHaveCount(0);
+  state.failRead = 0;
+  await page.getByRole("button", { name: "Sign out and sign in again" }).tap();
+  await page.getByLabel("Email address").fill(viewer.email);
+  await page.getByLabel("Password", { exact: true }).fill("example-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).tap();
+  await expect(page).toHaveURL("/help/?category=APPEAL");
+  await expect(page.getByRole("textbox", { name: /Your follow-up/ })).toHaveValue("");
+  await expect(insert).toHaveCount(0);
+  expect(state.submissions).toEqual([]);
+});
+
 test("an appeal shares the case ID only in the private message after the author sends it", async ({ page, baseURL }) => {
   const state = await services(page, baseURL);
   const caseId = "0193eeda-036f-7048-82ab-4f927c129aba";
@@ -136,6 +215,7 @@ test("an appeal shares the case ID only in the private message after the author 
   await login(page, "/help/?category=APPEAL");
   const message = page.getByRole("textbox");
   await expect(message).toHaveAccessibleDescription(/case ID.*Activity → Notices.*Never include passwords/);
+  await expect(page.getByRole("button", { name: "Insert case ID" })).toHaveCount(0);
   const send = page.getByRole("button", { name: "Send request" });
   await expect(send).toBeDisabled();
   await message.fill(content);
