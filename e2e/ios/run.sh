@@ -5,10 +5,29 @@ set -euo pipefail
 cd "$(dirname "$0")"
 base=${ORBIT_BASE_URL:-http://127.0.0.1:3030/}
 udid=${ORBIT_SIM_UDID:-}
-mode=${1:-}
-if [[ $# -gt 1 || ($# -eq 1 && "$mode" != --guest-fixture && "$mode" != --fixture && "$mode" != --moderation) ]]; then
-  echo "Usage: $0 [--guest-fixture | --fixture | --moderation]" >&2
-  exit 2
+mode=
+only=
+case "${1:-}" in
+  --guest-fixture|--fixture|--moderation) mode=$1; shift ;;
+esac
+if [[ $# -gt 0 ]]; then
+  if [[ $# -ne 2 || "$1" != --case ]]; then
+    echo "Usage: $0 [--guest-fixture | --fixture | --moderation] [--case NAME]" >&2
+    exit 2
+  fi
+  case "$mode" in
+    --guest-fixture) allowed=(orbit-1 orbit-motion search editor) ;;
+    --fixture) allowed=(creator discussion notices) ;;
+    --moderation) allowed=(moderation) ;;
+    *) allowed=(orbit-1 orbit-motion search) ;;
+  esac
+  for name in "${allowed[@]}"; do
+    if [[ "$2" == "$name" ]]; then only=$name; break; fi
+  done
+  if [[ -z "$only" ]]; then
+    echo "Invalid case '$2' for ${mode:-hosted guests}. Choose one of ${allowed[*]}." >&2
+    exit 2
+  fi
 fi
 if [[ ! "$udid" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
   echo "Supply ORBIT_SIM_UDID with a booted test iPhone simulator UDID." >&2
@@ -29,6 +48,7 @@ echo "Results will be in $work"
 cp -R SafariTests.swift SafariTests.xcodeproj "$work/"
 run_case() {
   local result=$1 test=$2 url=$3
+  if [[ -n "$only" && "$result" != "$only" ]]; then return 0; fi
   # Opening Safari from inside XCTest can wait indefinitely for launch on newer runtimes.
   xcrun simctl openurl "$udid" "$url"
   xcrun xcodebuild test -project "$work/SafariTests.xcodeproj" -scheme SafariTests \

@@ -46,6 +46,24 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --moderation
 
 This run uses a separate loopback export with one synthetic comment report. Only the local account response for this run includes moderator access. The test opens the queue, reviews the comment, cancels a dismissal and checks access after sign-out. It exercises rotation and app switching in Safari. The local review endpoint accepts inspection requests. Decision submissions are blocked and fail the test. The test never requests a real grant.
 
+## Retry a single case
+
+Append `--case NAME` after the optional fixture flag. The name matches the result bundle without its `.xcresult` extension. Omitting the selector runs the full suite for that mode.
+
+| Mode | Available cases |
+| --- | --- |
+| Hosted guest | `orbit-1` (gallery), `orbit-motion` (video), `search` (Explore) |
+| `--guest-fixture` | `orbit-1`, `orbit-motion`, `search`, `editor` |
+| `--fixture` | `creator`, `discussion`, `notices` |
+| `--moderation` | `moderation` |
+
+```sh
+ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --case search
+ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --fixture --case discussion
+```
+
+If Xcode repeatedly waits about 60 seconds for an animation notification on each tap, keep the original result and stop the stalled run. Check that the dedicated simulator has no unsaved work, then close only Safari there using the app switcher. Retry the affected case in the same mode. For hosted tests, keep the same `ORBIT_BASE_URL`. The runner never restarts the device or quits Safari. Leave simulator data and other devices intact. Review any failed assertions even if a retry passes.
+
 ## Evidence
 
 To inspect screenshots, open each `.xcresult` bundle in the temporary directory printed by the script. Xcode may also capture recordings, so keep the results private.
