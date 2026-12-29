@@ -1,11 +1,9 @@
 import { isImageType } from "@digital-content/core/media";
 import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
 import { getProfile } from "./profile-api";
 import type { Profile } from "./profile-data";
-
-const apiBaseUrl = publicConfig.apiBaseUrl;
 
 type ProfilePictureStatus = {
   imageId: string;
@@ -34,18 +32,16 @@ export async function uploadProfilePicture(
   }
 
   checkSession(session);
-  const idToken = await getCurrentIdToken(false, session.uid);
-  const response = await fetch(`${apiBaseUrl}/me/profile-picture`, {
-    signal: AbortSignal.any([session.signal, AbortSignal.timeout(15_000)]),
+  const token = await getCurrentIdToken(false, session.uid);
+  const response = await apiFetch("/me/profile-picture", {
+    signal: session.signal,
+    timeoutMs: 15_000,
     method: "POST",
-    headers: {
-      authorization: `Bearer ${idToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
+    token,
+    body: {
       contentType: file.type,
       sizeBytes: file.size,
-    }),
+    },
   });
   const data = (await response.json()) as {
     profilePicture?: ProfilePictureStatus;
@@ -84,11 +80,12 @@ async function submitPicture(imageId: string, session: PictureSession) {
   checkSession(session);
   const token = await getCurrentIdToken(false, session.uid);
   try {
-    const response = await fetch(`${apiBaseUrl}/me/profile-picture/complete`, {
-      signal: AbortSignal.any([session.signal, AbortSignal.timeout(10_000)]),
+    const response = await apiFetch("/me/profile-picture/complete", {
+      signal: session.signal,
+      timeoutMs: 10_000,
       method: "POST",
-      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      body: JSON.stringify({ imageId }),
+      token,
+      body: { imageId },
     });
     return response.status;
   } catch {
@@ -101,10 +98,10 @@ async function submitPicture(imageId: string, session: PictureSession) {
 async function pictureStatus(imageId: string, session: PictureSession) {
   checkSession(session);
   const token = await getCurrentIdToken(false, session.uid);
-  const response = await fetch(`${apiBaseUrl}/me/profile-picture/${encodeURIComponent(imageId)}`, {
-    signal: AbortSignal.any([session.signal, AbortSignal.timeout(8_000)]),
-    cache: "no-store",
-    headers: { authorization: "Bearer " + token },
+  const response = await apiFetch(`/me/profile-picture/${encodeURIComponent(imageId)}`, {
+    signal: session.signal,
+    timeoutMs: 8_000,
+    token,
   });
   checkSession(session);
   if (response.status === 404) return "MISSING";

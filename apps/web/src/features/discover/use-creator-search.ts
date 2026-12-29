@@ -3,18 +3,16 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { usernamePattern, usernamePrefixPattern } from "@digital-content/core/profiles";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { uniqueCreators, type Creator } from "./catalog";
 
 type Page = { profiles: Creator[]; nextCursor?: string };
 
 async function search(q: string, cursor: string, signal: AbortSignal): Promise<Page> {
-  const url = new URL("creators/search", publicConfig.apiBaseUrl.replace(/\/?$/, "/"));
-  url.searchParams.set("q", q);
-  if (cursor) url.searchParams.set("cursor", cursor);
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-    cache: "no-store",
+  const query = new URLSearchParams({ q });
+  if (cursor) query.set("cursor", cursor);
+  const response = await apiFetch("/creators/search?" + query, {
+    signal, timeoutMs: 12_000, cache: "no-store",
   });
   if (!response.ok) throw new Error("Couldn’t search creators.");
   const page = await response.json() as Page;

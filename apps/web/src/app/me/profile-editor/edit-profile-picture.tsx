@@ -9,7 +9,8 @@ import { imageTypes, isImageType, maxImageBytes } from "@digital-content/core/me
 import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
 import { avatarInitial } from "@/features/profile/avatar-initial";
-import { profileQueryKey, type Profile } from "@/features/profile/profile-api";
+import { profileQueryKey } from "@/features/profile/profile-api";
+import type { Profile } from "@/features/profile/profile-data";
 import {
   finishProfilePicture,
   uploadProfilePicture,

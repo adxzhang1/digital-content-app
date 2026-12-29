@@ -1,6 +1,6 @@
 import type { MediaContentType } from "@digital-content/core/media";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
 import type { PublishAudience } from "@digital-content/core/posts";
 import { previewFor } from "./studio";
@@ -47,8 +47,6 @@ export type PostStatus = {
   updatedAt: string;
 };
 
-const apiBaseUrl = publicConfig.apiBaseUrl;
-
 export async function createPostUpload({
   files,
   signal,
@@ -58,21 +56,18 @@ export async function createPostUpload({
   signal: AbortSignal;
   profileId: string;
 }) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/posts/upload`, {
+  const token = await getCurrentIdToken();
+  const response = await apiFetch("/posts/upload", {
     signal,
     method: "POST",
-    headers: {
-      authorization: `Bearer ${idToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
+    token,
+    body: {
       profileId,
       media: files.map((file) => ({
         contentType: file.type,
         sizeBytes: file.size,
       })),
-    }),
+    },
   });
   const data = (await response.json()) as {
     postId?: string;
@@ -113,22 +108,19 @@ export async function createPost({
   postId,
   profileId,
 }: Publication) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/posts`, {
+  const token = await getCurrentIdToken();
+  const response = await apiFetch("/posts", {
     method: "POST",
-    signal: AbortSignal.timeout(30_000),
-    headers: {
-      authorization: `Bearer ${idToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
+    timeoutMs: 30_000,
+    token,
+    body: {
       postId,
       profileId,
       caption,
       publicPreview: previewFor(visibility, publicPreview),
       visibility,
       media,
-    }),
+    },
   });
   const data = (await response.json()) as {
     post?: unknown;
@@ -154,14 +146,10 @@ export async function getPostStatus(
   postId: string,
   signal: AbortSignal,
 ): Promise<PostStatus> {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(
-    `${apiBaseUrl}/posts/${encodeURIComponent(postId)}`,
-    {
-      signal,
-      cache: "no-store",
-      headers: { authorization: `Bearer ${idToken}` },
-    },
+  const token = await getCurrentIdToken();
+  const response = await apiFetch(
+    `/posts/${encodeURIComponent(postId)}`,
+    { token, signal },
   );
   if (response.status === 404) throw new MissingPostError();
   const data = (await response.json()) as { post?: PostStatus };
@@ -180,16 +168,13 @@ export async function updatePostText(
   username: string, postId: string, changes: { caption?: string; publicPreview?: string },
 ) {
   const token = await getCurrentIdToken();
-  const response = await fetch(
-    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}`,
+  const response = await apiFetch(
+    `/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}`,
     {
       method: "PATCH",
-      signal: AbortSignal.timeout(15_000),
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(changes),
+      timeoutMs: 15_000,
+      token,
+      body: changes,
     },
   );
   const data = await response.json() as {
@@ -206,11 +191,7 @@ export const insightsKey = (profileId: string) => ["studio-insights", profileId]
 
 export async function getInsights(signal: AbortSignal) {
   const token = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/me/insights`, {
-    cache: "no-store",
-    signal,
-    headers: { authorization: `Bearer ${token}` },
-  });
+  const response = await apiFetch("/me/insights", { token, signal });
   if (!response.ok) throw new Error("Couldn’t load your insights.");
   const data = await response.json() as Insights;
   if (!Array.isArray(data.posts) || !Number.isFinite(Date.parse(data.asOf))) {

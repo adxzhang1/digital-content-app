@@ -1,15 +1,13 @@
 import type { PostVisibility } from "@digital-content/core/posts";
 import type { QueryFunctionContext } from "@tanstack/react-query";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { profileSubscriptionQueryKey } from "@/features/subscriptions/subscription-api";
 import { fetchFreshMedia } from "./media-refresh";
 import { recordMediaDeletion } from "./pending-media-deletions";
 import { checkPostAccess, withPostAccess } from "./post-access";
 import { postDetailQueryKey, restoreCheckedPost, revokePostAccess, type PostsPage } from "./post-cache";
 import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
-
-const apiBaseUrl = publicConfig.apiBaseUrl;
 
 async function requestPosts(
   username: string,
@@ -18,14 +16,11 @@ async function requestPosts(
   signal?: AbortSignal,
 ) {
   const prefix = authenticated ? "" : "/public";
-  const url = `${apiBaseUrl}${prefix}/profiles/${encodeURIComponent(username)}/posts${suffix}`;
-  const timeout = AbortSignal.timeout(12_000);
-  return fetch(url, {
-    cache: "no-store",
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: authenticated
-      ? { authorization: `Bearer ${await getCurrentIdToken()}` }
-      : undefined,
+  const path = `${prefix}/profiles/${encodeURIComponent(username)}/posts${suffix}`;
+  return apiFetch(path, {
+    token: authenticated ? await getCurrentIdToken() : undefined,
+    signal,
+    timeoutMs: 12_000,
   });
 }
 
@@ -139,13 +134,10 @@ async function loadPostDetail(
 }
 
 export async function setPostLike(username: string, postId: string, liked: boolean) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(
-    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}/like`,
-    {
-      method: liked ? "POST" : "DELETE",
-      headers: { authorization: `Bearer ${idToken}` },
-    },
+  const token = await getCurrentIdToken();
+  const response = await apiFetch(
+    `/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(postId)}/like`,
+    { token, method: liked ? "POST" : "DELETE" },
   );
   const data = await response.json() as { liked?: boolean; likeCount?: number };
   if (!response.ok || typeof data.liked !== "boolean" || typeof data.likeCount !== "number") {
@@ -169,17 +161,17 @@ export async function deletePost({
   post: Pick<ProfilePostDetail, "postId" | "profileId">;
   username: string;
 }) {
-  const idToken = await getCurrentIdToken();
+  const token = await getCurrentIdToken();
   const query = deleteMode === "force" ? "?deleteMode=force" : "";
   // Persist before sending. If the tab closes after withdrawal, the owner
   // may no longer be able to find this post to check or finish deletion.
   if (deleteMode === "force") recordMediaDeletion(post.profileId, post.postId, "unconfirmed");
-  const response = await fetch(
-    `${apiBaseUrl}/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}${query}`,
+  const response = await apiFetch(
+    `/profiles/${encodeURIComponent(username)}/posts/${encodeURIComponent(post.postId)}${query}`,
     {
       method: "DELETE",
-      signal: AbortSignal.timeout(30_000),
-      headers: { authorization: `Bearer ${idToken}` },
+      timeoutMs: 30_000,
+      token,
     },
   );
 

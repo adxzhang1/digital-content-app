@@ -1,17 +1,14 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import type { Profile } from "./profile-data";
 
-export type { Profile } from "./profile-data";
-
-const apiBaseUrl = publicConfig.apiBaseUrl;
 export const profileQueryKey = (username: string) => ["profile", username];
 
 export async function getProfile(
   username: string,
-  init?: RequestInit
+  init?: Pick<RequestInit, "cache" | "signal">
 ): Promise<Profile | null> {
-  const response = await fetch(`${apiBaseUrl}/profiles/${encodeURIComponent(username)}`, init);
+  const response = await apiFetch(`/profiles/${encodeURIComponent(username)}`, init);
 
   if (response.status === 404) {
     return null;
@@ -40,17 +37,11 @@ export async function updateCurrentProfile({
   bio: string;
   displayName: string;
 }) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/me/profile`, {
+  const token = await getCurrentIdToken();
+  const response = await apiFetch("/me/profile", {
     method: "PATCH",
-    headers: {
-      authorization: `Bearer ${idToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      bio,
-      displayName,
-    }),
+    token,
+    body: { bio, displayName },
   });
   const data = (await response.json()) as {
     profile?: Profile;

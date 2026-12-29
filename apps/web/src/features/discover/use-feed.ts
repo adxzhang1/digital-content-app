@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAuth, isAuthSessionLoading } from "@/features/auth/auth-provider";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { checkPostAccess, withPostAccess } from "@/features/profile/post-access";
 import { useMutedCreators } from "@/features/social/muted-creators";
 import { useEditorial } from "@/features/social/editorial";
@@ -15,14 +15,15 @@ import { nextFeedCursor, type FeedPosition } from "@digital-content/core/feed-cu
 type FeedPage = FeedPosition & { posts: FeedPost[] };
 
 async function fetchPage(following: boolean, signedIn: boolean, cursor: string, signal: AbortSignal, orbitId?: string) {
-  const url = new URL(signedIn ? "feed" : "discover", publicConfig.apiBaseUrl.replace(/\/?$/, "/"));
-  if (following) url.searchParams.set("following", "true");
-  if (orbitId) url.searchParams.set("orbitId", orbitId);
-  if (cursor) url.searchParams.set("cursor", cursor);
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-    cache: signedIn ? "no-store" : "default",
-    headers: signedIn ? { authorization: "Bearer " + await getCurrentIdToken() } : undefined,
+  const query = new URLSearchParams();
+  if (following) query.set("following", "true");
+  if (orbitId) query.set("orbitId", orbitId);
+  if (cursor) query.set("cursor", cursor);
+  const path = signedIn ? "/feed" : "/discover";
+  const response = await apiFetch(path + (query.size ? "?" + query : ""), {
+    token: signedIn ? await getCurrentIdToken() : undefined,
+    signal,
+    timeoutMs: 12_000,
   });
   checkPostAccess(response);
   if (!response.ok) throw new Error("Couldn’t load new posts.");

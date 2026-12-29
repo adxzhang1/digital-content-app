@@ -1,6 +1,6 @@
 import type { User } from "firebase/auth";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 export type AppAccount = {
   canModerate?: boolean;
@@ -21,8 +21,6 @@ export type AccountResponse =
   | { status: "needs_onboarding" }
   | { status: "ready"; user: AppAccount };
 
-const apiBaseUrl = publicConfig.apiBaseUrl;
-
 export const accountQueryKey = (firebaseUid: string) => [
   "account",
   firebaseUid,
@@ -34,12 +32,8 @@ export async function fetchAccount(
     forceTokenRefresh?: boolean;
   }
 ): Promise<AccountResponse> {
-  const idToken = await firebaseUser.getIdToken(options?.forceTokenRefresh);
-  const response = await fetch(`${apiBaseUrl}/me`, {
-    headers: {
-      authorization: `Bearer ${idToken}`,
-    },
-  });
+  const token = await firebaseUser.getIdToken(options?.forceTokenRefresh);
+  const response = await apiFetch("/me", { token });
   const data = (await response.json()) as MeResponse;
 
   if (!response.ok) {
@@ -75,17 +69,11 @@ export async function completeOnboarding({
   displayName: string;
   username: string;
 }) {
-  const idToken = await getCurrentIdToken();
-  const response = await fetch(`${apiBaseUrl}/me/onboarding`, {
+  const token = await getCurrentIdToken();
+  const response = await apiFetch("/me/onboarding", {
     method: "POST",
-    headers: {
-      authorization: `Bearer ${idToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      username,
-      displayName,
-    }),
+    token,
+    body: { username, displayName },
   });
   const data = (await response.json()) as {
     code?: string;

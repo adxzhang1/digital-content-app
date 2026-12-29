@@ -6,10 +6,8 @@ import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
-import {
-  updateCurrentProfile,
-  type Profile,
-} from "@/features/profile/profile-api";
+import { updateCurrentProfile } from "@/features/profile/profile-api";
+import type { Profile } from "@/features/profile/profile-data";
 import { Modal } from "@/ui/modal";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useUnsavedEditor } from "../use-unsaved-editor";
