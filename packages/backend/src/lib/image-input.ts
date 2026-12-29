@@ -10,7 +10,7 @@ export async function loadImage(bucket: string, key: string, sizeError = "Invali
     throw new Error(sizeError);
   }
   const input = await original.Body.transformToByteArray();
-  if (!input.length || input.length > maxImageBytes) throw new Error("Invalid image size.");
+  if (!input.length || input.length > maxImageBytes) throw new Error(sizeError);
   // Bound decoded dimensions independently of the compressed upload size.
   const source = sharp(input, { limitInputPixels: 55_000_000 });
   const info = await source.metadata();
