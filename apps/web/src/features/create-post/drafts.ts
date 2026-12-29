@@ -62,6 +62,11 @@ export async function listDrafts(profileId: string) {
   return drafts.sort((a, b) => b.savedAt - a.savedAt);
 }
 
+// Finalization needs the original reservation, not another copy of the files.
+export function loadDraftSummary(profileId: string, id: string) {
+  return access<DraftSummary | undefined>("readonly", summaries => summaries.get([profileId, id]));
+}
+
 export async function loadDraft(profileId: string, id: string): Promise<Draft> {
   const [summary, files] = await access<[DraftSummary, File[]]>("readonly", (summaries, media) => {
     const summary = summaries.get([profileId, id]);

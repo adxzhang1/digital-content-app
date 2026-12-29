@@ -16,6 +16,7 @@ async function services(page: Page, baseURL?: string) {
     uploaded: 0,
     failUpload: false,
     failSubmit: false,
+    rejectSubmit: false,
     queueError: "" as "" | "QUEUE_UNAVAILABLE" | "QUEUE_RETRY_LATER",
     alreadySubmitted: false,
     failLibrary: false,
@@ -90,6 +91,7 @@ async function services(page: Page, baseURL?: string) {
         });
       case "/posts":
         state.submissions.push(request.postData() ?? "");
+        if (state.rejectSubmit) return send({ message: "Please edit your caption." }, 422);
         if (state.queueError) return send({ code: state.queueError }, state.queueError === "QUEUE_UNAVAILABLE" ? 503 : 429);
         if (state.failSubmit) return send({}, 503);
         state.visibility = request.postDataJSON().visibility;
@@ -749,15 +751,48 @@ test("a lost submit response can resume the same reservation without uploading t
   await page.reload();
   await page.getByRole("button", { name: /Drafts/ }).click();
   await page.getByText("Once only").click();
+  await expect(dialog.getByRole("button", { name: "Finish publishing" })).toBeVisible();
+  // A retry needs the reservation and original text. Reading a potentially
+  // large video back into memory to finish publishing would be redundant.
+  const reads = await page.evaluateHandle(() => {
+    const stores: string[] = [];
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.transaction.db.name === "orbit-studio") stores.push(this.name);
+      return get.call(this, key);
+    };
+    return stores;
+  });
   state.failSubmit = false;
   await dialog.getByRole("button", { name: "Finish publishing" }).click();
   await expect(dialog.getByText("Your post is live.", { exact: true })).toBeVisible();
+  expect(await reads.jsonValue()).not.toContain("media");
   expect(state.uploaded).toBe(1);
   expect(state.visibility).toBe("MEMBERS");
   expect(state.publicPreview).toBe("Members get a closer look");
   expect(state.submissions).toHaveLength(2);
   expect(state.submissions[0]).toBe(state.submissions[1]);
   expect(state.submissions[0]).not.toContain("test-upload-grant");
+});
+
+test("a rejected publication leaves the recovery draft editable after reload", async ({ page, baseURL }) => {
+  const state = await services(page, baseURL);
+  state.rejectSubmit = true;
+  await login(page);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New post" }).click();
+  await dialog.getByLabel("Attach media").setInputFiles("apps/web/public/editorial/01.webp");
+  await dialog.getByRole("textbox").fill("Keep this copy");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Please edit your caption.");
+  await page.reload();
+  await page.getByRole("button", { name: /Drafts/ }).click();
+  await page.getByText("Keep this copy").click();
+  await expect(dialog.getByRole("textbox")).toHaveValue("Keep this copy");
+  await expect(dialog.getByRole("img")).toHaveAttribute("alt", "01.webp");
+  await expect(dialog.getByRole("button", { name: "Publish" })).toBeEnabled();
+  expect(state.uploaded).toBe(1);
+  expect(state.submissions).toHaveLength(1);
 });
 
 test("creators on shared devices can opt out of recovery before publishing", async ({ page, baseURL }) => {

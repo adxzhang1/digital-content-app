@@ -1,58 +1,46 @@
 "use client";
 
+import { maxVideoSeconds } from "@digital-content/core/media";
 import { useQueryClient } from "@tanstack/react-query";
 import { Crown, Globe, LockKeyhole, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  createPost, createPostUpload, PostRejectedError, PublishingDelayedError, submissionFor, uploadFile,
-} from "@/features/create-post/create-post-api";
-import { draftsKey, saveDraft, setSubmission, type Draft } from "@/features/create-post/drafts";
-import { storePending, type PendingPost } from "@/features/create-post/recovery";
-import { mediaError, uploadInBatches } from "@/features/create-post/media";
+import { draftsKey, saveDraft, type Draft } from "@/features/create-post/drafts";
+import { mediaError } from "@/features/create-post/media";
+import { publishPost, uploadPostMedia } from "@/features/create-post/publish";
+import type { PendingPost } from "@/features/create-post/recovery";
 import {
   allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
 } from "@/features/create-post/studio";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { Modal } from "@/ui/modal";
 import { MediaPicker, ReviewMedia } from "./media-picker";
 import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
-import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
-import { PendingView } from "./pending-post";
 import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./create-post.module.css";
 
 type Props = {
   profileId: string;
   username: string;
-  open: boolean;
-  pending: PendingPost | null;
-  setPending: (pending: PendingPost | null) => void;
-  onOpen: () => void;
+  onPending: (pending: PendingPost) => void;
   onClose: () => void;
   onSaved: () => void;
-  onPublished: () => void;
   draft?: Draft;
   emailVerified: boolean;
 };
 
-export function CreatePostForm(props: Props) {
-  if (props.pending) return <PendingView {...props} pending={props.pending} />;
-  if (!props.open) return null;
-  return <Editor {...props} />;
-}
-
 type Phase = "editing" | "saving" | "checking" | "preparing" | "uploading" | "publishing";
+const videoDurationError = `Choose a video up to ${maxVideoSeconds / 60} minutes long.`;
 
-function Editor({
-  profileId, username, draft, onSaved, setPending, onClose, emailVerified,
+export function CreatePostForm({
+  profileId, username, draft, onSaved, onPending, onClose, emailVerified,
 }: Props) {
   const client = useQueryClient();
   const readiness = useMembershipReadiness();
   const paymentsReady = readiness.status === "ready";
   const [snapshot, setSnapshot] = useState(draft);
   const [recovery, setRecovery] = useState(true);
-  const [leaving, setLeaving] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+  const [screen, setScreen] = useState<"edit" | "review" | "leave">("edit");
   const [files, setFiles] = useState<File[]>(draft?.files ?? []);
   const [caption, setCaption] = useState(draft?.caption ?? "");
   const [preview, setPreview] = useState(draft?.publicPreview ?? "");
@@ -65,6 +53,7 @@ function Editor({
   const form = useRef<HTMLFormElement>(null);
   const busy = phase !== "editing";
   const publicPreview = previewFor(visibility, preview);
+  const content = { profileId, caption, visibility, publicPreview };
   const dirty = snapshot
     ? snapshot.caption !== caption || snapshot.files !== files || snapshot.visibility !== visibility ||
       snapshot.publicPreview !== publicPreview
@@ -96,7 +85,7 @@ function Editor({
       cancelAnimationFrame(frame);
       landscape.removeEventListener("change", reframe);
     };
-  }, [leaving, reviewing]);
+  }, [screen]);
 
   useUnsavedEditor(dirty, busy);
 
@@ -109,16 +98,15 @@ function Editor({
       );
       return;
     }
-    if (dirty) setLeaving(true);
+    if (dirty) setScreen("leave");
     else if (snapshot) onSaved();
     else onClose();
   }
 
   async function persist() {
     if (snapshot && !dirty) return snapshot;
-    const saved = await saveDraft({ profileId, id: snapshot?.id, visibility, caption, publicPreview, files });
+    const saved = await saveDraft({ ...content, id: snapshot?.id, files });
     setSnapshot(saved);
-    void client.invalidateQueries({ queryKey: draftsKey(profileId) });
     return saved;
   }
 
@@ -128,9 +116,10 @@ function Editor({
     setError("");
     try {
       await persist();
+      void client.invalidateQueries({ queryKey: draftsKey(profileId) });
       onSaved();
     } catch {
-      setLeaving(false);
+      setScreen("edit");
       setError("Couldn’t save on this device. Check available storage or allow site data.");
       setPhase("editing");
     }
@@ -140,19 +129,18 @@ function Editor({
     if (busy || upload.current || !allowed || videoTooLong) return;
     const invalid = mediaError(files);
     if (invalid) return setError(invalid);
-    if (publicPreview && !reviewing) {
-      setReviewing(true);
+    if (publicPreview && screen !== "review") {
+      setScreen("review");
       return;
     }
-    setReviewing(false);
+    setScreen("edit");
     const controller = new AbortController();
     upload.current = controller;
     const { signal } = controller;
     setError("");
-    setProgress(0);
     setPhase("preparing");
+    let saved: Draft | undefined;
     try {
-      let saved: Draft | undefined;
       if (recovery) {
         try {
           saved = await persist();
@@ -169,53 +157,15 @@ function Editor({
         }
         setPhase("preparing");
       }
-      const prepared = await createPostUpload({ files, profileId, signal });
-      signal.throwIfAborted();
-      setPhase("uploading");
-      const loaded = files.map(() => 0);
-      const bytes = files.reduce((sum, file) => sum + file.size, 0);
-      await uploadInBatches(files, signal, (file, index) =>
-        uploadFile(file, prepared.media[index].upload, signal, (value) => {
-          loaded[index] = value;
-          setProgress(Math.round((100 * loaded.reduce((a, b) => a + b, 0)) / bytes));
-        }),
-      );
-      signal.throwIfAborted();
+      const submission = await uploadPostMedia(profileId, files, signal, percent => {
+        setPhase("uploading");
+        setProgress(percent);
+      });
       setPhase("publishing");
-      const submission = submissionFor(prepared.postId, prepared.media);
-      if (saved) {
-        await setSubmission(profileId, saved.id, { attach: submission });
-        void client.invalidateQueries({ queryKey: draftsKey(profileId) });
-      }
-      const publication = { ...submission, profileId, caption: caption.trim(), visibility, publicPreview };
-      const pending: PendingPost = {
-        postId: submission.postId,
-        draftId: saved?.id ?? snapshot?.id,
-        recovery: Boolean(saved),
-        // Without a local draft, retain only the unsigned finalization request
-        // in memory so a dropped response can still be reconciled in Studio.
-        retry: saved ? undefined : publication,
-      };
-      storePending(profileId, pending);
-      try {
-        await createPost(publication);
-      } catch (error) {
-        if (error instanceof PublishingDelayedError) {
-          pending.retryAt = error.retryAt;
-          storePending(profileId, pending);
-        }
-        // An interrupted request may already have committed. Poll the exact
-        // post ID before allowing a second upload unless rejection is certain.
-        if (error instanceof PostRejectedError) {
-          storePending(profileId, null);
-          if (saved) {
-            await setSubmission(profileId, saved.id, { clear: submission.postId });
-            void client.invalidateQueries({ queryKey: draftsKey(profileId) });
-          }
-          throw error;
-        }
-      }
-      setPending(pending);
+      const pending = await publishPost(submission, {
+        ...content, draftId: saved?.id ?? snapshot?.id, recovery: Boolean(saved),
+      });
+      onPending(pending);
     } catch (err) {
       setError(signal.aborted
         ? "Upload canceled. Your draft is still here."
@@ -226,12 +176,13 @@ function Editor({
       setPhase("editing");
     } finally {
       upload.current = null;
+      if (saved) void client.invalidateQueries({ queryKey: draftsKey(profileId) });
     }
   }
 
-  if (reviewing && publicPreview) {
+  if (screen === "review" && publicPreview) {
     return (
-      <Modal key="review" title="Review post" onClose={() => setReviewing(false)}>
+      <Modal key="review" title="Review post" onClose={() => setScreen("edit")}>
         <div className={styles.composer}>
           <p className={styles.postingAs}>Posting as <strong>@{username}</strong></p>
           <div className={styles.review}>
@@ -249,12 +200,12 @@ function Editor({
                   files.length + (files.length === 1 ? " photo" : " photos")}</p>
               </div>
               <ReviewMedia files={files} onVideoTooLong={setVideoTooLong} />
-              {videoTooLong && <p role="alert">Choose a video up to 3 minutes long.</p>}
+              {videoTooLong && <p role="alert">{videoDurationError}</p>}
               {caption.trim() && <blockquote>{caption.trim()}</blockquote>}
             </section>
           </div>
           <footer>
-            <button type="button" onClick={() => setReviewing(false)}>Edit post</button>
+            <button type="button" onClick={() => setScreen("edit")}>Edit post</button>
             <button type="button" className={styles.primary} disabled={!allowed || videoTooLong}
               onClick={() => void publish()}>Publish</button>
           </footer>
@@ -263,16 +214,16 @@ function Editor({
     );
   }
 
-  if (leaving) {
+  if (screen === "leave") {
     return (
-      <Modal title="Leave editor?" onClose={() => { if (!busy) setLeaving(false); }}>
+      <Modal title="Leave editor?" onClose={() => { if (!busy) setScreen("edit"); }}>
         <div className={styles.composer}>
           <div className={styles.result}>
             <p>Drafts are saved on this device and remain here after you sign out.</p>
             {canSave && <button className={styles.primary} disabled={busy} onClick={save}>
               {busy ? "Saving…" : "Save draft"}
             </button>}
-            <button disabled={busy} onClick={() => setLeaving(false)}>Continue editing</button>
+            <button disabled={busy} onClick={() => setScreen("edit")}>Continue editing</button>
             <button className={styles.discard} disabled={busy} onClick={onClose}>Discard changes</button>
           </div>
         </div>
@@ -338,7 +289,7 @@ function Editor({
               )}
             </div>
           </fieldset>
-          {videoTooLong && <p role="alert">Choose a video up to 3 minutes long.</p>}
+          {videoTooLong && <p role="alert">{videoDurationError}</p>}
           {!emailVerified && <p role="status">Save your draft, then verify your email in Creator Studio before publishing.</p>}
           {error && <p role="alert">{error}</p>}
           {busy ? (

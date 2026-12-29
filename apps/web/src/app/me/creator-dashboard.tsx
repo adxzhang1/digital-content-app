@@ -21,6 +21,7 @@ import { draftsKey, listDrafts, type Draft } from "@/features/create-post/drafts
 import { readPending, storePending } from "@/features/create-post/recovery";
 import { AccountSettings } from "./account-settings";
 import { CreatePostForm } from "./create-post-form";
+import { PendingView } from "./pending-post";
 import { PendingDeletions } from "./pending-deletions";
 import { EditProfileForm } from "./profile-editor/edit-profile-form";
 import { EditProfilePicture } from "./profile-editor/edit-profile-picture";
@@ -110,6 +111,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
   );
   const [draft, setDraft] = useState<Draft>();
   const [pending, setPending] = useState(() => readPending(profileId));
+  const composerOpen = openFromNavigation || panel === "composer";
   const profileQuery = useQuery({
     queryKey: profileQueryKey(username),
     queryFn: () => getProfile(username),
@@ -129,6 +131,11 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
     setPanel(null);
     setDraft(undefined);
   };
+
+  function showDrafts() {
+    close();
+    setSection("drafts");
+  }
 
   function updated(next: Profile) {
     client.setQueryData(profileQueryKey(username), { ...next, counts: counts ?? next.counts });
@@ -192,26 +199,34 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
         )}
       </section>
 
-      <CreatePostForm
-        key={draft?.id ?? "new"}
-        profileId={profileId}
-        username={username}
-        draft={draft}
-        emailVerified={emailVerified}
-        open={openFromNavigation || panel === "composer"}
-        pending={pending}
-        setPending={setPending}
-        onOpen={() => setPanel("composer")}
-        onClose={close}
-        onSaved={() => {
-          close();
-          setSection("drafts");
-        }}
-        onPublished={() => {
-          close();
-          setSection("library");
-        }}
-      />
+      {pending ? (
+        <PendingView
+          key={pending.postId}
+          profileId={profileId}
+          username={username}
+          pending={pending}
+          setPending={setPending}
+          open={composerOpen}
+          onOpen={() => setPanel("composer")}
+          onClose={close}
+          onSaved={showDrafts}
+          onPublished={() => {
+            close();
+            setSection("library");
+          }}
+        />
+      ) : composerOpen && (
+        <CreatePostForm
+          key={draft?.id ?? "new"}
+          profileId={profileId}
+          username={username}
+          draft={draft}
+          emailVerified={emailVerified}
+          onPending={setPending}
+          onClose={close}
+          onSaved={showDrafts}
+        />
+      )}
       <div className={styles.tabs} role="group" aria-label="Studio sections">
         <button aria-pressed={section === "library"} onClick={() => setSection("library")}>
           <Images size={16} /> Posts

@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import {
-  createPost, getPostStatus, insightsKey, MissingPostError, PublishingDelayedError,
-} from "@/features/create-post/create-post-api";
-import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
+import { getPostStatus, insightsKey, MissingPostError } from "@/features/create-post/create-post-api";
+import { draftsKey, removeDraft, setSubmission } from "@/features/create-post/drafts";
+import { resumePost } from "@/features/create-post/publish";
 import { storePending, type PendingPost } from "@/features/create-post/recovery";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
@@ -53,36 +52,22 @@ export function PendingView({
         ? Math.min(15_000, 2_000 + state.dataUpdateCount * 500)
         : false,
   });
-  const ready = status.data?.status === "READY";
-  const hidden = status.data?.status === "HIDDEN";
-  const failed = hidden || status.data?.status === "FAILED" ||
-    status.data?.status === "DELETED" || status.error instanceof MissingPostError;
+  const state = status.error instanceof MissingPostError ? "DELETED" : status.data?.status;
+  const ready = state === "READY";
+  const hidden = state === "HIDDEN";
+  const failed = hidden || state === "FAILED" || state === "DELETED";
   const stalled = status.isError || (client.getQueryState(queryKey)?.dataUpdateCount ?? 0) >= maxChecks;
-  const uploading = status.data?.status === "UPLOADING";
+  const uploading = state === "UPLOADING";
 
   const resume = useMutation({
     networkMode: "always",
     retry: false,
     gcTime: 0,
-    mutationFn: async () => {
+    mutationFn: () => {
       if (!uploading) throw new Error("Check post status again.");
-      if (pending.retry) return createPost(pending.retry);
-      if (!draftId) throw new Error("No recovery copy found.");
-      const draft = await loadDraft(profileId, draftId);
-      if (draft.submission?.postId !== postId) throw new Error("No recovery copy found.");
-      // Use the same one-use reservation. Retrying must never create a new
-      // post, request another upload grant or broaden the original audience.
-      await createPost({
-        ...draft.submission, profileId, caption: draft.caption.trim(), visibility: draft.visibility,
-        publicPreview: draft.publicPreview,
-      });
+      return resumePost(profileId, pending);
     },
-    onError: error => {
-      if (!(error instanceof PublishingDelayedError)) return;
-      const next = { ...pending, retryAt: error.retryAt };
-      storePending(profileId, next);
-      setPending(next);
-    },
+    onSuccess: setPending,
     onSettled: () => status.refetch(),
   });
 
@@ -166,7 +151,7 @@ export function PendingView({
                   <button className={styles.primary} disabled={busy || waiting} onClick={() => resume.mutate()}>
                     {resume.isPending ? "Publishing…" : "Finish publishing"}
                   </button>
-                  {resume.isError && !(resume.error instanceof PublishingDelayedError) && (
+                  {resume.isError && (
                     <p role="alert">
                       {resume.error instanceof TypeError ? "Check your connection and retry." : resume.error.message}
                       {pending.recovery && " If the upload expired, stop tracking and reopen your draft."}
