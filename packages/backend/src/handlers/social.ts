@@ -1,7 +1,6 @@
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
-import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -20,17 +19,8 @@ const comment = z.object({
 const report = z.object({ reason: reportReason });
 const postReportInput = report.extend({ target: z.enum(["post", "preview"]).optional() });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer;
-  try {
-    viewer = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-    if (response) return response;
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const viewer = requireOnboardedUser(event);
 
   const cursor = event.queryStringParameters?.cursor;
   if (cursor !== undefined && !validId.test(cursor)) {
@@ -117,4 +107,4 @@ export async function handler(
     default:
       return json(404, { message: "Unknown route." });
   }
-}
+});

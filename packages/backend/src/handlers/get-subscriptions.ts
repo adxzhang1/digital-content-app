@@ -1,22 +1,12 @@
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
 import { followedCreators, profileIdPattern } from "../lib/follows.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { activeProfiles, toProfileResponse } from "../lib/profiles.js";
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer;
-  try {
-    viewer = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-    if (response) return response;
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const viewer = requireOnboardedUser(event);
 
   const cursor = event.queryStringParameters?.cursor;
   if (cursor !== undefined && !profileIdPattern.test(cursor)) {
@@ -32,4 +22,4 @@ export async function handler(
   }));
 
   return json(200, { profiles, nextCursor });
-}
+});

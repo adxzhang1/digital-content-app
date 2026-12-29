@@ -1,12 +1,5 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { z } from "zod";
-import {
-  authErrorResponse,
-  requireVerifiedCreator
-} from "../lib/auth.js";
+import { requireVerifiedCreator, withAuthErrors } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { queueMedia, queueProblem } from "../lib/media-handoff.js";
@@ -21,22 +14,8 @@ const completeProfilePictureSchema = z.object({
   imageId: z.string().trim().min(1, "Image id is required.")
 });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireVerifiedCreator(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const authenticatedUser = requireVerifiedCreator(event);
 
   let body: unknown;
 
@@ -82,4 +61,4 @@ export async function handler(
   if (result.status !== "queued") return queueProblem(result.status);
 
   return json(202, { profilePicture: { imageId, profileId, status: "PROCESSING", updatedAt } });
-}
+});

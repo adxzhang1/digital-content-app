@@ -1,13 +1,6 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
-import {
-  authErrorResponse,
-  requireOnboardedUser
-} from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -22,22 +15,8 @@ const updateProfileSchema = z.object({
   bio: z.string().trim().max(160)
 });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const authenticatedUser = requireOnboardedUser(event);
 
   let body: unknown;
 
@@ -113,4 +92,4 @@ export async function handler(
       userId: authenticatedUser.userId
     }
   });
-}
+});

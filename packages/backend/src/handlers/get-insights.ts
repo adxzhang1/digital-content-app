@@ -1,6 +1,5 @@
 import { QueryCommand, type QueryCommandOutput } from "@aws-sdk/lib-dynamodb";
-import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { authErrorResponse, requireOnboardedUser } from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { batchRead } from "../lib/batch-read.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
@@ -84,15 +83,8 @@ async function insight(post: Post) {
   };
 }
 
-export async function handler(event: APIGatewayProxyEventV2) {
-  let owner;
-  try {
-    owner = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-    if (response) return response;
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const owner = requireOnboardedUser(event);
 
   if (!await hasActiveOwner(requireEnv("PROFILES_TABLE_NAME"), owner)) {
     return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
@@ -100,4 +92,4 @@ export async function handler(event: APIGatewayProxyEventV2) {
   const asOf = new Date().toISOString();
   const { posts, partial } = await recentPosts(owner.profileId);
   return json(200, { asOf, partial, posts: await Promise.all(posts.map(insight)) });
-}
+});

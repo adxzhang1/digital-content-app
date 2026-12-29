@@ -1,10 +1,6 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { batchRead } from "../lib/batch-read.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
-import { authErrorResponse } from "../lib/auth.js";
+import { withAuthErrors } from "../lib/auth.js";
 import { batchPostAccess, postViewer, visibilityOf } from "../lib/post-access.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
@@ -76,21 +72,8 @@ const toPostSummaryResponse = async (post: RawPost, allowed: boolean) => ({
   likeCount: allowed ? Number(post.likeCount ?? 0) : 0
 });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer;
-  try {
-    viewer = postViewer(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const viewer = postViewer(event);
 
   const username = event.pathParameters?.username?.trim().toLowerCase();
 
@@ -153,7 +136,7 @@ export async function handler(
     posts: await Promise.all(posts.map((post, i) => toPostSummaryResponse(post, allowed[i]))),
     nextCursor: page.LastEvaluatedKey?.GSI1SK
   });
-}
+});
 
 async function loadPosts(profileId: string, ids: string[]) {
   if (!ids.length) return [];

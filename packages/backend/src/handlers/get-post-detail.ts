@@ -1,11 +1,7 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { readViewerPost } from "../lib/post-reactions.js";
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "../lib/dynamodb.js";
-import { authErrorResponse } from "../lib/auth.js";
+import { withAuthErrors } from "../lib/auth.js";
 import { canViewPost, postViewer, visibilityOf } from "../lib/post-access.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
@@ -18,21 +14,8 @@ import { membershipPlan } from "../lib/entitlements.js";
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer;
-  try {
-    viewer = postViewer(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const viewer = postViewer(event);
 
   const username = event.pathParameters?.username?.trim().toLowerCase();
   const postId = event.pathParameters?.postId;
@@ -101,4 +84,4 @@ export async function handler(
   return json(200, {
     post: { ...await toPostResponse(post, getMediaSigningConfig()), liked }
   });
-}
+});

@@ -42,6 +42,21 @@ export const authErrorResponse = (
   });
 };
 
+type HttpHandler = (event: APIGatewayProxyEventV2) => Promise<APIGatewayProxyStructuredResultV2>;
+
+// Each route decides when and how to check access. Only translate AuthError.
+export function withAuthErrors(handle: HttpHandler): HttpHandler {
+  return async event => {
+    try {
+      return await handle(event);
+    } catch (error) {
+      const response = authErrorResponse(error);
+      if (response) return response;
+      throw error;
+    }
+  };
+}
+
 type LambdaAuthorizerContext = {
   authorizer?: {
     lambda?: AuthenticatedUser;

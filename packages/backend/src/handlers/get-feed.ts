@@ -1,5 +1,4 @@
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { authErrorResponse, requireOnboardedUser, type OnboardedUser } from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors, type OnboardedUser } from "../lib/auth.js";
 import { batchRead } from "../lib/batch-read.js";
 import { requireEnv } from "../lib/env.js";
 import { feedIndexKeys } from "../lib/feed-index.js";
@@ -65,21 +64,10 @@ async function hydrate(candidates: Candidate[], viewer?: OnboardedUser) {
   }));
 }
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer: OnboardedUser | undefined;
+export const handler = withAuthErrors(async event => {
   // Only the explicit public route can skip authentication, and it always
   // renders the anonymous view even if the client sends credentials.
-  if (event.routeKey !== "GET /discover") {
-    try {
-      viewer = requireOnboardedUser(event);
-    } catch (error) {
-      const denied = authErrorResponse(error);
-      if (denied) return denied;
-      throw error;
-    }
-  }
+  const viewer = event.routeKey === "GET /discover" ? undefined : requireOnboardedUser(event);
   const query = parseFeedQuery(event.queryStringParameters, Boolean(viewer));
   if (!query) return json(400, { code: "INVALID_QUERY", message: "Invalid feed options." });
   const { candidates, nextCursor, followingPage } = await feedPage(query, viewer?.userId);
@@ -92,4 +80,4 @@ export async function handler(
       "cache-control": viewer ? "private, no-store" : "public, max-age=15"
     }
   };
-}
+});

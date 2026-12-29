@@ -1,14 +1,6 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { imageTypes, maxPhotosPerPost, videoTypes } from "@digital-content/core/media";
 import { z } from "zod";
-import {
-  authErrorResponse,
-  requireVerifiedCreator,
-  userOwnsProfile
-} from "../lib/auth.js";
+import { requireVerifiedCreator, userOwnsProfile, withAuthErrors } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
 import { publishAudiences } from "../lib/post-visibility.js";
 import { publicPreviewSchema, supportsPublicPreview } from "../lib/public-preview.js";
@@ -53,9 +45,7 @@ const finalizePostSchema = z.object({
   message: "Only follower and member posts can have a public preview."
 });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
+export const handler = withAuthErrors(async event => {
   let body: unknown;
 
   try {
@@ -77,19 +67,7 @@ export async function handler(
   }
 
   const { postId, profileId, caption, publicPreview, visibility, media } = parsedBody.data;
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireVerifiedCreator(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+  const authenticatedUser = requireVerifiedCreator(event);
 
   if (!userOwnsProfile(authenticatedUser, profileId)) {
     return json(403, {
@@ -141,4 +119,4 @@ export async function handler(
     status: "PROCESSING", createdAt: result.createdAt ?? createdAt, updatedAt: createdAt
   };
   return json(201, { post: await toPostResponse(post, getMediaSigningConfig()) });
-}
+});

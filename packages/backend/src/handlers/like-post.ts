@@ -1,16 +1,9 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { activeActorCheck, newActivity, removeActivity } from "../lib/activity.js";
 import { canViewPost } from "../lib/post-access.js";
 import { reactionKeys, readViewerPost } from "../lib/post-reactions.js";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import {
-  authErrorResponse,
-  requireOnboardedUser
-} from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
@@ -21,21 +14,8 @@ const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
 const formatCount = (value: number) => new Intl.NumberFormat("en").format(value);
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let viewer;
-  try {
-    viewer = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const viewer = requireOnboardedUser(event);
 
   const username = event.pathParameters?.username?.trim().toLowerCase();
   const postId = event.pathParameters?.postId;
@@ -132,4 +112,4 @@ export async function handler(
   }
   const likeCount = Number(post.likeCount ?? 0);
   return json(200, { postId, liked, likeCount, likes: formatCount(likeCount) });
-}
+});

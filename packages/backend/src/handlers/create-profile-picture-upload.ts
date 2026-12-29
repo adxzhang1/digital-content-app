@@ -1,15 +1,8 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { imageTypes, maxImageBytes } from "@digital-content/core/media";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
-import {
-  authErrorResponse,
-  requireVerifiedCreator
-} from "../lib/auth.js";
+import { requireVerifiedCreator, withAuthErrors } from "../lib/auth.js";
 import { reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -22,22 +15,8 @@ const uploadSchema = z.object({
   sizeBytes: z.number().int().positive().max(maxImageBytes, "Image must be 10 MB or smaller.")
 });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireVerifiedCreator(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const authenticatedUser = requireVerifiedCreator(event);
 
   let body: unknown;
 
@@ -106,4 +85,4 @@ export async function handler(
 
   const upload = await signUpload(originalKey, contentType, sizeBytes);
   return json(200, { profilePicture, upload });
-}
+});

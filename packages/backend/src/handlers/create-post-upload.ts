@@ -1,18 +1,10 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
   imageTypes, isImageType, maxImageBytes, maxPhotosPerPost, maxVideoBytes, videoTypes
 } from "@digital-content/core/media";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
-import {
-  authErrorResponse,
-  requireVerifiedCreator,
-  userOwnsProfile
-} from "../lib/auth.js";
+import { requireVerifiedCreator, userOwnsProfile, withAuthErrors } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { extensionByContentType, signUpload } from "../lib/sign-upload.js";
@@ -52,9 +44,7 @@ const uploadRequestSchema = z
     }
   });
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
+export const handler = withAuthErrors(async event => {
   let body: unknown;
 
   try {
@@ -77,19 +67,7 @@ export async function handler(
   }
 
   const { profileId, media: mediaItems } = parsedBody.data;
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireVerifiedCreator(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+  const authenticatedUser = requireVerifiedCreator(event);
 
   if (!userOwnsProfile(authenticatedUser, profileId)) {
     return json(403, {
@@ -150,4 +128,4 @@ export async function handler(
   })));
 
   return json(200, { postId, media });
-}
+});

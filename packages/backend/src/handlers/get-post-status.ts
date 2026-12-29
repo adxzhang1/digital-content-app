@@ -1,34 +1,13 @@
-import type {
-  APIGatewayProxyEventV2,
-  APIGatewayProxyStructuredResultV2
-} from "aws-lambda";
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
-import {
-  authErrorResponse,
-  requireOnboardedUser
-} from "../lib/auth.js";
+import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 
-export async function handler(
-  event: APIGatewayProxyEventV2
-): Promise<APIGatewayProxyStructuredResultV2> {
-  let authenticatedUser;
-
-  try {
-    authenticatedUser = requireOnboardedUser(event);
-  } catch (error) {
-    const response = authErrorResponse(error);
-
-    if (response) {
-      return response;
-    }
-
-    throw error;
-  }
+export const handler = withAuthErrors(async event => {
+  const authenticatedUser = requireOnboardedUser(event);
 
   const postId = event.pathParameters?.postId;
 
@@ -67,4 +46,4 @@ export async function handler(
       updatedAt: result.Item.updatedAt
     }
   });
-}
+});
