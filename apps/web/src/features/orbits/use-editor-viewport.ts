@@ -25,7 +25,10 @@ export function useEditorViewport(removing: boolean) {
       window.clearTimeout(timer);
       if (!dialog || !viewport || document.hidden) return;
       if (window.innerHeight > window.innerWidth) setNeedsRoom(false);
-      if (viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
+      // Safari can keep the old keyboard height after rotating or reopening.
+      const field = document.activeElement;
+      if (!(field instanceof HTMLInputElement) || !dialog.contains(field) ||
+          viewport.scale > 1.05 || window.innerHeight - viewport.height < 100) {
         reset();
         return;
       }
@@ -36,9 +39,8 @@ export function useEditorViewport(removing: boolean) {
         // Safari can transiently report zero height during a rotation,
         // keyboard animation or app switch. Recheck after it settles.
         timer = window.setTimeout(() => {
-          const field = document.activeElement;
           if (document.hidden || !document.hasFocus() || viewport.height >= minimum ||
-              !(field instanceof HTMLInputElement) || !dialog.contains(field)) return;
+              document.activeElement !== field) return;
           field.blur();
           reset();
           setNeedsRoom(true);
@@ -56,11 +58,20 @@ export function useEditorViewport(removing: boolean) {
     const { signal } = lifetime;
     viewport.addEventListener("resize", fit, { signal });
     viewport.addEventListener("scroll", fit, { signal });
-    dialog.addEventListener("focusin", fit, { signal });
+    dialog.addEventListener("focusin", event => {
+      if (event.target instanceof HTMLInputElement) fit();
+    }, { signal });
+    // Let a tap select a creator or clear search and refocus before moving rows.
+    let blurFrame = 0;
+    dialog.addEventListener("focusout", () => {
+      cancelAnimationFrame(blurFrame);
+      blurFrame = requestAnimationFrame(fit);
+    }, { signal });
     document.addEventListener("visibilitychange", fit, { signal });
     fit();
     return () => {
       lifetime.abort();
+      cancelAnimationFrame(blurFrame);
       window.clearTimeout(timer);
       reset();
     };

@@ -152,9 +152,13 @@ test("creator search clears for the next pick and keeps the editor above a mobil
   await search.evaluate(field => document.addEventListener("pointerup", () => field.blur(), { once: true }));
   await nia.tap();
   await expect(search).toBeFocused();
+  const removeNia = dialog.getByRole("button", { name: "Remove Nia James" });
+  await expect(removeNia).toBeHidden();
   await search.press("Enter");
-  await keyboard(null);
   await expect(search).not.toBeFocused();
+  // Safari can keep the keyboard height after blur, even across dialog opens.
+  await expect(removeNia).toBeInViewport({ ratio: 1 });
+  await keyboard(null);
   await nia.press("Space");
   await expect(nia).toBeFocused();
   await nia.press("Space");
@@ -181,6 +185,10 @@ test("creator search clears for the next pick and keeps the editor above a mobil
   await expect(save).toBeInViewport({ ratio: 1 });
   await save.tap();
   await expect(page.getByRole("link", { name: "Open Sunday stroll" })).toBeVisible();
+  await keyboard(230);
+  await page.getByRole("button", { name: "Edit Sunday stroll" }).tap();
+  await expect(dialog.getByRole("heading", { name: "Edit orbit" })).toBeVisible();
+  await expect(removeNia).toBeInViewport({ ratio: 1 });
 });
 
 test("remixing from Add to orbit keeps the requested creator exactly once", async ({ page, baseURL }) => {
