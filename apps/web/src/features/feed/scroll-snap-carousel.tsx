@@ -4,13 +4,9 @@ import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import type { KeyboardEvent, ReactNode } from "react";
 import styles from "./scroll-snap-carousel.module.css";
 
-export type ScrollSnapCarouselItem = {
-  id: string;
-};
-
-export type ScrollSnapCarouselProps<TItem extends ScrollSnapCarouselItem> = {
+type ScrollSnapCarouselProps<TItem> = {
   items: TItem[];
-  renderItem: (item: TItem, options: { isPriority: boolean }) => ReactNode;
+  renderItem: (item: TItem, isActive: boolean) => ReactNode;
 };
 
 const VIRTUAL_WINDOW_RADIUS = 1;
@@ -18,7 +14,7 @@ const VIRTUAL_WINDOW_RADIUS = 1;
 const clampIndex = (index: number, length: number) =>
   length <= 0 ? 0 : Math.min(length - 1, Math.max(0, index));
 
-export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
+export function ScrollSnapCarousel<TItem extends { id: string }>({
   items,
   renderItem,
 }: ScrollSnapCarouselProps<TItem>) {
@@ -128,7 +124,7 @@ export function ScrollSnapCarousel<TItem extends ScrollSnapCarouselItem>({
           const nearby = Math.abs(index - clampedActiveIndex) <= VIRTUAL_WINDOW_RADIUS;
           return (
             <div className={styles.snapItem} key={item.id} aria-hidden={index !== clampedActiveIndex}>
-              {nearby && renderItem(item, { isPriority: true })}
+              {nearby && renderItem(item, index === clampedActiveIndex)}
             </div>
           );
         })}

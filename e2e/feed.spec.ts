@@ -32,6 +32,8 @@ test.beforeEach(async ({ page }) => {
 
 async function expectPhoto(photos: Locator, number: number) {
   await expect(photos).toHaveAccessibleDescription(`Photo ${number} of 3`);
+  await expect(photos.locator('img[fetchpriority="high"]')).toHaveCount(1);
+  await expect(photos.locator('[aria-hidden="false"] img')).toHaveAttribute("fetchpriority", "high");
   // A stale counter can look right even when WebKit restores a different
   // scroll offset. Verify the actual snap target reaches the visible frame.
   await expect.poll(() => photos.evaluate((node, index) => {

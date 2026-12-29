@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useState } from "react";
 import { ScrollSnapCarousel } from "@/features/feed/scroll-snap-carousel";
 import { imageSources } from "./image-sources";
 import styles from "./post-feed.module.css";
@@ -91,32 +91,6 @@ function PostMediaImage({
   );
 }
 
-const PostMediaImageCarousel = memo(function PostMediaImageCarousel({
-  isImageCover,
-  mediaItems,
-  preload,
-}: {
-  isImageCover: boolean;
-  mediaItems: PostMediaImageItem[];
-  preload: boolean;
-}) {
-  const renderCarouselItem = useCallback(
-    (item: PostMediaImageItem, { isPriority }: { isPriority: boolean }) => (
-      <PostMediaImage
-        isImageCover={isImageCover}
-        preload={preload && isPriority}
-        preview={item.preview}
-        url={item.url}
-      />
-    ),
-    [isImageCover, preload],
-  );
-
-  return (
-    <ScrollSnapCarousel items={mediaItems} renderItem={renderCarouselItem} />
-  );
-});
-
 export const PostMediaImageLayer = memo(function PostMediaImageLayer({
   carousel,
   isImageCover,
@@ -128,23 +102,19 @@ export const PostMediaImageLayer = memo(function PostMediaImageLayer({
   preload: boolean;
   carousel: boolean;
 }) {
-  if (!carousel) {
+  function renderImage(item: PostMediaImageItem, isActive: boolean) {
     return (
       <PostMediaImage
+        key={item.id}
         isImageCover={isImageCover}
-        preload={preload}
-        key={mediaItems[0].id}
-        preview={mediaItems[0].preview}
-        url={mediaItems[0].url}
+        preload={preload && isActive}
+        preview={item.preview}
+        url={item.url}
       />
     );
   }
 
-  return (
-    <PostMediaImageCarousel
-      isImageCover={isImageCover}
-      mediaItems={mediaItems}
-      preload={preload}
-    />
-  );
+  return carousel
+    ? <ScrollSnapCarousel items={mediaItems} renderItem={renderImage} />
+    : renderImage(mediaItems[0], true);
 });

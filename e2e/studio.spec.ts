@@ -33,6 +33,10 @@ async function services(page: Page, baseURL?: string) {
     insights: { asOf: "2026-11-30T18:00:00Z", partial: false, posts: [] } as Insights,
   };
   const postId = "post_test";
+  const media = [
+    { mediaId: "cover", position: 0, type: "IMAGE", url: "/editorial/02.webp" },
+    { mediaId: "detail", position: 1, type: "IMAGE", url: "/editorial/03.webp" },
+  ];
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -65,8 +69,8 @@ async function services(page: Page, baseURL?: string) {
       status: "READY",
       likeCount: 42,
       commentCount: 6,
-      thumbnail: { type: "IMAGE", url: "/editorial/02.webp" },
-      mediaCount: 2,
+      thumbnail: media[0],
+      mediaCount: media.length,
     }] : [];
     switch (url.pathname) {
       case "/me":
@@ -106,7 +110,7 @@ async function services(page: Page, baseURL?: string) {
       case "/profiles/tester/posts/post_test":
         if (request.method() === "GET") {
           if (!posts.length) return send({}, 404);
-          return send({ post: { ...posts[0], media: [posts[0].thumbnail], liked: false } });
+          return send({ post: { ...posts[0], media, liked: false } });
         }
         if (request.method() === "DELETE") {
           state.deleteAttempts++;
@@ -180,6 +184,9 @@ for (const source of ["Studio", "post viewer"]) {
       state.partialDelete = true;
       page.on("dialog", prompt => prompt.accept());
       await login(page, source === "Studio" ? "/me/" : "/profiles/tester/posts/post_test/");
+      if (source === "post viewer") {
+        await expect(page.getByRole("group", { name: "Photo set" })).toHaveAccessibleDescription("Photo 1 of 2");
+      }
       await page.getByRole("button", { name: "Manage post", exact: true }).click();
       if (source === "Studio") {
         const dialog = page.getByRole("dialog");
