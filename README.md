@@ -46,6 +46,17 @@ The [opt-in dev acceptance check](packages/backend/ACCEPTANCE.md) exercises AWS 
 
 ## Architecture and operations
 
+### Where code belongs
+
+- [Web](apps/web/src) owns screens and browser state. Next routes in `app` compose `features`. Each feature keeps its API calls and response handling next to the UI that uses them. Shared controls live in `ui`. Browser utilities in `lib` handle JSON requests, direct uploads and session storage.
+- [Core](packages/core) contains dependency-free rules and types used by more than one workspace. Import a specific module such as `@digital-content/core/posts`. Keep UI labels, credentials, storage and SDKs in the workspace that uses them.
+- [Backend](packages/backend/src) owns validation, authorization, persistence and media processing. Lambda entry points in `handlers` and operator tools in `ops` call `lib`. A route checks access before reading private data or signing media.
+- [Infrastructure](infra/lib) defines AWS resources and permissions. CDK bundles the handler entry files. The [local preview](scripts/serve-export.mjs) and iOS fixtures run the same CloudFront routing function as the deployed site.
+
+Keep a rule local until another component needs the same behavior. Run `npm run test:boundaries` to check import direction. It also runs as part of `npm test`.
+
+### Operations guides
+
 | Area | Implementation |
 | --- | --- |
 | [Web](apps/web/README.md) | Next.js static export in a private S3 bucket behind CloudFront. Firebase sessions and TanStack Query in the browser. |
