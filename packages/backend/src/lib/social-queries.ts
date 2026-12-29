@@ -4,7 +4,9 @@ import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { getMediaSigningConfig } from "./media-config.js";
-import { batchPostAccess, visibilityOf } from "./post-access.js";
+import { batchPostAccess } from "./post-access.js";
+import { postCover } from "./post-cover.js";
+import { visibilityOf } from "./post-visibility.js";
 import { getSignedProcessedMediaUrl } from "./posts.js";
 import { activeProfiles } from "./profiles.js";
 
@@ -65,13 +67,6 @@ export async function listComments(
   };
 }
 
-type Cover = {
-  previewImage?: { key: string };
-  gridPreview?: { key: string };
-  thumbnailKey?: string;
-  processedKey?: string;
-};
-
 // A bookmark is only a pointer. Always re-check both status and entitlement
 // before resolving it, including after deletion or membership expiry.
 export async function listSaved(viewer: OnboardedUser, cursor?: string) {
@@ -86,9 +81,7 @@ export async function listSaved(viewer: OnboardedUser, cursor?: string) {
     if (!post || typeof post.profileId !== "string") return { postId };
     const profile = profiles.get(post.profileId);
     if (!profile) return { postId };
-    const cover = (post.media as Cover[] | undefined)?.[0];
-    const key = cover?.previewImage?.key ?? cover?.gridPreview?.key ??
-      cover?.thumbnailKey ?? cover?.processedKey;
+    const key = postCover(post.media)?.key;
     return {
       postId,
       caption: post.caption,

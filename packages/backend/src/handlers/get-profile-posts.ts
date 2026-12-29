@@ -1,10 +1,11 @@
 import { batchRead } from "../lib/batch-read.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { withAuthErrors } from "../lib/auth.js";
-import { batchPostAccess, postViewer, visibilityOf } from "../lib/post-access.js";
+import { batchPostAccess, postViewer } from "../lib/post-access.js";
+import { postCover } from "../lib/post-cover.js";
+import { visibilityOf } from "../lib/post-visibility.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
-import type { PreviewImage } from "../lib/preview-image.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
@@ -18,43 +19,13 @@ const mediaSigningConfig = getMediaSigningConfig();
 
 type RawPost = Record<string, unknown>;
 
-type RawMedia = {
-  previewImage?: PreviewImage;
-  gridPreview?: PreviewImage; // Earlier uploads
-  mediaId?: unknown;
-  position?: unknown;
-  type?: unknown;
-  processedKey?: unknown;
-  thumbnailKey?: unknown;
-  width?: unknown;
-  height?: unknown;
-};
-
-const toThumbnailResponse = async (media: unknown) => {
-  if (!Array.isArray(media) || media.length === 0) {
-    return null;
-  }
-
-  const thumbnail = [...(media as RawMedia[])].sort(
-    (left, right) => Number(left.position ?? 0) - Number(right.position ?? 0)
-  )[0];
-
-  const preview = thumbnail?.previewImage ?? thumbnail?.gridPreview;
-  const thumbnailKey = preview?.key ?? thumbnail?.thumbnailKey ?? thumbnail?.processedKey;
-
-  if (!thumbnailKey) {
-    return null;
-  }
-
-  return {
-    mediaId: String(thumbnail.mediaId),
-    position: Number(thumbnail.position ?? 0),
-    type: String(thumbnail.type ?? "IMAGE"),
-    url: await getSignedProcessedMediaUrl(mediaSigningConfig, thumbnailKey),
-    width: Number(preview?.width ?? thumbnail.width ?? 0),
-    height: Number(preview?.height ?? thumbnail.height ?? 0)
-  };
-};
+async function toThumbnailResponse(media: unknown) {
+  const cover = postCover(media);
+  if (!cover?.key) return null;
+  const { mediaId, position, type, width, height, key } = cover;
+  const url = await getSignedProcessedMediaUrl(mediaSigningConfig, key);
+  return { mediaId, position, type, url, width, height };
+}
 
 const toPostSummaryResponse = async (post: RawPost, allowed: boolean) => ({
   visibility: visibilityOf(post),

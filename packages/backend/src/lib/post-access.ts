@@ -5,8 +5,6 @@ import { billingMode, isMember, membershipKey } from "./entitlements.js";
 import { requireEnv } from "./env.js";
 import { visibilityOf } from "./post-visibility.js";
 
-export { visibilityOf };
-
 type RawPost = Record<string, unknown>;
 type Viewer = OnboardedUser | undefined;
 

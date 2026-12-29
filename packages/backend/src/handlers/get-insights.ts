@@ -5,6 +5,7 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
+import { postCover } from "../lib/post-cover.js";
 import { visibilityOf } from "../lib/post-visibility.js";
 import { publicPreviewOf } from "../lib/public-preview.js";
 import { getSignedProcessedMediaUrl } from "../lib/posts.js";
@@ -56,30 +57,18 @@ async function recentPosts(profileId: string) {
   return { posts, partial: Boolean(cursor) };
 }
 
-type Cover = {
-  position?: number;
-  type?: string;
-  previewImage?: { key?: string };
-  gridPreview?: { key?: string };
-  thumbnailKey?: string;
-  processedKey?: string;
-};
-
 async function insight(post: Post) {
-  const media = Array.isArray(post.media) ? post.media as Cover[] : [];
-  const cover = media.find(item => item.position === 0) ?? media[0];
-  const key = cover?.previewImage?.key ?? cover?.gridPreview?.key ??
-    cover?.thumbnailKey ?? cover?.processedKey;
+  const cover = postCover(post.media);
   return {
     postId: post.postId,
     createdAt: post.createdAt,
     visibility: visibilityOf(post),
     caption: String(post.caption ?? ""),
     publicPreview: publicPreviewOf(post),
-    mediaType: cover?.type === "VIDEO" ? "VIDEO" : "IMAGE",
+    mediaType: cover?.type ?? "IMAGE",
     likeCount: Number(post.likeCount ?? 0),
     commentCount: Number(post.commentCount ?? 0),
-    thumbnailUrl: key ? await getSignedProcessedMediaUrl(getMediaSigningConfig(), key) : undefined
+    thumbnailUrl: cover?.key ? await getSignedProcessedMediaUrl(getMediaSigningConfig(), cover.key) : undefined
   };
 }
 

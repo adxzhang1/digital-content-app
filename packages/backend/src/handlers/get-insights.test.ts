@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { BatchGetCommand, GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
@@ -49,13 +49,17 @@ test("insights require an onboarded viewer and derive the creator from the autho
   assert.deepEqual(page.posts, []);
 });
 
-test("insights recheck base rows, preserve published order and expose only owner metrics and signed covers", async t => {
-  const entries = Array.from({ length: 6 }, (_, i) => post(i));
-  const [video, removed, other, stale, photo] = entries;
+function mockMediaSigning(t: TestContext) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   t.mock.method(SSMClient.prototype, "send", async () => ({
     Parameter: { Value: privateKey.export({ type: "pkcs8", format: "pem" }) }
   }));
+}
+
+test("insights recheck base rows, preserve published order and expose only owner metrics and signed covers", async t => {
+  const entries = Array.from({ length: 6 }, (_, i) => post(i));
+  const [video, removed, other, stale, photo] = entries;
+  mockMediaSigning(t);
   t.mock.method(documentClient, "send", async (command: unknown) => {
     if (command instanceof GetCommand) return { Item: { userId: "viewer", profileId: "creator" } };
     if (command instanceof QueryCommand) return { Items: entries };
@@ -90,6 +94,48 @@ test("insights recheck base rows, preserve published order and expose only owner
   assert.equal(second.likeCount, 0);
   assert.equal(new URL(second.thumbnailUrl).pathname, "/cover.webp");
   assert.doesNotMatch(result.body!, /original.mov|hidden/);
+});
+
+test("Studio, Saved and profiles agree on the ordered cover and its fallback dimensions", async t => {
+  const { handler: profilePosts } = await import("./get-profile-posts.js");
+  const { handler: social } = await import("./social.js");
+  const owner = { PK: "PROFILE#creator", SK: "METADATA", profileId: "creator", userId: "viewer", username: "artist" };
+  const photo = { mediaId: "cover", type: "IMAGE", processedKey: "photo.jpg", width: 1024, height: 768 };
+  const gridPreview = { key: "grid.webp", width: 240, height: 180 };
+  const previewImage = { key: "preview.webp", width: 600, height: 450 };
+  const entries = [
+    { ...post(0), media: [
+      { ...photo, position: 1, processedKey: "second.jpg" },
+      { ...photo, position: 0, previewImage, gridPreview }
+    ] },
+    { ...post(1), media: [{ ...photo, gridPreview, previewImage: { width: 1 } }] },
+    { ...post(2), media: [{ mediaId: "clip", type: "VIDEO", thumbnailKey: "poster.jpg", width: 720, height: 480 }] },
+    { ...post(3), media: [photo] }
+  ];
+  mockMediaSigning(t);
+  t.mock.method(documentClient, "send", async (command: unknown) => {
+    if (command instanceof GetCommand) return { Item: owner };
+    if (command instanceof QueryCommand) return { Items: entries };
+    assert.ok(command instanceof BatchGetCommand);
+    return { Responses: command.input.RequestItems?.profiles ? { profiles: [owner] } : { posts: entries } };
+  });
+
+  const event = { ...request("creator"), pathParameters: { username: "artist" } };
+  const studio = JSON.parse((await handler(event)).body!).posts;
+  const saved = JSON.parse((await social({ ...event, routeKey: "GET /me/saved" })).body!).saved;
+  const grid = JSON.parse((await profilePosts(event)).body!).posts;
+  const expected = [previewImage, gridPreview, { key: "poster.jpg", width: 720, height: 480 },
+    { key: "photo.jpg", width: 1024, height: 768 }];
+  for (const [index, { key, width, height }] of expected.entries()) {
+    const thumbnail = grid[index].thumbnail;
+    for (const url of [studio[index].thumbnailUrl, saved[index].thumbnail, thumbnail.url]) {
+      assert.equal(new URL(url).pathname, "/" + key);
+      assert.ok(new URL(url).searchParams.has("Signature"));
+    }
+    assert.deepEqual([thumbnail.width, thumbnail.height], [width, height]);
+    assert.equal("key" in thumbnail, false);
+    assert.equal(studio[index].mediaType, thumbnail.type);
+  }
 });
 
 for (const [firstPage, secondPage, more, expected, partial] of [
