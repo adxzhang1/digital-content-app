@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, UploadCloud, X } from "lucide-react";
 import { useCallback, useRef } from "react";
-import { acceptedTypes, maxVideoSeconds, mediaError, moveMedia } from "@/features/create-post/media";
+import { maxPhotosPerPost, maxVideoSeconds } from "@digital-content/core/media";
+import { acceptedTypes, mediaError, moveMedia, photoLimit, videoLimit } from "@/features/create-post/media";
 import styles from "./create-post.module.css";
 
 type Props = {
@@ -78,7 +79,7 @@ export function MediaPicker({ files, onFiles, onError, onVideoTooLong, disabled 
         add(Array.from(event.dataTransfer.files));
       }}
     >
-      {!video && files.length < 10 && (
+      {!video && files.length < maxPhotosPerPost && (
         <label className={styles.picker}>
           <input
             type="file"
@@ -92,7 +93,11 @@ export function MediaPicker({ files, onFiles, onError, onVideoTooLong, disabled 
             }}
           />
           <strong><UploadCloud size={20} aria-hidden />{files.length ? "Add photos" : "Choose photos or a video"}</strong>
-          <span id="media-limits">{files.length ? files.length + " of 10 photos" : "Up to 10 photos (10 MB each) or one 3 min video (50 MB)"}</span>
+          <span id="media-limits">
+            {files.length
+              ? `${files.length} of ${maxPhotosPerPost} photos`
+              : `Up to ${maxPhotosPerPost} photos (${photoLimit} each) or one ${maxVideoSeconds / 60} min video (${videoLimit})`}
+          </span>
           {!files.length && <>
             <span id="media-formats">JPEG, PNG, WebP · MP4, MOV, WebM</span>
             <span id="media-location">Original files can include location data. Turn off Location in sharing options to omit it.</span>

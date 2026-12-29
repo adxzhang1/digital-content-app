@@ -1,3 +1,4 @@
+import type { MediaContentType } from "@digital-content/core/media";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
@@ -11,13 +12,7 @@ export type UploadMedia = {
   mediaId: string;
   position: number;
   type: "IMAGE" | "VIDEO";
-  contentType:
-    | "image/jpeg"
-    | "image/png"
-    | "image/webp"
-    | "video/mp4"
-    | "video/quicktime"
-    | "video/webm";
+  contentType: MediaContentType;
   originalKey: string;
   upload: PresignedUpload;
 };

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mediaError, moveMedia, uploadInBatches } from "../src/features/create-post/media.ts";
+import { acceptedTypes, mediaError, moveMedia, uploadInBatches } from "../src/features/create-post/media.ts";
 
 import { canPublish, previewFor, visiblePosts } from "../src/features/create-post/studio.ts";
 
@@ -9,6 +9,7 @@ test("publish validates the combined selection, including additional files", () 
   const video = { type: "video/mp4", size: 50 * 1024 * 1024 };
   assert.equal(mediaError([video]), "");
   assert.equal(mediaError(Array(10).fill(image)), "");
+  assert.match(mediaError([image, { ...image, size: 10 * 1024 ** 2 + 1 }]), /10 MB/);
   for (const files of [
     [],
     [video, image],
@@ -28,10 +29,16 @@ test("moving the cover preserves file identity and upload order", () => {
   assert.equal(moveMedia(original, 0, -1), original);
 });
 
-test("validate photo sizes at the server boundary", () => {
-  const photo = { type: "image/webp", size: 10 * 1024 * 1024 };
-  assert.equal(mediaError([photo]), "");
-  assert.match(mediaError([photo, { ...photo, size: photo.size + 1 }]), /10 MB/);
+test("every picker format accepts the current size limit and rejects one byte more", () => {
+  assert.deepEqual(acceptedTypes, [
+    "image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "video/webm",
+  ]);
+  for (const type of acceptedTypes) {
+    const photo = type.startsWith("image/");
+    const size = (photo ? 10 : 50) * 1024 ** 2;
+    assert.equal(mediaError([{ type, size }]), "");
+    assert.match(mediaError([{ type, size: size + 1 }]), photo ? /10 MB/ : /50 MB/);
+  }
 });
 
 test("limit concurrent uploads and preserve file-to-reservation pairing", async () => {

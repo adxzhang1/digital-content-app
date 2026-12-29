@@ -1,14 +1,8 @@
-export const acceptedTypes = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "video/mp4",
-  "video/quicktime",
-  "video/webm",
-];
+import { imageTypes, maxImageBytes, maxPhotosPerPost, maxVideoBytes, videoTypes } from "@digital-content/core/media";
 
-export const maxPhotoBytes = 10 * 1024 * 1024;
-export const maxVideoSeconds = 180;
+export const acceptedTypes: readonly string[] = [...imageTypes, ...videoTypes];
+export const photoLimit = `${maxImageBytes / 1024 ** 2} MB`;
+export const videoLimit = `${maxVideoBytes / 1024 ** 2} MB`;
 
 export function mediaError(files: File[]) {
   if (!files.length) return "Add a photo or video first.";
@@ -16,14 +10,14 @@ export function mediaError(files: File[]) {
     return "Choose JPEG, PNG, WebP, MP4, MOV or WebM files.";
   if (files.some((file) => !file.size))
     return "Empty files can’t be published.";
-  if (files.some((file) => file.type.startsWith("image/") && file.size > maxPhotoBytes))
-    return "Choose photos up to 10 MB each.";
+  if (files.some((file) => file.type.startsWith("image/") && file.size > maxImageBytes))
+    return `Choose photos up to ${photoLimit} each.`;
   if (files.some((file) => file.type.startsWith("video/"))) {
     if (files.length !== 1)
       return "A video must be the only item. Remove the other media first.";
-    if (files[0].size > 50 * 1024 * 1024) return "Choose a video up to 50 MB.";
+    if (files[0].size > maxVideoBytes) return `Choose a video up to ${videoLimit}.`;
   }
-  if (files.length > 10) return "A post can contain up to 10 photos.";
+  if (files.length > maxPhotosPerPost) return `A post can contain up to ${maxPhotosPerPost} photos.`;
   return "";
 }
 

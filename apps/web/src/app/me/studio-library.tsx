@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { CircleCheck, Film, Heart, Images, MessageCircle, Pencil, Search, UploadCloud } from "lucide-react";
+import { maxPhotosPerPost } from "@digital-content/core/media";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
@@ -65,7 +66,7 @@ function PostList({ username, onCreate, onNotice }: Props & { onNotice: (message
       <div className={styles.empty}>
         <UploadCloud size={36} />
         <h2>Share your first post</h2>
-        <p>Choose up to 10 photos or one short video. You decide who can see each post.</p>
+        <p>Choose up to {maxPhotosPerPost} photos or one short video. You decide who can see each post.</p>
         <button className={styles.button} onClick={onCreate}>Create post</button>
       </div>
     );
