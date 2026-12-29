@@ -2,51 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  createPost, getPostStatus, insightsKey, MissingPostError, PublishingDelayedError, type Publication,
+  createPost, getPostStatus, insightsKey, MissingPostError, PublishingDelayedError,
 } from "@/features/create-post/create-post-api";
 import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
+import { storePending, type PendingPost } from "@/features/create-post/recovery";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
 import { Modal } from "@/ui/modal";
 import styles from "./create-post.module.css";
-
-export type PendingPost = {
-  postId: string;
-  draftId?: string;
-  recovery?: boolean;
-  retry?: Publication;
-  retryAt?: number;
-};
-
-export function readPending(profileId: string): PendingPost | null {
-  try {
-    const value = sessionStorage.getItem("pending-post:" + profileId);
-    if (!value) return null;
-    if (/^post_[a-zA-Z0-9_-]+$/.test(value)) return { postId: value };
-    const pending = JSON.parse(value);
-    if (typeof pending?.postId === "string" && /^post_[a-zA-Z0-9_-]+$/.test(pending.postId)) {
-      const { postId, draftId, recovery, retryAt } = pending;
-      return { postId, draftId, recovery, retryAt: Number.isFinite(retryAt) ? retryAt : undefined };
-    }
-  } catch {
-    // Storage can be disabled.
-  }
-  return null;
-}
-
-export function storePending(profileId: string, pending: PendingPost | null) {
-  try {
-    const key = "pending-post:" + profileId;
-    // The opt-out path is memory-only. Never serialize a caption, preview,
-    // or upload metadata into session storage, even on a shared device.
-    if (pending?.recovery) {
-      const { postId, draftId, retryAt } = pending;
-      sessionStorage.setItem(key, JSON.stringify({ postId, draftId, recovery: true, retryAt }));
-    } else sessionStorage.removeItem(key);
-  } catch {
-    // Tracking still works until the tab is reloaded.
-  }
-}
 
 type Props = {
   profileId: string;

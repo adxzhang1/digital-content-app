@@ -7,6 +7,7 @@ import {
   createPost, createPostUpload, PostRejectedError, PublishingDelayedError, submissionFor, uploadFile,
 } from "@/features/create-post/create-post-api";
 import { draftsKey, saveDraft, setSubmission, type Draft } from "@/features/create-post/drafts";
+import { storePending, type PendingPost } from "@/features/create-post/recovery";
 import { mediaError, uploadInBatches } from "@/features/create-post/media";
 import {
   allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
@@ -16,11 +17,9 @@ import { MediaPicker, ReviewMedia } from "./media-picker";
 import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
-import { PendingView, storePending, type PendingPost } from "./pending-post";
+import { PendingView } from "./pending-post";
 import { useUnsavedEditor } from "./use-unsaved-editor";
 import styles from "./create-post.module.css";
-
-export { readPending } from "./pending-post";
 
 type Props = {
   profileId: string;
