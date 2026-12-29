@@ -38,26 +38,15 @@
   color: var(--accent);
 }
 .avatar {
-  display: grid;
-  place-items: center;
   background: #e4dcff;
   color: var(--accent);
-  border-radius: 50%;
   font-family: var(--font-display);
   font-size: 1.4rem;
   font-weight: 550;
-  height: 48px;
-  width: 48px;
-  overflow: hidden;
 }
 .row:nth-child(even) .avatar {
   background: #ffddc7;
   color: #9e401d;
-}
-.avatar img {
-  height: 100%;
-  object-fit: cover;
-  width: 100%;
 }
 .details {
   display: grid;

@@ -3,10 +3,10 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
 import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
+import { Avatar } from "@/features/profile/avatar";
 import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
 import { postDetailQueryKey } from "@/features/profile/post-cache";
 import { useListingPosts, withFeedDetail } from "./use-listing-posts";
-import { Avatar } from "./creator";
 import type { FeedPost } from "./catalog";
 import styles from "./contents.module.css";
 
@@ -56,7 +56,7 @@ export function Contents({ posts, index, step, close }: {
               onClick={() => { close(); step(number - index); }}
             >
               <b>{folio(number + 1)}</b>
-              <Avatar creator={post.profile} size={37} />
+              <Avatar profile={post.profile} size={37} />
               <span>
                 <strong>{post.profile.displayName}</strong>
                 <small>{post.locked ? [restricted, title].filter(Boolean).join(" · ") : title || "@" + post.profile.username}</small>

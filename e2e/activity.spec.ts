@@ -140,6 +140,30 @@ test("activity groups by local day and links actors and posts to the right profi
   await expect(page.getByRole("button", { name: "Load older activity" })).toHaveCount(0);
 });
 
+test("a renewed avatar replaces the initial after the old image fails", async ({ page, baseURL }) => {
+  const api = await mockServices(page, baseURL);
+  const event = activity(1, "FOLLOW");
+  event.actor.image = { url: "/editorial/avatar-2.webp?expired" };
+  api.events = [event];
+  await page.route("**/avatar-2.webp?expired", route => route.fulfill({ status: 403 }));
+  await login(page, "/activity/");
+  const link = page.getByRole("link", { name: /^Mia Reyes started following/ });
+  const avatar = link.locator(':scope > span[aria-hidden="true"]');
+  await expect(avatar).toHaveText("M");
+  await expect(avatar).toHaveCSS("width", "44px");
+
+  event.actor.image.url = "/editorial/avatar-2.webp?renewed";
+  await page.getByRole("button", { name: "Refresh activity" }).click();
+  const image = avatar.locator("img");
+  await expect(image).toHaveAttribute("src", event.actor.image.url);
+  await expect(image).toHaveAttribute("alt", "");
+  await expect.poll(() => image.evaluate(img => img instanceof HTMLImageElement && img.naturalWidth > 0)).toBe(true);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(avatar).toHaveCSS("width", "38px");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(avatar).toHaveCSS("width", "50px");
+});
+
 test("mark all read uses the latest visible watermark and refresh requests only one page", async ({ page, baseURL }) => {
   const api = await mockServices(page, baseURL);
   await login(page, "/activity/");

@@ -6,18 +6,17 @@ import {
   ArrowRight, ArrowUpRight, CheckCheck, ChevronRight, Heart, LoaderCircle, MessageCircle,
   Plus, RefreshCw, UserRoundPlus,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CopyLink } from "@/ui/copy-link";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";
-import { avatarInitial } from "@/features/profile/avatar-initial";
+import { Avatar } from "@/features/profile/avatar";
 import community from "@/features/community/page.module.css";
 import { signOutCurrentUser } from "@/lib/auth-client";
 import { firebaseAuth } from "@/lib/firebase";
-import type { ActivityEvent, SocialEvent } from "./activity-api";
+import type { ActivityEvent } from "./activity-api";
 import { Letter } from "./letter";
 import { ModerationNotice } from "./moderation-notice";
 import { useActivity } from "./use-activity";
@@ -61,22 +60,6 @@ function groupByDay(events: ActivityEvent[]) {
   return days;
 }
 
-function Portrait({ event }: { event: SocialEvent }) {
-  const [failed, setFailed] = useState(false);
-  const { actor, kind } = event;
-  const Icon = eventTypes[kind].icon;
-  return (
-    <span className={styles.portrait} aria-hidden>
-      {actor.image?.url && !failed
-        ? <Image src={actor.image.url} alt="" width={50} height={50} unoptimized onError={() => setFailed(true)} />
-        : avatarInitial(actor.displayName, actor.username)}
-      <span className={styles.badge} data-kind={kind}>
-        <Icon size={13} strokeWidth={2.5} fill={kind === "LIKE" ? "currentColor" : "none"} />
-      </span>
-    </span>
-  );
-}
-
 function ActivityRow({ event, owner }: { event: ActivityEvent; owner: string }) {
   if (event.kind === "MODERATION") {
     return (
@@ -86,12 +69,17 @@ function ActivityRow({ event, owner }: { event: ActivityEvent; owner: string }) 
     );
   }
   const { actor, createdAt, kind, postId, read } = event;
+  const Icon = eventTypes[kind].icon;
   const timestamp = new Date(createdAt);
   const post = kind !== "FOLLOW" && postId;
   return (
     <li className={styles.row}>
       <a className={styles.person} href={`/profiles/${encodeURIComponent(actor.username)}/`}>
-        <Portrait key={actor.image?.url} event={event} />
+        <Avatar profile={actor} size={50} className={styles.portrait}>
+          <span className={styles.badge} data-kind={kind}>
+            <Icon size={13} strokeWidth={2.5} fill={kind === "LIKE" ? "currentColor" : "none"} />
+          </span>
+        </Avatar>
         <span className={styles.details}>
           <span><strong>{actor.displayName || actor.username}</strong> {eventTypes[kind].description}</span>
           <span className={styles.byline}>

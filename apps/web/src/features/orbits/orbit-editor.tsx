@@ -8,7 +8,7 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "@/features/subscriptions/subscription-api";
 import { uniqueCreators, type Creator } from "@/features/discover/catalog";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
-import { Avatar } from "@/features/discover/creator";
+import { Avatar } from "@/features/profile/avatar";
 import { themes, type Change, type Orbit } from "./orbit-api";
 import { useEditorViewport } from "./use-editor-viewport";
 import styles from "./orbits.module.css";
@@ -117,7 +117,7 @@ export function OrbitEditor({ initial, creators, target, userId, busy, close, er
               {chosen.map(({ id, creator }) => (
                 <button key={id} type="button" onClick={() => toggle(id)}
                   aria-label={"Remove " + (creator?.displayName ?? "unavailable creator")}>
-                  {creator ? <Avatar creator={creator} size={35} /> : "?"}<X size={13} />
+                  {creator ? <Avatar profile={creator} size={35} /> : "?"}<X size={13} />
                 </button>
               ))}
             </div>
@@ -149,7 +149,7 @@ export function OrbitEditor({ initial, creators, target, userId, busy, close, er
                       if (keepTyping.current && event.detail > 0) search.current?.focus({ preventScroll: true });
                     }}
                   >
-                    <Avatar creator={p} size={37} />
+                    <Avatar profile={p} size={37} />
                     <span>{p.displayName}<small>@{p.username}{p.topic && " · Original"}</small></span>
                     {active ? <Check size={20} /> : <Plus size={18} />}
                   </button>

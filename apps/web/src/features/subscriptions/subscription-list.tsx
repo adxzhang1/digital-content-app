@@ -3,33 +3,13 @@
 import { useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search, X } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useAuth } from "@/features/auth/auth-provider";
-import { avatarInitial } from "@/features/profile/avatar-initial";
-import type { Profile } from "@/features/profile/profile-data";
+import { Avatar } from "@/features/profile/avatar";
 import { ProfileSubscriptionButton } from "./profile-subscription-button";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "./subscription-api";
 import styles from "./subscription-list.module.css";
-
-function Avatar({ profile }: { profile: Profile }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <span className={styles.avatar} aria-hidden>
-      {profile.image?.url && !failed ? (
-        <Image
-          alt=""
-          src={profile.image.url}
-          width={48}
-          height={48}
-          unoptimized
-          onError={() => setFailed(true)}
-        />
-      ) : avatarInitial(profile.displayName, profile.username)}
-    </span>
-  );
-}
 
 export function SubscriptionList() {
   const [filter, setFilter] = useState("");
@@ -148,7 +128,7 @@ export function SubscriptionList() {
             className={styles.profile}
             href={`/profiles/${encodeURIComponent(profile.username)}/`}
           >
-            <Avatar key={profile.image?.url} profile={profile} />
+            <Avatar profile={profile} size={48} className={styles.avatar} />
             <div className={styles.details}>
               <strong>{profile.displayName}</strong>
               <span>@{profile.username}</span>

@@ -117,24 +117,12 @@
 
 .portrait {
   position: relative;
-  width: 50px;
-  height: 50px;
-  flex-shrink: 0;
-  border-radius: 50%;
+  overflow: visible;
   background: #e4dcff;
   color: var(--accent);
-  display: grid;
-  place-items: center;
   font-family: var(--font-display);
   font-size: 1.4rem;
   font-weight: 550;
-}
-
-.portrait img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: inherit;
 }
 
 .badge {

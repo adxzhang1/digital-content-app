@@ -10,7 +10,7 @@ import { signInLink } from "@/features/auth/flow";
 import { Modal } from "@/ui/modal";
 import { getProfile, profileQueryKey } from "@/features/profile/profile-api";
 import { collections, uniqueCreators, type Creator } from "@/features/discover/catalog";
-import { Avatar } from "@/features/discover/creator";
+import { Avatar } from "@/features/profile/avatar";
 import { editOrbit, fetchShelf, openOrbit, starters, themes, type Change, type Orbit } from "./orbit-api";
 import { useOrbits } from "./use-orbits";
 import { OrbitEditor } from "./orbit-editor";
@@ -21,7 +21,7 @@ function Rings({ creators }: { creators: Creator[] }) {
     <div className={styles.rings} aria-hidden>
       <i /><i /><i />
       {creators.slice(0, 3).map((creator, index) => (
-        <div key={creator.profileId}><Avatar creator={creator} size={[83, 55, 42][index]} /></div>
+        <div key={creator.profileId}><Avatar profile={creator} size={[83, 55, 42][index]} /></div>
       ))}
     </div>
   );
@@ -135,7 +135,7 @@ function Workspace({ queryKey, profiles, orbits, userId, uid, target, reload, un
         {children}
         {unavailable && <p role="alert">Couldn’t load your orbits. <button onClick={reload}>Retry</button></p>}
         {target && <div className={styles.target}>
-          <Avatar creator={target} size={34} />
+          <Avatar profile={target} size={34} />
           <span>Choose an orbit for <b>@{target.username}</b></span>
           <Link href="/orbits/" aria-label="Cancel adding creator"><X size={19} /></Link>
         </div>}

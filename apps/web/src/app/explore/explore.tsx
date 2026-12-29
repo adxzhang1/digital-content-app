@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Orbit, Play, Search, X } from "lucide-react";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
-import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
+import { CreatorRow, Follow } from "@/features/discover/creator";
+import { Avatar } from "@/features/profile/avatar";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";
 import { useListingPosts } from "@/features/discover/use-listing-posts";
@@ -51,7 +52,7 @@ function Tile({ post, eager, byline }: { post: FeedPost; eager: boolean; byline:
       <Artwork post={post} eager={eager} />
       {byline && (
         <span className={styles.byline}>
-          <Avatar creator={post.profile} size={23} />
+          <Avatar profile={post.profile} size={23} />
           <span>{displayName}</span>
           {topic && <small>{topic}</small>}
           <ArrowUpRight size={17} aria-hidden />
@@ -76,7 +77,7 @@ function Original({ creator }: { creator: Creator }) {
     <main className={styles.page}>
       <Link className={styles.back} href="/explore/"><ArrowLeft size={18} /> Explore</Link>
       <div className={styles.profile}>
-        <Avatar creator={creator} size={92} />
+        <Avatar profile={creator} size={92} />
         <div className={styles.identity}>
           <h1>{creator.displayName}</h1>
           <p>@{creator.username} · {creator.topic}</p>

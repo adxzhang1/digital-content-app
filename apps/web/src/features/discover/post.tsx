@@ -7,6 +7,7 @@ import { Aperture, BookOpen, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, U
 import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { accessPrompt } from "@/features/profile/access-prompt";
+import { Avatar } from "@/features/profile/avatar";
 import { activePostRefreshOptions, mediaExpiresAt, refreshDelay } from "@/features/profile/media-refresh";
 import { useMediaExpiry } from "@/features/profile/use-media-expiry";
 import { detailOptions } from "@/features/profile/profile-post-api";
@@ -20,7 +21,7 @@ import { ProfileSubscriptionButton } from "@/features/subscriptions/profile-subs
 import { UpNext } from "./up-next";
 import { OriginalClip } from "./original-clip";
 import { creatorUrl, type FeedPost } from "./catalog";
-import { Avatar, Follow } from "./creator";
+import { Follow } from "./creator";
 import { previewOnly, withFeedDetail } from "./use-listing-posts";
 import styles from "./home.module.css";
 
@@ -162,7 +163,7 @@ function Caption({ post, active, expired }: { post: FeedPost; active: boolean; e
     <div className={styles.caption}>
       <div className={styles.author}>
         <a href={creatorUrl(profile)}>
-          <Avatar creator={profile} size={43} />
+          <Avatar profile={profile} size={43} />
           <div>
             <strong>{profile.displayName}</strong>
             <span>@{profile.username}</span>

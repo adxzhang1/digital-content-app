@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { AppAccount } from "@/features/auth/account-api";
 import { collections, creatorUrl, type Creator } from "@/features/discover/catalog";
-import { Avatar } from "@/features/discover/creator";
+import { Avatar } from "@/features/profile/avatar";
 import { useEditorial } from "@/features/social/editorial";
 import { SubscriptionList } from "./subscription-list";
 import styles from "./subscription-list.module.css";
@@ -40,7 +40,7 @@ export function FollowLists({ account }: { account: AppAccount | null }) {
       {followed.map(creator => (
         <div className={styles.row} key={creator.profileId}>
           <Link className={styles.profile} href={creatorUrl(creator)} prefetch={false}>
-            <Avatar creator={creator} />
+            <Avatar profile={creator} />
             <div className={styles.details}>
               <strong>{creator.displayName}</strong>
               <span>@{creator.username}</span>
