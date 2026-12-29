@@ -1,6 +1,6 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
-import type { PostVisibility } from "@/features/profile/profile-data";
+import type { PostVisibility } from "@digital-content/core/posts";
 
 export type Comment = {
   commentId: string;

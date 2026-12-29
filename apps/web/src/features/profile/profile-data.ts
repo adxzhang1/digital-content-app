@@ -1,3 +1,4 @@
+import { allowsPublicPreview, type PostVisibility } from "@digital-content/core/posts";
 import type { MembershipPlan } from "@/features/billing/billing";
 
 export type ProfilePicture = {
@@ -41,7 +42,6 @@ export type ProfilePostMedia = {
   height: number;
 };
 
-export type PostVisibility = "PUBLIC" | "FOLLOWERS" | "MEMBERS" | "SIGNED_IN";
 
 export type ProfilePostSummary = {
   postId: string;
@@ -72,6 +72,6 @@ export type ProfilePostDetail = Omit<ProfilePostSummary, "thumbnail"> & {
 // from a private caption, even when the client still has an older response.
 export function postHeadline(post: Pick<ProfilePostSummary, "caption" | "publicPreview" | "locked" | "visibility">) {
   if (!post.locked) return post.caption;
-  if (post.visibility !== "MEMBERS" && post.visibility !== "FOLLOWERS") return "";
+  if (!allowsPublicPreview(post.visibility)) return "";
   return post.publicPreview?.trim() ?? "";
 }

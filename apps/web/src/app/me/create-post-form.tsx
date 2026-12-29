@@ -1,6 +1,7 @@
 "use client";
 
 import { maxVideoSeconds } from "@digital-content/core/media";
+import { allowsPublicPreview, captionLimit, type PublishAudience } from "@digital-content/core/posts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Crown, Globe, LockKeyhole, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,9 +9,7 @@ import { draftsKey, saveDraft, type Draft } from "@/features/create-post/drafts"
 import { mediaError } from "@/features/create-post/media";
 import { publishPost, uploadPostMedia } from "@/features/create-post/publish";
 import type { PendingPost } from "@/features/create-post/recovery";
-import {
-  allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
-} from "@/features/create-post/studio";
+import { audiences, canPublish, previewFor } from "@/features/create-post/studio";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { Modal } from "@/ui/modal";
 import { MediaPicker, ReviewMedia } from "./media-picker";
@@ -248,11 +247,11 @@ export function CreatePostForm({
               onVideoTooLong={setVideoTooLong}
             />
             <label>
-              Caption <small>{caption.length} / 2,200</small>
+              Caption <small>{caption.length} / {captionLimit.toLocaleString("en-US")}</small>
               <textarea
                 rows={3}
                 placeholder="Write a caption…"
-                maxLength={2200}
+                maxLength={captionLimit}
                 value={caption}
                 onChange={(event) => setCaption(event.target.value)}
               />

@@ -1,4 +1,5 @@
-import { previewFor, type PublishAudience } from "./studio";
+import type { PublishAudience } from "@digital-content/core/posts";
+import { previewFor } from "./studio";
 import type { Submission } from "./create-post-api";
 
 export type DraftSummary = {

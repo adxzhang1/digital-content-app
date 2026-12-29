@@ -1,3 +1,4 @@
+import type { PostVisibility } from "@digital-content/core/posts";
 import type { QueryFunctionContext } from "@tanstack/react-query";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
@@ -6,7 +7,7 @@ import { fetchFreshMedia } from "./media-refresh";
 import { recordMediaDeletion } from "./pending-media-deletions";
 import { checkPostAccess, withPostAccess } from "./post-access";
 import { postDetailQueryKey, restoreCheckedPost, revokePostAccess, type PostsPage } from "./post-cache";
-import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
+import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
 const apiBaseUrl = publicConfig.apiBaseUrl;
 

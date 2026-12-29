@@ -1,3 +1,4 @@
+import { captionLimit } from "@digital-content/core/posts";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
@@ -8,7 +9,8 @@ import { getProfileByUsername } from "../lib/profiles.js";
 import { publicPreviewOf, publicPreviewSchema } from "../lib/public-preview.js";
 
 const editSchema = z.strictObject({
-  caption: z.string().trim().max(2200, "Caption must be at most 2,200 characters.").optional(),
+  caption: z.string().trim()
+    .max(captionLimit, `Caption must be at most ${captionLimit.toLocaleString("en-US")} characters.`).optional(),
   publicPreview: publicPreviewSchema.optional()
 }).refine(edit => edit.caption !== undefined || edit.publicPreview !== undefined, {
   message: "Supply a caption or a public preview."

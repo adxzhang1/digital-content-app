@@ -1,3 +1,4 @@
+import { commentLimit } from "@digital-content/core/posts";
 import { skipToken, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Flag, MessageCircle, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -214,7 +215,7 @@ export function Comments({ postId, username, userId, edited, setEdited, report, 
           placeholder={local ? "Add a note…" : "Add a comment…"}
           aria-label={"Add a " + noun}
           aria-describedby={local ? noteScope : undefined}
-          maxLength={500}
+          maxLength={commentLimit}
           value={draft}
           readOnly={busy}
           onChange={event => setEdited(event.target.value)}

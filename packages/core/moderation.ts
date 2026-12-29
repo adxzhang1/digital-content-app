@@ -1,3 +1,5 @@
+import type { PostVisibility } from "./posts.js";
+
 // Public API values only. The server determines which actions a reviewer can take.
 export const reportTargets = ["post", "comment", "preview"] as const;
 export const reportReasons = ["spam", "harassment", "unsafe", "rights", "other"] as const;
@@ -32,7 +34,7 @@ export type ReviewMediaItem = { type: "IMAGE" | "VIDEO"; url?: string; hlsUrl?: 
 export type Review = Subject & {
   reviewToken: string;
   status: "READY" | "HIDDEN" | "DELETED" | "MISSING";
-  visibility?: "PUBLIC" | "FOLLOWERS" | "MEMBERS" | "SIGNED_IN";
+  visibility?: PostVisibility;
   author?: string;
   publicPreview?: string;
   caption?: string;

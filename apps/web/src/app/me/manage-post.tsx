@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-provider";
-import { allowsPublicPreview, audiences } from "@/features/create-post/studio";
+import { allowsPublicPreview, captionLimit } from "@digital-content/core/posts";
+import { audiences } from "@/features/create-post/studio";
 import { updatePostText } from "@/features/create-post/create-post-api";
 import { postsPageKey, type PostsPage } from "@/features/profile/post-cache";
 import { deletePost } from "@/features/profile/profile-post-api";
@@ -115,9 +116,9 @@ export function ManagePost({ username, post, onClose }: Props) {
           <p className={styles.hint}>{audiences[post.visibility ?? "SIGNED_IN"]} · {new Date(post.createdAt).toLocaleDateString()}</p>
           <label>
             Caption
-            <textarea rows={5} maxLength={2200} disabled={busy} value={caption}
+            <textarea rows={5} maxLength={captionLimit} disabled={busy} value={caption}
               onChange={event => setCaption(event.target.value)} />
-            <small>{caption.length} / 2,200</small>
+            <small>{caption.length} / {captionLimit.toLocaleString("en-US")}</small>
           </label>
           {eligible && <PublicPreviewField value={preview} onChange={setPreview} disabled={busy} />}
           <div className={styles.actions}>

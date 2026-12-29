@@ -1,9 +1,9 @@
 import { imageTypes, maxPhotosPerPost, videoTypes } from "@digital-content/core/media";
+import { allowsPublicPreview, captionLimit, publishAudiences } from "@digital-content/core/posts";
 import { z } from "zod";
 import { requireVerifiedCreator, userOwnsProfile, withAuthErrors } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
-import { publishAudiences } from "../lib/post-visibility.js";
-import { publicPreviewSchema, supportsPublicPreview } from "../lib/public-preview.js";
+import { publicPreviewSchema } from "../lib/public-preview.js";
 import { canSellMembership } from "../lib/entitlements.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { queueMedia, queueProblem } from "../lib/media-handoff.js";
@@ -37,11 +37,11 @@ const mediaSchema = z.union([imageMediaSchema, videoMediaSchema]);
 const finalizePostSchema = z.object({
   postId: z.string().trim().regex(/^post_[a-f0-9-]{36}$/),
   profileId: z.string().trim().min(1).max(100),
-  caption: z.string().trim().max(2200).default(""),
+  caption: z.string().trim().max(captionLimit).default(""),
   publicPreview: publicPreviewSchema.optional(),
   visibility: z.enum(publishAudiences),
   media: z.array(mediaSchema).min(1).max(maxPhotosPerPost)
-}).refine(post => !post.publicPreview || supportsPublicPreview(post.visibility), {
+}).refine(post => !post.publicPreview || allowsPublicPreview(post.visibility), {
   message: "Only follower and member posts can have a public preview."
 });
 

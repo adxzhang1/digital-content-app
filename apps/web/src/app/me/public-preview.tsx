@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Globe, Plus } from "lucide-react";
-import { previewLimit } from "@/features/create-post/studio";
+import { previewLimit } from "@digital-content/core/posts";
 import styles from "./public-preview.module.css";
 
 type Props = { value: string; onChange: (value: string) => void; disabled: boolean };

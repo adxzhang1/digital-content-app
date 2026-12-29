@@ -8,7 +8,7 @@ import {
   type InsightRange, type Report,
 } from "@/features/create-post/insights";
 import { audiences } from "@/features/create-post/studio";
-import type { PostVisibility } from "@/features/profile/profile-data";
+import type { PostVisibility } from "@digital-content/core/posts";
 import studio from "./page.module.css";
 import styles from "./studio-insights.module.css";
 

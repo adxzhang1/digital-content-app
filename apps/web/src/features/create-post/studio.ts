@@ -1,14 +1,14 @@
+import { allowsPublicPreview, type PostVisibility, type PublishAudience } from "@digital-content/core/posts";
 import type { ProfilePostSummary } from "../profile/profile-data";
 
-export const audiences = {
+export const audiences: Record<PostVisibility, string> = {
   PUBLIC: "Public",
   FOLLOWERS: "Followers",
   MEMBERS: "Members",
   SIGNED_IN: "Signed in",
 };
 
-export type PublishAudience = Exclude<keyof typeof audiences, "SIGNED_IN">;
-export type LibraryFilter = keyof typeof audiences | "ALL";
+export type LibraryFilter = PostVisibility | "ALL";
 export type LibraryOrder = "newest" | "likes" | "comments";
 
 export function canPublish(audience: PublishAudience, paymentsReady: boolean) {
@@ -16,14 +16,8 @@ export function canPublish(audience: PublishAudience, paymentsReady: boolean) {
     (audience === "MEMBERS" && paymentsReady);
 }
 
-export const previewLimit = 100;
-
-export function allowsPublicPreview(audience: ProfilePostSummary["visibility"]) {
-  return audience === "FOLLOWERS" || audience === "MEMBERS";
-}
-
 // Previews are always authored separately. Never substitute caption text.
-export function previewFor(audience: ProfilePostSummary["visibility"], text?: string) {
+export function previewFor(audience: PostVisibility | undefined, text?: string) {
   return allowsPublicPreview(audience) ? text?.trim() || undefined : undefined;
 }
 

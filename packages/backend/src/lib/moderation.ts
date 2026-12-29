@@ -1,3 +1,4 @@
+import { commentLimit } from "@digital-content/core/posts";
 import {
   type DynamoDBDocumentClient, GetCommand, type TransactWriteCommandInput
 } from "@aws-sdk/lib-dynamodb";
@@ -25,7 +26,7 @@ export const reportRow = targetRow.extend({
 }).refine(validTarget).refine(row => row.SK === reportKey(row.postId, row.reporterId, row.commentId).SK);
 
 const commentRow = z.object({
-  commentId: id, profileId: id, createdAt: z.iso.datetime(), body: z.string().min(1).max(500)
+  commentId: id, profileId: id, createdAt: z.iso.datetime(), body: z.string().min(1).max(commentLimit)
 });
 
 const metadata = z.object({

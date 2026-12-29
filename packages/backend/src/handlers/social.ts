@@ -1,3 +1,4 @@
+import { commentLimit } from "@digital-content/core/posts";
 import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
@@ -13,7 +14,7 @@ import { listComments, listSaved } from "../lib/social-queries.js";
 const TableName = requireEnv("POSTS_TABLE_NAME");
 const validId = /^[A-Za-z0-9_-]{1,100}$/;
 const comment = z.object({
-  body: z.string().trim().min(1).max(500),
+  body: z.string().trim().min(1).max(commentLimit),
   requestId: z.uuidv4().optional()
 });
 const report = z.object({ reason: reportReason });
@@ -95,7 +96,7 @@ export const handler = withAuthErrors(async event => {
       return json(200, await listComments(viewer, post, cursor));
     case "POST /posts/{postId}/comments": {
       const parsed = comment.safeParse(body);
-      if (!parsed.success) return json(400, { message: "Enter a comment of 1 to 500 characters." });
+      if (!parsed.success) return json(400, { message: `Enter a comment of 1 to ${commentLimit} characters.` });
       return changeComment(viewer, post, { add: true, ...parsed.data });
     }
     case "POST /posts/{postId}/comments/{commentId}/reports": {

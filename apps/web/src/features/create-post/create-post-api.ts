@@ -2,7 +2,8 @@ import type { MediaContentType } from "@digital-content/core/media";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
-import { previewFor, type PublishAudience } from "./studio";
+import type { PublishAudience } from "@digital-content/core/posts";
+import { previewFor } from "./studio";
 import type { Insights } from "./insights";
 
 export type PostProcessingStatus =

@@ -1,4 +1,4 @@
-import type { PostVisibility } from "../profile/profile-data";
+import type { PostVisibility } from "@digital-content/core/posts";
 
 export type InsightPost = {
   postId: string;
