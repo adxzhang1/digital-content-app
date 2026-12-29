@@ -1,13 +1,9 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
-export const profilePostsQueryRoot = ["profile-posts"];
 export const postDetailQueryRoot = ["post-detail"];
 
-export const profilePostsQueryKey = (username: string) => [
-  ...profilePostsQueryRoot,
-  username,
-];
+export const profilePostsQueryKey = (username: string) => ["profile-posts", username];
 
 export const postDetailQueryKey = (username: string, postId: string) => [
   ...postDetailQueryRoot,

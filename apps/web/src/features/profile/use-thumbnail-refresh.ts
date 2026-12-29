@@ -4,7 +4,8 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
 import { createThumbnailBatch, replaceThumbnails } from "./thumbnail-batch";
 import { withPostAccess } from "./post-access";
-import { fetchThumbnails, postsPageKey, type PostsPage } from "./profile-post-api";
+import { postsPageKey, type PostsPage } from "./post-cache";
+import { fetchThumbnails } from "./profile-post-api";
 
 export function useThumbnailRefresh(username: string) {
   const client = useQueryClient();

@@ -4,19 +4,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { revokePostAccess } from "@/features/profile/post-cache";
 import { insightsKey } from "@/features/create-post/create-post-api";
 import { activePostRefreshOptions, isMediaExpired, mediaExpiresAt } from "@/features/profile/media-refresh";
 import { useNextMediaExpiry } from "@/features/profile/use-media-expiry";
 import { ScrollSnapFeed } from "@/features/feed/scroll-snap-feed";
 import { useAuth } from "@/features/auth/auth-provider";
 import {
-  deletePost,
-  detailOptions,
   postDetailQueryKey,
   postDetailQueryRoot,
   profilePostsQueryKey,
-} from "@/features/profile/profile-post-api";
+  revokePostAccess,
+} from "@/features/profile/post-cache";
+import { deletePost, detailOptions } from "@/features/profile/profile-post-api";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import type { ProfilePostDetail, ProfilePostSummary } from "@/features/profile/profile-data";
 import { PostFeedItem, type DeleteMode } from "./post-feed-item";

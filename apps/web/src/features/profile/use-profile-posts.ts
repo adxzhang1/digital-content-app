@@ -2,7 +2,8 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
-import { fetchProfilePostsPage, postsPageKey } from "./profile-post-api";
+import { postsPageKey } from "./post-cache";
+import { fetchProfilePostsPage } from "./profile-post-api";
 import { withPostAccess } from "./post-access";
 
 export function useProfilePosts(username: string, enabled: boolean) {

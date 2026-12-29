@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
 import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
-import { postDetailQueryKey } from "@/features/profile/profile-post-api";
+import { postDetailQueryKey } from "@/features/profile/post-cache";
 import { useListingPosts, withFeedDetail } from "./use-listing-posts";
 import { Avatar } from "./creator";
 import type { FeedPost } from "./catalog";

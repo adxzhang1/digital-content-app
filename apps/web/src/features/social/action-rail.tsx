@@ -11,7 +11,8 @@ import { Bookmark, Check, Ellipsis, Forward, Heart, LockKeyhole, MessageCircle }
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
-import { postDetailQueryKey, setPostLike } from "@/features/profile/profile-post-api";
+import { postDetailQueryKey } from "@/features/profile/post-cache";
+import { setPostLike } from "@/features/profile/profile-post-api";
 import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
 import { Comments } from "./comments";
 import { postLink, useEditorial } from "./editorial";

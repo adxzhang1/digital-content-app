@@ -8,10 +8,6 @@ import { checkPostAccess, withPostAccess } from "./post-access";
 import { postDetailQueryKey, restoreCheckedPost, revokePostAccess, type PostsPage } from "./post-cache";
 import type { PostVisibility, ProfilePostDetail, ProfilePostSummary } from "./profile-data";
 
-export {
-  postDetailQueryKey, postDetailQueryRoot, profilePostsQueryKey, profilePostsQueryRoot, postsPageKey, type PostsPage,
-} from "./post-cache";
-
 const apiBaseUrl = publicConfig.apiBaseUrl;
 
 async function requestPosts(
@@ -47,10 +43,6 @@ export async function fetchProfilePostsPage(
   }
 
   return data;
-}
-
-export async function fetchProfilePosts(username: string) {
-  return (await fetchProfilePostsPage(username, true)).posts;
 }
 
 export async function fetchThumbnails(username: string, ids: string[], authenticated: boolean) {
@@ -101,10 +93,6 @@ export function detailOptions(username: string, postId: string, userId?: string)
       }
     },
   };
-}
-
-export function fetchPostDetail(username: string, postId: string) {
-  return fetchFreshMedia(() => loadPostDetail(username, postId, true));
 }
 
 async function loadPostDetail(

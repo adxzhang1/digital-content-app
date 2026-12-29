@@ -6,7 +6,7 @@ import { draftsKey, removeDraft, setSubmission } from "@/features/create-post/dr
 import { resumePost } from "@/features/create-post/publish";
 import { storePending, type PendingPost } from "@/features/create-post/recovery";
 import { profileQueryKey } from "@/features/profile/profile-api";
-import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
+import { profilePostsQueryKey } from "@/features/profile/post-cache";
 import { Modal } from "@/ui/modal";
 import styles from "./create-post.module.css";
 
