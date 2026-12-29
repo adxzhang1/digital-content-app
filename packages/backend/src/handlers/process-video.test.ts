@@ -28,6 +28,7 @@ function queue(...ids: string[]) {
 
 test("probe runs on a sealed input, silent phone video rotates, and repeat delivery cannot rebill", async t => {
   const { handler } = await import("./process-post-media.js");
+  const prefix = "posts/processed/creator/id/0-video";
   let submitted = 0;
   let dispatchId = "";
   let sealed = "";
@@ -45,9 +46,13 @@ test("probe runs on a sealed input, silent phone video rotates, and repeat deliv
       const values = claim.Update!.ExpressionAttributeValues!;
       assert.match(claim.Update!.ConditionExpression!, /attribute_not_exists\(dispatchId\)/);
       dispatchId = values[":dispatch"];
-      assert.equal(values[":media"][0].inputKey, sealed);
-      assert.equal(values[":media"][0].height, 1920);
-      assert.equal(values[":media"][0].width, 1080);
+      assert.deepEqual(values[":media"], [{
+        ...post.media[0], inputKey: sealed, height: 1920, width: 1080,
+        hlsPrefix: prefix + "/hls",
+        playlistKey: prefix + "/hls/master.m3u8",
+        thumbnailKey: prefix + "/thumbnail.0000000.jpg",
+        renditions: { "720": { Height: 720 }, "480": { Height: 480 } }
+      }]);
     } else {
       assert.ok(command instanceof UpdateCommand);
       assert.equal(command.input.ExpressionAttributeValues![":jobId"], "submitted");
@@ -70,14 +75,28 @@ test("probe runs on a sealed input, silent phone video rotates, and repeat deliv
       ] } }] };
     }
     assert.ok(command instanceof CreateJobCommand);
+    assert.equal(command.input.Role, "test");
+    assert.equal(command.input.ClientRequestToken, post.postId);
+    assert.deepEqual(command.input.UserMetadata, { postId: post.postId, bucket: "bucket", dispatchId });
+    assert.ok(dispatchId);
     const input = command.input.Settings!.Inputs![0];
     assert.equal(input.FileInput, "s3://bucket/" + sealed);
     assert.equal(input.VideoSelector?.Rotate, "AUTO");
     assert.equal(Boolean(input.AudioSelectors), hasAudio);
-    assert.equal(command.input.Settings!.OutputGroups![0].Outputs!.length, hasAudio ? 3 : 2);
-    assert.equal(command.input.UserMetadata?.dispatchId, dispatchId);
-    assert.equal(command.input.UserMetadata?.bucket, "bucket");
-    assert.ok(dispatchId);
+    const [hls, poster] = command.input.Settings!.OutputGroups!;
+    assert.equal(hls.OutputGroupSettings?.HlsGroupSettings?.Destination, "s3://bucket/" + prefix + "/hls/master");
+    assert.equal(poster.OutputGroupSettings?.FileGroupSettings?.Destination, "s3://bucket/" + prefix + "/thumbnail");
+    assert.equal(poster.Outputs![0].VideoDescription?.Height, 720);
+    assert.equal(hls.Outputs!.length, hasAudio ? 3 : 2);
+    for (const [index, height, bitrate] of [[0, 720, 2_000_000], [1, 480, 1_200_000]]) {
+      const output = hls.Outputs![index];
+      assert.equal(output.NameModifier, "-" + height);
+      assert.equal(output.VideoDescription?.Height, height);
+      assert.equal(output.VideoDescription?.Width, undefined);
+      assert.equal(output.VideoDescription?.CodecSettings?.H264Settings?.MaxBitrate, bitrate);
+      assert.equal(output.OutputSettings?.HlsSettings?.AudioRenditionSets, hasAudio ? "audio" : undefined);
+    }
+    if (hasAudio) assert.equal(hls.Outputs![2].OutputSettings?.HlsSettings?.AudioGroupId, "audio");
     submitted++;
     return { Job: { Id: "submitted" } };
   });
@@ -89,33 +108,39 @@ test("probe runs on a sealed input, silent phone video rotates, and repeat deliv
   assert.equal(submitted, 1);
 });
 
-test("overlong videos never start MediaConvert and the queue isolates failed records", async t => {
-  const { handler } = await import("./process-post-media.js");
-  t.mock.method(console, "error", () => {});
-  let failed = 0;
-  let jobs = 0;
-  t.mock.method(documentClient, "send", async (command: unknown) => {
-    if (command instanceof GetCommand) {
-      if (command.input.TableName === "profiles") return { Item: { profileId: "creator" } };
-      return command.input.Key?.PK === "POST#id" ? { Item: post } : {};
-    }
-    assert.ok(command instanceof UpdateCommand);
-    assert.equal(command.input.ExpressionAttributeValues?.[":failed"], "FAILED");
-    failed++;
-    return {};
+const video = { TrackType: "video", VideoProperties: { Width: 1080, Height: 1920 } };
+for (const [reason, container] of Object.entries({
+  "overlong video": { Duration: 181, Tracks: [video] },
+  "overlong audio": { Duration: 20, Tracks: [video, { TrackType: "audio", Duration: 181 }] },
+  "missing duration": { Tracks: [video] },
+  "oversized frame": { Duration: 20, Tracks: [{ TrackType: "video", VideoProperties: { Width: 4096, Height: 2400 } }] }
+})) {
+  test(`queue isolates ${reason} without starting a paid job`, async t => {
+    const { handler } = await import("./process-post-media.js");
+    t.mock.method(console, "error", () => {});
+    let failed = 0;
+    let jobs = 0;
+    t.mock.method(documentClient, "send", async (command: unknown) => {
+      if (command instanceof GetCommand) {
+        if (command.input.TableName === "profiles") return { Item: { profileId: "creator" } };
+        return command.input.Key?.PK === "POST#id" ? { Item: post } : {};
+      }
+      assert.ok(command instanceof UpdateCommand);
+      assert.equal(command.input.ExpressionAttributeValues?.[":failed"], "FAILED");
+      failed++;
+      return {};
+    });
+    t.mock.method(s3Client, "send", async () => ({}));
+    t.mock.method(mediaConvertClient, "send", async (command: unknown) => {
+      if (command instanceof CreateJobCommand) jobs++;
+      return { ProbeResults: [{ Container: container }] };
+    });
+    const batch = await handler(queue("gone", "id", "also-gone"));
+    assert.deepEqual(batch.batchItemFailures, [{ itemIdentifier: "id" }]);
+    assert.equal(failed, 1);
+    assert.equal(jobs, 0);
   });
-  t.mock.method(s3Client, "send", async () => ({}));
-  t.mock.method(mediaConvertClient, "send", async (command: unknown) => {
-    if (command instanceof CreateJobCommand) jobs++;
-    return { ProbeResults: [{ Container: { Duration: 181, Tracks: [
-      { TrackType: "video", VideoProperties: { Width: 1080, Height: 1920 } }
-    ] } }] };
-  });
-  const batch = await handler(queue("gone", "id", "also-gone"));
-  assert.deepEqual(batch.batchItemFailures, [{ itemIdentifier: "id" }]);
-  assert.equal(failed, 1);
-  assert.equal(jobs, 0);
-});
+}
 
 for (const stage of ["queued", "dispatch", "completion"]) {
   test(`a creator removed at video ${stage} leaves no live post or repeat billable work`, async t => {
