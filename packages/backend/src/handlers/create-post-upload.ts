@@ -3,8 +3,9 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { maxImageBytes, maxVideoBytes, reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
-import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
+import {
+  imageTypes, isImageType, maxImageBytes, maxPhotosPerPost, maxVideoBytes, videoTypes
+} from "@digital-content/core/media";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import {
@@ -13,68 +14,43 @@ import {
   userOwnsProfile
 } from "../lib/auth.js";
 import { requireEnv } from "../lib/env.js";
-import { s3Client } from "../lib/s3.js";
 import { json, parseJsonBody } from "../lib/http.js";
-
-const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
-
-const imageContentTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp"]);
-const videoContentTypeSchema = z.enum([
-  "video/mp4",
-  "video/quicktime",
-  "video/webm"
-]);
+import { extensionByContentType, signUpload } from "../lib/sign-upload.js";
+import { reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
 
 const mediaSchema = z.object({
-  contentType: z.union([imageContentTypeSchema, videoContentTypeSchema]),
+  contentType: z.union([z.enum(imageTypes), z.enum(videoTypes)]),
   sizeBytes: z.number().int().positive()
 });
 
 const uploadRequestSchema = z
   .object({
     profileId: z.string().trim().min(1, "Profile id is required."),
-    media: z.array(mediaSchema).min(1).max(10)
+    media: z.array(mediaSchema).min(1).max(maxPhotosPerPost)
   })
   .superRefine((value, context) => {
-    const videoItems = value.media.filter((item) =>
-      videoContentTypeSchema.safeParse(item.contentType).success
-    );
-
-    if (videoItems.length > 0 && value.media.length !== 1) {
+    const video = value.media.find(item => !isImageType(item.contentType));
+    if (video && value.media.length !== 1) {
       context.addIssue({
         code: "custom",
         message: "A video must be the only media item in a post."
       });
     }
 
-    if (value.media.some(item => item.contentType.startsWith("image/") && item.sizeBytes > maxImageBytes)) {
+    if (value.media.some(item => isImageType(item.contentType) && item.sizeBytes > maxImageBytes)) {
       context.addIssue({
         code: "custom",
         message: "Each image must be 10 MB or smaller."
       });
     }
 
-    const videoItem = videoItems[0];
-
-    if (
-      videoItem &&
-      (!videoItem.sizeBytes || videoItem.sizeBytes > maxVideoBytes)
-    ) {
+    if (video && video.sizeBytes > maxVideoBytes) {
       context.addIssue({
         code: "custom",
         message: "Video must be 50 MB or smaller."
       });
     }
   });
-
-const extensionByContentType = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "video/mp4": "mp4",
-  "video/quicktime": "mov",
-  "video/webm": "webm"
-} as const;
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -130,7 +106,7 @@ export async function handler(
       mediaId,
       position,
       contentType,
-      type: contentType.startsWith("video/") ? "VIDEO" : "IMAGE",
+      type: isImageType(contentType) ? "IMAGE" : "VIDEO",
       originalKey: `posts/original-v2/${profileId}/${postId}/${position}-${mediaId}.${extension}`
     };
   });
@@ -170,16 +146,7 @@ export async function handler(
 
   const media = await Promise.all(reserved.map(async item => ({
     ...item,
-    upload: await createPresignedPost(s3Client, {
-      Bucket: mediaBucketName,
-      Key: item.originalKey,
-      Conditions: [
-        ["content-length-range", 1, mediaItems[item.position].sizeBytes],
-        ["eq", "$Content-Type", item.contentType]
-      ],
-      Fields: { "Content-Type": item.contentType },
-      Expires: 900
-    })
+    upload: await signUpload(item.originalKey, item.contentType, mediaItems[item.position].sizeBytes)
   })));
 
   return json(200, { postId, media });

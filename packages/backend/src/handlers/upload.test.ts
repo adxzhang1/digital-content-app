@@ -6,7 +6,8 @@ import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dy
 import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { documentClient } from "../lib/dynamodb.js";
 import { sqsClient } from "../lib/sqs.js";
-import { maxImageBytes, maxVideoBytes, uploadQuotas } from "../lib/upload-quota.js";
+import { maxImageBytes, maxVideoBytes } from "@digital-content/core/media";
+import { uploadQuotas } from "../lib/upload-quota.js";
 
 Object.assign(process.env, {
   AWS_REGION: "us-west-2", AWS_ACCESS_KEY_ID: "TEST", AWS_SECRET_ACCESS_KEY: "TEST",

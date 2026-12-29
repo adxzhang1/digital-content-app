@@ -3,31 +3,24 @@ import type {
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
+import { imageTypes, maxImageBytes } from "@digital-content/core/media";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import {
   authErrorResponse,
   requireVerifiedCreator
 } from "../lib/auth.js";
-import { maxImageBytes, reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
+import { reservationError, reserveUpload, uploadOwnerCheck, uploadQuotas } from "../lib/upload-quota.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
-import { s3Client } from "../lib/s3.js";
+import { extensionByContentType, signUpload } from "../lib/sign-upload.js";
 
-const mediaBucketName = requireEnv("MEDIA_BUCKET_NAME");
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
 const uploadSchema = z.object({
-  contentType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  contentType: z.enum(imageTypes),
   sizeBytes: z.number().int().positive().max(maxImageBytes, "Image must be 10 MB or smaller.")
 });
-
-const extensionByContentType = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp"
-} as const;
 
 export async function handler(
   event: APIGatewayProxyEventV2
@@ -111,24 +104,6 @@ export async function handler(
     throw error;
   }
 
-  const upload = await createPresignedPost(
-    s3Client,
-    {
-      Bucket: mediaBucketName,
-      Key: originalKey,
-      Conditions: [
-        ["content-length-range", 1, sizeBytes],
-        ["eq", "$Content-Type", contentType]
-      ],
-      Fields: {
-        "Content-Type": contentType
-      },
-      Expires: 900
-    }
-  );
-
-  return json(200, {
-    profilePicture,
-    upload
-  });
+  const upload = await signUpload(originalKey, contentType, sizeBytes);
+  return json(200, { profilePicture, upload });
 }

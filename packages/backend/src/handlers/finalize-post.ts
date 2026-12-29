@@ -2,6 +2,7 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
 } from "aws-lambda";
+import { imageTypes, maxPhotosPerPost, videoTypes } from "@digital-content/core/media";
 import { z } from "zod";
 import {
   authErrorResponse,
@@ -21,20 +22,22 @@ import { hasActiveOwner } from "../lib/profiles.js";
 const postsTableName = requireEnv("POSTS_TABLE_NAME");
 const postProcessingQueueUrl = requireEnv("POST_PROCESSING_QUEUE_URL");
 
-const imageMediaSchema = z.object({
+const mediaFields = {
   mediaId: z.string().trim().min(1, "Media id is required."),
-  position: z.number().int().min(0).max(9),
+  originalKey: z.string().trim().min(1, "Original key is required.")
+};
+const imageMediaSchema = z.object({
+  ...mediaFields,
+  position: z.number().int().min(0).max(maxPhotosPerPost - 1),
   type: z.literal("IMAGE"),
-  originalKey: z.string().trim().min(1, "Original key is required."),
-  contentType: z.enum(["image/jpeg", "image/png", "image/webp"])
+  contentType: z.enum(imageTypes)
 });
 
 const videoMediaSchema = z.object({
-  mediaId: z.string().trim().min(1, "Media id is required."),
+  ...mediaFields,
   position: z.literal(0),
   type: z.literal("VIDEO"),
-  originalKey: z.string().trim().min(1, "Original key is required."),
-  contentType: z.enum(["video/mp4", "video/quicktime", "video/webm"])
+  contentType: z.enum(videoTypes)
 });
 
 const mediaSchema = z.union([imageMediaSchema, videoMediaSchema]);
@@ -45,7 +48,7 @@ const finalizePostSchema = z.object({
   caption: z.string().trim().max(2200).default(""),
   publicPreview: publicPreviewSchema.optional(),
   visibility: z.enum(publishAudiences),
-  media: z.array(mediaSchema).min(1).max(10)
+  media: z.array(mediaSchema).min(1).max(maxPhotosPerPost)
 }).refine(post => !post.publicPreview || supportsPublicPreview(post.visibility), {
   message: "Only follower and member posts can have a public preview."
 });
