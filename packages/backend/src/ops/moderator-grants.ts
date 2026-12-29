@@ -1,8 +1,9 @@
+import { usernamePattern } from "@digital-content/core/profiles";
 import { randomBytes } from "node:crypto";
 import { GetCommand, TransactWriteCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { isAccountId, isModeratorKey, mappingKey } from "../lib/account-mapping.js";
-import { creatorKey, usernamePattern } from "../lib/creator-search.js";
+import { creatorKey } from "../lib/creator-search.js";
 import { activeOwnerCondition, isActiveProfile } from "../lib/profile-state.js";
 
 type Terminal = { print(line: string): void; ask(prompt: string): Promise<string> };

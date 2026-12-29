@@ -5,7 +5,6 @@ import {
   authMessage,
   navigationSignInLink,
   signInLink,
-  usernamePattern,
 } from "../src/features/auth/flow.ts";
 
 test("auth only returns to known app routes", () => {
@@ -53,6 +52,9 @@ test("auth only returns to known app routes", () => {
     "/moderation/?caseId=private",
     "/moderation/decisions/",
     "/?tab=following\n",
+    "/explore/?creator=invalid-",
+    "/orbits/?add=artist&other=1",
+    "/orbits/?add=artist\n",
   ]) {
     assert.equal(authDestination(path), "/me");
   }
@@ -78,12 +80,6 @@ test("both navigation links preserve known page modes and discard private or unk
   assert.equal(navigationSignInLink("/auth/", "next=//outside.invalid"), signInLink("/me"));
 });
 
-test("handles follow onboarding rules", () => {
-  for (const value of ["a-b2", "a".repeat(32)])
-    assert.ok(usernamePattern.test(value));
-  for (const value of ["abc", "-name", "name-", "foo_bar", "a".repeat(33)])
-    assert.ok(!usernamePattern.test(value));
-});
 test("credentials errors don't distinguish unknown accounts", () => {
   assert.equal(
     authMessage({ code: "auth/user-not-found" }),

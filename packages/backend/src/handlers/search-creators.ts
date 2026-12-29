@@ -1,8 +1,9 @@
+import { usernamePattern, usernamePrefixPattern } from "@digital-content/core/profiles";
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { batchRead } from "../lib/batch-read.js";
 import {
-  creatorKey, creatorSearchKey, matchesCreator, usernameKey, usernamePattern
+  creatorKey, creatorSearchKey, matchesCreator, usernameKey
 } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
@@ -59,7 +60,7 @@ async function publicCreator(profile: Record<string, unknown>) {
 
 export async function handler(event: APIGatewayProxyEventV2) {
   const { q = "", cursor, limit = "12" } = event.queryStringParameters ?? {};
-  if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(q) || !/^([1-9]|1[0-2])$/.test(limit) ||
+  if (!usernamePrefixPattern.test(q) || !/^([1-9]|1[0-2])$/.test(limit) ||
       (cursor !== undefined && (!usernamePattern.test(cursor) || !cursor.startsWith(q)))) {
     return json(400, {
       code: "INVALID_SEARCH",

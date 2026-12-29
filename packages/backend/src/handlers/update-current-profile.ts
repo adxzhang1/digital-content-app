@@ -1,3 +1,4 @@
+import { bioLimit, displayNameLimit } from "@digital-content/core/profiles";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { requireOnboardedUser, withAuthErrors } from "../lib/auth.js";
@@ -11,8 +12,8 @@ import { activeOwnerCondition } from "../lib/profile-state.js";
 const profilesTableName = requireEnv("PROFILES_TABLE_NAME");
 
 const updateProfileSchema = z.object({
-  displayName: z.string().trim().min(1, "Display name is required.").max(80),
-  bio: z.string().trim().max(160)
+  displayName: z.string().trim().min(1, "Display name is required.").max(displayNameLimit),
+  bio: z.string().trim().max(bioLimit)
 });
 
 export const handler = withAuthErrors(async event => {

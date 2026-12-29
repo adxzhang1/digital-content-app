@@ -1,7 +1,5 @@
 import { isActiveProfile } from "./profile-state.js";
 
-export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
-
 export const usernameKey = (username: string) => ({
   PK: `USERNAME#${username}`, SK: "METADATA"
 });

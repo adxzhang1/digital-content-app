@@ -1,5 +1,6 @@
 "use client";
 
+import { bioLimit, displayNameLimit } from "@digital-content/core/profiles";
 import type { FormEvent } from "react";
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -71,7 +72,7 @@ export function EditProfileForm({
           Display name
           <input
             disabled={busy}
-            maxLength={80}
+            maxLength={displayNameLimit}
             onChange={(event) => {
               if (update.isError) update.reset();
               setDisplayNameInput(event.target.value);
@@ -88,7 +89,7 @@ export function EditProfileForm({
           Bio
           <textarea
             disabled={busy}
-            maxLength={160}
+            maxLength={bioLimit}
             onChange={(event) => {
               if (update.isError) update.reset();
               setBioInput(event.target.value);
@@ -97,7 +98,7 @@ export function EditProfileForm({
             rows={4}
             value={bioInput}
           />
-          <small>{bioInput.length} / 160</small>
+          <small>{bioInput.length} / {bioLimit}</small>
         </label>
 
         <div className={styles.formFooter}>

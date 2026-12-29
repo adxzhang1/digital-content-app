@@ -1,7 +1,8 @@
+import { usernamePattern } from "@digital-content/core/profiles";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { batchRead } from "../lib/batch-read.js";
 import {
-  creatorKey, creatorSearchKey, matchesCreator, usernameKey, usernamePattern
+  creatorKey, creatorSearchKey, matchesCreator, usernameKey
 } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { profileIdPattern } from "../lib/follows.js";

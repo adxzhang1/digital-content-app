@@ -1,14 +1,15 @@
-export const usernamePattern = /^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/;
+import { usernamePattern } from "@digital-content/core/profiles";
 
 function allowedDestination(path: string) {
   // The URL is user input. Keep the list small, even for same-origin paths.
+  const creator = path.match(/^\/(?:explore\/\?creator|orbits\/\?add)=(.+)$/);
+  if (creator) return usernamePattern.test(creator[1]);
   if (
     path === "/me/?create=1" ||
     path === "/activity/?notices=1" ||
-    /^\/explore\/\?(?:creator=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]|view=creators|search=1)$/.test(path) ||
+    /^\/explore\/\?(?:view=creators|search=1)$/.test(path) ||
     /^\/explore\/\?topic=(?:Photography|Music|Travel|Style|Outdoors|Art)(?:&view=creators)?$/.test(path) ||
     /^\/help\/\?category=(?:ACCOUNT|BILLING|SAFETY|APPEAL|CLOSURE)$/.test(path) ||
-    /^\/orbits\/\?add=[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$/.test(path) ||
     /^\/(?:(?:about|explore|orbits|activity|saved|help|moderation)\/?|me(?:\/subscriptions)?\/?)?$/.test(path) ||
     /^\/\?(?:tab=following|orbit=(?:[1-8]|sunset|night|coast)|post=[a-zA-Z0-9_-]{1,100})$/.test(path)
   ) return true;

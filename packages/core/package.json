@@ -6,7 +6,8 @@
   "exports": {
     "./feed-cursor": "./feed-cursor.ts",
     "./media": "./media.ts",
-    "./moderation": "./moderation.ts"
+    "./moderation": "./moderation.ts",
+    "./profiles": "./profiles.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

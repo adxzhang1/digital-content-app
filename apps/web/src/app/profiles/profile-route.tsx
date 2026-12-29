@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { CircleUserRound, LoaderCircle } from "lucide-react";
-import { usernamePattern } from "@/features/auth/flow";
+import { usernamePattern } from "@digital-content/core/profiles";
 import styles from "./profile-layout.module.css";
 
 const subscribe = () => () => {};

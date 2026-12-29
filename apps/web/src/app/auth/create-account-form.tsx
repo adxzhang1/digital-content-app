@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { completeOnboarding, UsernameTakenError } from "@/features/auth/account-api";
 import { useAuth } from "@/features/auth/auth-provider";
-import { usernamePattern } from "@/features/auth/flow";
+import { displayNameLimit, usernamePattern } from "@digital-content/core/profiles";
 
 type SetupError = { field?: "username" | "displayName"; message: string };
 
@@ -59,7 +59,7 @@ export function CreateAccountForm({ onSignOut }: { onSignOut: () => void }) {
             aria-invalid={error?.field === "displayName" || undefined}
             aria-describedby={error?.field === "displayName" ? "setup-error" : undefined}
             required
-            maxLength={80}
+            maxLength={displayNameLimit}
             disabled={pending}
             onChange={(event) => {
               if (error?.field === "displayName" && event.target.value.trim()) setError(undefined);

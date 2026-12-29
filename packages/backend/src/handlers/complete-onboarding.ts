@@ -1,3 +1,4 @@
+import { displayNameLimit, usernamePattern } from "@digital-content/core/profiles";
 import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyStructuredResultV2
@@ -7,7 +8,7 @@ import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import { getAuthenticatedUser } from "../lib/auth.js";
-import { creatorKey, creatorSearchKey, usernameKey, usernamePattern } from "../lib/creator-search.js";
+import { creatorKey, creatorSearchKey, usernameKey } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
@@ -24,7 +25,7 @@ const onboardingSchema = z.object({
       usernamePattern,
       "Username must be 4-32 lowercase letters, numbers, or hyphens."
     ),
-  displayName: z.string().trim().min(1, "Display name is required.").max(80)
+  displayName: z.string().trim().min(1, "Display name is required.").max(displayNameLimit)
 });
 
 export async function handler(

@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { usernamePattern } from "@/features/auth/flow";
+import { usernamePattern, usernamePrefixPattern } from "@digital-content/core/profiles";
 import { publicConfig } from "@/lib/config";
 import { uniqueCreators, type Creator } from "./catalog";
 
@@ -33,7 +33,7 @@ async function search(q: string, cursor: string, signal: AbortSignal): Promise<P
 
 export function useCreatorSearch(term: string) {
   const normalized = term.trim().replace(/^@/, "").toLowerCase();
-  const prefix = /^[a-z0-9][a-z0-9-]{1,31}$/.test(normalized) ? normalized : "";
+  const prefix = usernamePrefixPattern.test(normalized) ? normalized : "";
   const [settled, setSettled] = useState("");
   useEffect(() => {
     if (!prefix) return;
