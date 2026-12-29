@@ -10,7 +10,7 @@ import { useMutedCreators } from "@/features/social/muted-creators";
 import { useEditorial } from "@/features/social/editorial";
 import type { Orbit } from "@/features/orbits/orbit-api";
 import { orderedFeed, originals, type FeedPost } from "./catalog";
-import { nextFeedCursor, type FeedPosition } from "./feed-cursor";
+import { nextFeedCursor, type FeedPosition } from "@digital-content/core/feed-cursor";
 
 type FeedPage = FeedPosition & { posts: FeedPost[] };
 

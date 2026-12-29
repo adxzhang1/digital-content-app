@@ -1,3 +1,4 @@
+import type { Reason } from "@digital-content/core/moderation";
 import { useMutation } from "@tanstack/react-query";
 import { Bookmark, Check, Copy, Flag, Orbit, Share2, Volume2, VolumeX } from "lucide-react";
 import { useId, useState } from "react";
@@ -81,7 +82,7 @@ export function PostOptions({ profileId, username, local, shareUrl, report, repo
   );
 }
 
-const reasons = {
+const reasons: Record<Reason, string> = {
   spam: "Spam or scams",
   harassment: "Harassment or hate",
   unsafe: "Unsafe or inappropriate content",

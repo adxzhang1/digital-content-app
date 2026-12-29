@@ -1,5 +1,5 @@
 import type { User } from "firebase/auth";
-import type { Action, Rationale } from "@/features/moderation/types";
+import type { Action, Rationale } from "@digital-content/core/moderation";
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { firebaseAuth } from "@/lib/firebase";

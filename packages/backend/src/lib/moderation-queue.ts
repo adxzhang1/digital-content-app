@@ -1,4 +1,5 @@
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { decisionActions, decisionReasons, reportTargets, type Decisions, type Reports } from "@digital-content/core/moderation";
 import { z } from "zod";
 import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
@@ -7,9 +8,8 @@ import type { Moderator } from "./moderator.js";
 import { caseKey, closedReports, openReports, reportReason } from "./reports.js";
 import { readReference, reference, revision, StaleReview } from "./review-reference.js";
 
-export { caseKey, closedReports };
 export const token = z.string().min(1).max(4096);
-const target = z.enum(["post", "comment", "preview"]);
+const target = z.enum(reportTargets);
 const cursorData = z.object({ sk: z.string().min(1), filter: z.string() });
 export const inboxQuery = z.strictObject({
   cursor: token.optional(), reason: reportReason.optional(), target: target.optional()
@@ -18,10 +18,8 @@ export const historyQuery = z.strictObject({ cursor: token.optional() });
 export const selection = z.object({ sk: z.string().min(1), version: z.string() });
 const pageSize = 20;
 
-export const action = z.enum(["resolve", "hide-post", "remove-comment", "clear-preview", "restore-post"]);
-export const rationale = z.union([reportReason, z.enum([
-  "no-violation", "unavailable", "duplicate", "appeal", "mistake"
-])]);
+export const action = z.enum(decisionActions);
+export const rationale = z.enum(decisionReasons);
 
 // Web decisions have time-ordered IDs. Legacy terminal decisions have a
 // separate, operator-supplied case namespace and never enter this API.
@@ -65,7 +63,7 @@ function independentReviewer(row: Report, mod: Moderator) {
   return row.reporterId !== mod.user.userId && row.profileId !== mod.user.profileId;
 }
 
-export async function listReports(table: string, mod: Moderator, query: z.infer<typeof inboxQuery>) {
+export async function listReports(table: string, mod: Moderator, query: z.infer<typeof inboxQuery>): Promise<Reports> {
   const filter = [query.target, query.reason].join("/");
   const cursor = query.cursor && await readReference(mod, "inbox", query.cursor, cursorData);
   if (cursor && cursor.filter !== filter) throw new StaleReview();
@@ -119,7 +117,7 @@ function independentDecision(row: z.infer<typeof storedDecision>, mod: Moderator
     row.commentConflict !== conflictMarker(row.caseId, mod.user.profileId);
 }
 
-export async function listDecisions(table: string, mod: Moderator, query: z.infer<typeof historyQuery>) {
+export async function listDecisions(table: string, mod: Moderator, query: z.infer<typeof historyQuery>): Promise<Decisions> {
   const cursor = query.cursor && await readReference(mod, "history", query.cursor, cursorData);
   const page = await documentClient.send(new QueryCommand({
     TableName: table, ConsistentRead: true, Limit: pageSize, ScanIndexForward: false,

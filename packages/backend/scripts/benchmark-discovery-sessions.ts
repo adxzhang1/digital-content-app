@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { nextFeedCursor, type FeedPosition } from "../../../apps/web/src/features/discover/feed-cursor.js";
+import { nextFeedCursor, type FeedPosition } from "@digital-content/core/feed-cursor";
 import { handler } from "../src/handlers/get-feed.js";
 import {
   SyntheticStore, idNumber, mockDiscoveryClients, postId, profileId, visibility

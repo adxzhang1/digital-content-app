@@ -1,16 +1,11 @@
 "use client";
 
+import type { ReviewMediaItem } from "@digital-content/core/moderation";
 import { ChevronLeft, ChevronRight, ImageOff, Play } from "lucide-react";
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
 import type HlsPlayer from "hls.js";
 import { createPlaybackLoader, playbackResource } from "../post-feed/hls-authorization";
 import styles from "./review-media.module.css";
-
-export type ReviewMediaItem = {
-  type: "IMAGE" | "VIDEO";
-  url?: string;
-  hlsUrl?: string;
-};
 
 // Only accept our same-origin fixtures and the CloudFront distribution URLs
 // issued by the media signer. Never pass credentials or other schemes to a tag.

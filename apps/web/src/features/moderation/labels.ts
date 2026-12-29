@@ -1,4 +1,4 @@
-import type { Action, Rationale, Reason, Target } from "./types";
+import type { Action, Rationale, Reason, Target } from "@digital-content/core/moderation";
 
 export const targetNames: Record<Target, string> = {
   post: "Post",

@@ -1,4 +1,5 @@
 import { TransactWriteCommand, type TransactWriteCommandInput } from "@aws-sdk/lib-dynamodb";
+import type { Decision } from "@digital-content/core/moderation";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
@@ -6,11 +7,11 @@ import { requireEnv } from "./env.js";
 import { feedIndexKeys } from "./feed-index.js";
 import { decisionItems, postGuard, type Post } from "./moderation.js";
 import { noticeWrites } from "./moderation-notice.js";
-import { action, caseKey, conflictMarker, hideRecord, publicDecision, rationale, token } from "./moderation-queue.js";
+import { action, conflictMarker, hideRecord, publicDecision, rationale, token } from "./moderation-queue.js";
 import { loadReview, snapshot } from "./moderation-review.js";
 import type { Moderator } from "./moderator.js";
 import { activeProfileCondition } from "./profile-state.js";
-import { reportReason } from "./reports.js";
+import { caseKey, reportReason } from "./reports.js";
 import { readReference, StaleReview } from "./review-reference.js";
 
 type Writes = NonNullable<TransactWriteCommandInput["TransactItems"]>;
@@ -66,7 +67,7 @@ function restoreItems(
 
 export async function decide(
   table: string, moderator: Moderator, input: z.infer<typeof decisionRequest>
-) {
+): Promise<{ decision: Decision }> {
   const inspected = await readReference(moderator, "decision", input.reviewToken, snapshot);
   const current = await loadReview(table, moderator, inspected.source, inspected.withMedia);
   const { entry, actions, version, reviewed, details } = current;

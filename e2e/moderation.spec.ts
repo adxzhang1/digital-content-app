@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "./local-test";
 import { cors, login, mockIdentity, viewer } from "./mock-identity";
 import type {
   Action, Decision, Rationale, Report, Review, ReviewSource,
-} from "../apps/web/src/features/moderation/types";
+} from "@digital-content/core/moderation";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: "block" });
 

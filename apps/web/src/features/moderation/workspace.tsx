@@ -11,7 +11,7 @@ import { inspectReport, loadPage, ReviewError, saveDecision, type View } from ".
 import { actions } from "./labels";
 import { CaseFinder, Queue, Filters } from "./queue";
 import { ReviewPanel } from "./review-panel";
-import type { Action, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "./types";
+import type { Action, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "@digital-content/core/moderation";
 import styles from "./moderation.module.css";
 
 export function Workspace() {

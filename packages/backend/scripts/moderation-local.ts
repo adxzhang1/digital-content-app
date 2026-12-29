@@ -14,7 +14,7 @@ import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand } from
 import { v7 as uuid } from "uuid";
 import type {
   Action, Decision, Decisions, Reports, Review, ReviewSource, Target
-} from "../../../apps/web/src/features/moderation/types.js";
+} from "@digital-content/core/moderation";
 import { mappingKey } from "../src/lib/account-mapping.js";
 import { activityIdPattern, inboxKey } from "../src/lib/activity.js";
 import { feedIndexKeys } from "../src/lib/feed-index.js";

@@ -4,7 +4,7 @@ import { Modal } from "@/ui/modal";
 import type { View } from "./api";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
 import { ReviewMedia } from "./review-media";
-import type { Action, Rationale, Review } from "./types";
+import type { Action, Rationale, Review } from "@digital-content/core/moderation";
 import styles from "./moderation.module.css";
 
 const audiences = {

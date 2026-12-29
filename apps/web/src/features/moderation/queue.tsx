@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, FileText, Imag
 import { useState } from "react";
 import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
-import type { Decision, Decisions, Reason, Report, ReportFilter, Reports, ReviewSource, Target } from "./types";
+import type { Decision, Decisions, Reason, Report, ReportFilter, Reports, ReviewSource, Target } from "@digital-content/core/moderation";
 import styles from "./moderation.module.css";
 
 export function Filters({ filter, update }: {

@@ -1,3 +1,4 @@
+import { maxPhotosPerPost } from "@digital-content/core/media";
 import { getMediaSigningConfig } from "./media-config.js";
 import type { Post } from "./moderation.js";
 import { toPostResponse } from "./posts.js";
@@ -6,7 +7,7 @@ import { toPostResponse } from "./posts.js";
 // input snapshots and arbitrary CloudFront paths must never be signed.
 export function reviewAssets(post: Post) {
   const items = post.media ?? [];
-  if (!items.length || items.length > 10) return [];
+  if (!items.length || items.length > maxPhotosPerPost) return [];
   const path = post.profileId + "/" + post.postId + "/";
   const output = [];
   for (const [position, item] of items.entries()) {
@@ -41,7 +42,7 @@ export async function signReviewMedia(post: Post) {
   const { media } = await toPostResponse({ ...post, media: items }, {
     ...getMediaSigningConfig(), expiresInSeconds: 300
   });
-  return media.map(item => ({
-    type: item.type, url: item.url, hlsUrl: item.sources?.hls?.url
+  return media.map((item, index) => ({
+    type: items[index].type, url: item.url, hlsUrl: item.sources?.hls?.url
   }));
 }

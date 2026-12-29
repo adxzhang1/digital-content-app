@@ -1,6 +1,7 @@
+import { reportReasons } from "@digital-content/core/moderation";
 import { z } from "zod";
 
-export const reportReason = z.enum(["spam", "harassment", "unsafe", "rights", "other"]);
+export const reportReason = z.enum(reportReasons);
 export const openReports = "MODERATION#OPEN";
 export const closedReports = "MODERATION#CLOSED";
 export const caseKey = (caseId: string) => ({ PK: closedReports, SK: "REVIEW#" + caseId });

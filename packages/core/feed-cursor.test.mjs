@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextFeedCursor } from "../src/features/discover/feed-cursor.ts";
+import { nextFeedCursor } from "@digital-content/core/feed-cursor";
 
 test("Following visits each group once before resuming the oldest unfinished page", () => {
   const pages = [];

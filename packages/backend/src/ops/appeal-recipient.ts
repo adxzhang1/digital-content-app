@@ -1,6 +1,7 @@
 import { TransactGetCommand, type TransactGetCommandOutput } from "@aws-sdk/lib-dynamodb";
 import { isAccountId } from "../lib/account-mapping.js";
-import { caseKey, conflictMarker, publicDecision } from "../lib/moderation-queue.js";
+import { conflictMarker, publicDecision } from "../lib/moderation-queue.js";
+import { caseKey } from "../lib/reports.js";
 
 type Terminal = { print(line: string): void; ask(prompt: string): Promise<string> };
 type Read = (command: TransactGetCommand) => Promise<Pick<TransactGetCommandOutput, "Responses">>;

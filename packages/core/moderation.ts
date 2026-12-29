@@ -1,7 +1,12 @@
-export type Target = "post" | "preview" | "comment";
-export type Reason = "spam" | "harassment" | "unsafe" | "rights" | "other";
-export type Action = "resolve" | "hide-post" | "clear-preview" | "remove-comment" | "restore-post";
-export type Rationale = Reason | "no-violation" | "duplicate" | "unavailable" | "appeal" | "mistake";
+// Public API values only. The server determines which actions a reviewer can take.
+export const reportTargets = ["post", "comment", "preview"] as const;
+export const reportReasons = ["spam", "harassment", "unsafe", "rights", "other"] as const;
+export const decisionActions = ["resolve", "hide-post", "remove-comment", "clear-preview", "restore-post"] as const;
+export const decisionReasons = [...reportReasons, "no-violation", "unavailable", "duplicate", "appeal", "mistake"] as const;
+export type Target = typeof reportTargets[number];
+export type Reason = typeof reportReasons[number];
+export type Action = typeof decisionActions[number];
+export type Rationale = typeof decisionReasons[number];
 
 type Subject = {
   target: Target;
@@ -23,6 +28,7 @@ export type Decision = Subject & {
   unavailable?: true;
 };
 export type ReviewSource = { reportToken: string } | { caseId: string };
+export type ReviewMediaItem = { type: "IMAGE" | "VIDEO"; url?: string; hlsUrl?: string };
 export type Review = Subject & {
   reviewToken: string;
   status: "READY" | "HIDDEN" | "DELETED" | "MISSING";
@@ -32,7 +38,7 @@ export type Review = Subject & {
   caption?: string;
   comment?: string;
   canShowMedia: boolean;
-  media?: { type: "IMAGE" | "VIDEO"; url?: string; hlsUrl?: string }[];
+  media?: ReviewMediaItem[];
   actions: Action[];
 };
 

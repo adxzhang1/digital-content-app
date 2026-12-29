@@ -1,6 +1,7 @@
 import {
   type DynamoDBDocumentClient, GetCommand, type TransactWriteCommandInput
 } from "@aws-sdk/lib-dynamodb";
+import { reportTargets } from "@digital-content/core/moderation";
 import { z } from "zod";
 import { activityIdPattern, inboxKey } from "./activity.js";
 import { publicPreviewOf } from "./public-preview.js";
@@ -11,7 +12,7 @@ const targetRow = z.object({
   postId: id,
   profileId: id,
   commentId: id.optional(),
-  target: z.enum(["post", "comment", "preview"]).optional()
+  target: z.enum(reportTargets).optional()
 });
 export type ReviewTarget = z.infer<typeof targetRow>;
 const validTarget = (row: ReviewTarget) => !row.target || (row.target === "comment") === Boolean(row.commentId);

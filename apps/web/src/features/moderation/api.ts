@@ -1,7 +1,7 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
 import { firebaseAuth } from "@/lib/firebase";
-import type { Action, Decision, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "./types";
+import type { Action, Decision, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "@digital-content/core/moderation";
 
 export class ReviewError extends Error {
   constructor(readonly status: number) {

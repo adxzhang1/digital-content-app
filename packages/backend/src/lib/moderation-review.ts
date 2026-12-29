@@ -1,16 +1,18 @@
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
+import type { Decisions, Review } from "@digital-content/core/moderation";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { readTarget, type Reviewed } from "./moderation.js";
 import { reviewAssets, signReviewMedia } from "./moderation-media.js";
 import {
-  action, caseKey, currentReport, eligibleDecisions, hiddenCase, selection, subject, token
+  action, currentReport, eligibleDecisions, hiddenCase, selection, subject, token
 } from "./moderation-queue.js";
 import type { Moderator } from "./moderator.js";
 import { visibilityOf } from "./post-visibility.js";
 import { getProfileById } from "./profiles.js";
 import { publicPreviewOf } from "./public-preview.js";
+import { caseKey } from "./reports.js";
 import { readReference, reference, revision, StaleReview } from "./review-reference.js";
 
 const caseId = z.uuidv7();
@@ -18,7 +20,7 @@ export const caseLookup = z.strictObject({ lookupCaseId: caseId });
 
 // An appeal reference locates the same metadata the reviewer could see in
 // history. Opening the content still requires a separate, eligible review.
-export async function findCase(table: string, mod: Moderator, id: string) {
+export async function findCase(table: string, mod: Moderator, id: string): Promise<Decisions> {
   const { Item } = await documentClient.send(new GetCommand({
     TableName: table, Key: caseKey(id), ConsistentRead: true
   }));
@@ -94,7 +96,7 @@ export async function loadReview(
 
 export async function inspect(
   table: string, mod: Moderator, input: z.infer<typeof reviewRequest>
-) {
+): Promise<Review> {
   const selected = "caseId" in input ? { caseId: input.caseId }
     : await readReference(mod, "report", input.reportToken, selection);
   const withMedia = input.includeMedia === true;

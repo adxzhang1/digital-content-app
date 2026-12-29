@@ -1,4 +1,5 @@
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
+import type { FeedPosition } from "@digital-content/core/feed-cursor";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
@@ -64,7 +65,9 @@ export type Candidate = {
 
 // Both indexes use POST#<ISO time>#<id>. The last emitted key is an exclusive
 // upper bound on every partition, including ties at the same millisecond.
-export async function feedPage(query: Cursor & { limit: number }, userId?: string) {
+export async function feedPage(
+  query: Cursor & { limit: number }, userId?: string
+): Promise<FeedPosition & { candidates: Candidate[] }> {
   const { following, limit, before, afterProfile, orbitId, end } = query;
   if ((following || orbitId) && !userId) throw new Error("Viewer required for a personal feed.");
   const group = following && userId
