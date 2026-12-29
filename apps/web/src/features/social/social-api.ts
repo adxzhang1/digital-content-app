@@ -1,5 +1,5 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import type { PostVisibility } from "@digital-content/core/posts";
 
 export type Comment = {
@@ -41,16 +41,7 @@ export class SocialRequestError extends Error {
 
 async function request<T>(path: string, method = "GET", payload?: object, signal?: AbortSignal) {
   const token = await getCurrentIdToken();
-  const response = await fetch(publicConfig.apiBaseUrl + path, {
-    signal,
-    method,
-    cache: "no-store",
-    headers: {
-      authorization: "Bearer " + token,
-      ...(payload && { "content-type": "application/json" }),
-    },
-    body: payload ? JSON.stringify(payload) : undefined,
-  });
+  const response = await apiFetch(path, { token, signal, method, body: payload });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new SocialRequestError(error.message || "Something went wrong. Try again.", response.status);

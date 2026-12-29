@@ -1,5 +1,5 @@
 import type { User } from "firebase/auth";
-import { publicConfig } from "@/lib/config";
+import { apiFetch, type ApiOptions } from "@/lib/api";
 import { firebaseAuth } from "@/lib/firebase";
 
 export const topics = {
@@ -35,8 +35,6 @@ export function isCategory(value: unknown): value is Category {
   return typeof value === "string" && Object.hasOwn(topics, value);
 }
 
-const endpoint = publicConfig.apiBaseUrl + "/me/support";
-
 export class SupportAccessError extends Error {}
 
 // An account can change while Firebase refreshes a token or while a request
@@ -49,19 +47,11 @@ function checkSession(user: User) {
   if (!ownsSupportSession(user)) throw new SupportAccessError();
 }
 
-async function request(user: User, path: string, options: RequestInit) {
+async function request(user: User, path: string, options: ApiOptions) {
   checkSession(user);
   const token = await user.getIdToken();
   checkSession(user);
-  const response = await fetch(endpoint + path, {
-    ...options,
-    signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(options.signal ? [options.signal] : [])]),
-    cache: "no-store",
-    headers: {
-      authorization: "Bearer " + token,
-      ...(options.body ? { "content-type": "application/json" } : {}),
-    },
-  });
+  const response = await apiFetch("/me/support" + path, { ...options, token, timeoutMs: 15_000 });
   checkSession(user);
   if (response.status === 401 || response.status === 403) throw new SupportAccessError();
   if (response.status === 409) throw new Error("This request has changed. Refresh to see the latest conversation.");
@@ -87,7 +77,7 @@ export async function updateCase(
   action: Submission | { category: Category; revision: string },
 ): Promise<SupportCase> {
   const data = "message" in action
-    ? await request(user, "", { method: "POST", body: JSON.stringify(action) })
+    ? await request(user, "", { method: "POST", body: action })
     : await request(user, "/" + action.category + "?" + new URLSearchParams({ revision: action.revision }),
       { method: "DELETE" });
   if (data.case?.category !== action.category || !data.case.revision || !Array.isArray(data.case.messages)) {

@@ -1,5 +1,5 @@
 import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import {
   stripeDestination,
   type BillingAction,
@@ -17,16 +17,7 @@ async function request<T>(
   signal.throwIfAborted();
   const token = await getCurrentIdToken(false, uid);
   signal.throwIfAborted();
-  const response = await fetch(publicConfig.apiBaseUrl + path, {
-    signal,
-    cache: "no-store",
-    method: body ? "POST" : "GET",
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body && { "content-type": "application/json" }),
-    },
-    body: body && JSON.stringify(body),
-  });
+  const response = await apiFetch(path, { token, signal, method: body ? "POST" : "GET", body });
   const result = await response.json();
   signal.throwIfAborted();
   assertCurrentAccount(uid);

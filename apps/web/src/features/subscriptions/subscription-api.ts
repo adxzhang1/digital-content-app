@@ -1,10 +1,8 @@
 import type { User } from "firebase/auth";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch, type ApiOptions } from "@/lib/api";
 import { firebaseAuth } from "@/lib/firebase";
 import type { Profile } from "@/features/profile/profile-data";
-
-const apiBaseUrl = publicConfig.apiBaseUrl;
 
 type SubscriptionStatusResponse = {
   subscribed?: boolean;
@@ -26,20 +24,11 @@ export const profileSubscriptionQueryKey = (profileId: string) => [
 ];
 
 async function authorizedRequest<T extends { message?: string }>(
-  user: User | null, path: string, init: RequestInit = {},
+  user: User | null, path: string, options: ApiOptions = {},
 ) {
   if (!user || firebaseAuth.currentUser !== user) throw new Error("Sign in again.");
-  const idToken = await getCurrentIdToken(false, user.uid);
-  const deadline = AbortSignal.timeout(15000);
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...init,
-    cache: "no-store",
-    signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
-    headers: {
-      ...init.headers,
-      authorization: `Bearer ${idToken}`,
-    },
-  });
+  const token = await getCurrentIdToken(false, user.uid);
+  const response = await apiFetch(path, { ...options, token, timeoutMs: 15_000 });
   const data = await response.json() as T;
   // A Firebase session can change in another tab while this request runs.
   if (firebaseAuth.currentUser !== user) throw new Error("Your account changed.");

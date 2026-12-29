@@ -1,5 +1,5 @@
 import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch, type ApiOptions } from "@/lib/api";
 import type { Creator } from "@/features/discover/catalog";
 
 export const themes = ["ember", "lunar", "ocean", "citrus"] as const;
@@ -42,16 +42,9 @@ function readGuest(): Shelf {
   return { orbits, profiles: [] };
 }
 
-async function request<T>(uid: string, path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(publicConfig.apiBaseUrl + "/me/orbits" + path, {
-    ...options,
-    cache: "no-store",
-    headers: {
-      authorization: "Bearer " + await getCurrentIdToken(false, uid),
-      ...(options.body && { "content-type": "application/json" }),
-    },
-    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
-  });
+async function request<T>(uid: string, path: string, options: ApiOptions = {}): Promise<T> {
+  const token = await getCurrentIdToken(false, uid);
+  const response = await apiFetch("/me/orbits" + path, { ...options, token, timeoutMs: 15_000 });
   if (response.status === 409) throw new Error(conflict);
   if (!response.ok) throw new Error("Couldn’t update your orbits. Try again.");
   const value = await response.json();
@@ -70,7 +63,7 @@ export async function editOrbit(uid: string | null, { orbit, remove }: Change) {
     if (remove) await request(uid, "/" + orbitId + "?revision=" + encodeURIComponent(revision ?? ""), { method: "DELETE" });
     else await request(uid, "/" + orbitId, {
       method: "PUT",
-      body: JSON.stringify({ title, theme, profileIds, revision }),
+      body: { title, theme, profileIds, revision },
     });
     return;
   }

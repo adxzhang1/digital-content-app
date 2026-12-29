@@ -1,7 +1,7 @@
 import type { User } from "firebase/auth";
 import type { Action, Rationale } from "@digital-content/core/moderation";
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch, type ApiOptions } from "@/lib/api";
 import { firebaseAuth } from "@/lib/firebase";
 
 type ActivityEntry = {
@@ -39,27 +39,17 @@ export type ActivityPage = {
 };
 export type ActivityScope = "all" | "notices";
 
-const endpoint = publicConfig.apiBaseUrl + "/me/activity";
-
 export class ActivityAccessError extends Error {}
 
 function checkSession(user: User) {
   if (firebaseAuth.currentUser !== user) throw new ActivityAccessError();
 }
 
-async function request(user: User, suffix: string, options: RequestInit) {
+async function request(user: User, suffix: string, options: ApiOptions) {
   checkSession(user);
   const token = await getCurrentIdToken(false, user.uid);
   checkSession(user);
-  const response = await fetch(endpoint + suffix, {
-    ...options,
-    cache: "no-store",
-    signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(options.signal ? [options.signal] : [])]),
-    headers: {
-      authorization: "Bearer " + token,
-      ...(options.body ? { "content-type": "application/json" } : {}),
-    },
-  });
+  const response = await apiFetch("/me/activity" + suffix, { ...options, token, timeoutMs: 15_000 });
   checkSession(user);
   if (response.status === 401 || response.status === 403) throw new ActivityAccessError();
   return response;
@@ -81,7 +71,7 @@ export async function getActivity(
 export async function markRead(user: User, throughId: string) {
   const response = await request(user, "/read", {
     method: "PUT",
-    body: JSON.stringify({ throughId }),
+    body: { throughId },
   });
   if (response.status === 404) throw new Error("This activity has changed. Refresh to see the latest updates.");
   if (!response.ok) throw new Error("Couldn’t mark activity as read. Please try again.");

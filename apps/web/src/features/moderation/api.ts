@@ -1,5 +1,5 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
-import { publicConfig } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 import { firebaseAuth } from "@/lib/firebase";
 import type { Action, Decision, Decisions, Rationale, ReportFilter, Reports, Review, ReviewSource } from "@digital-content/core/moderation";
 
@@ -20,18 +20,15 @@ async function request<T>(uid: string, signal: AbortSignal, path: string, input?
   if (!navigator.onLine) throw new ReviewError(0);
   const token = await getCurrentIdToken(false, uid);
   checkSession();
-  const response = await fetch(publicConfig.apiBaseUrl + "/moderation/" + path, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  const response = await apiFetch("/moderation/" + path, {
+    token,
+    signal,
+    timeoutMs: 15_000,
     credentials: "omit",
-    cache: "no-store",
     redirect: "error",
     referrerPolicy: "no-referrer",
     method: input ? "POST" : "GET",
-    headers: {
-      authorization: "Bearer " + token,
-      ...(input && { "content-type": "application/json" }),
-    },
-    ...(input && { body: JSON.stringify(input) }),
+    body: input,
   });
   if (!response.ok) throw new ReviewError(response.status);
   const data = await response.json();
