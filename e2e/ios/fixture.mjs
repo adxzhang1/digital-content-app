@@ -22,7 +22,8 @@ const identity = {
   providerUserInfo: [{ providerId: "password", email: account.email, rawId: account.email }],
 };
 const profile = {
-  ...account, bio: "A local creator", counts: { posts: 1, likes: "12" },
+  profileId: account.profileId, username: account.username, displayName: account.displayName,
+  bio: "A local creator", counts: { posts: 1, likes: "12" },
   image: { imageId: "fixture", url: "/editorial/avatar-1.webp", width: 172, height: 172 },
 };
 const now = Date.now();
@@ -119,6 +120,9 @@ function handle(request, response) {
     const role = moderator ? "moderator" : "Orbit";
     return response.end(`<meta name="viewport" content="width=device-width"><a href="/auth/?next=%2Fme%2F">Sign in to local ${role} fixture</a>`);
   }
+  // Profile headers are public. This fixture serves the signed-in posts routes below.
+  if (path === "/api/profiles/reviewer") return json({ profile });
+  if (path === "/api/profiles/sunset") return json({ profile: visitor });
   if ((path.startsWith("/api/me") || path.startsWith("/api/profiles/") || path.startsWith("/api/posts/")) &&
       request.headers.authorization !== "Bearer fixture-id") {
     return json({ message: "Sign in to the fixture" }, 401);
@@ -167,9 +171,7 @@ function handle(request, response) {
     case "/api/me/saved": return json({ saved: [{
       postId: "post_saved", username: "sunset", caption: "Saved landscape", thumbnail: "/editorial/05.webp",
     }] });
-    case "/api/profiles/reviewer": return json({ profile });
     case "/api/profiles/reviewer/posts": return json({ posts: [post] });
-    case "/api/profiles/sunset": return json({ profile: visitor });
     case "/api/profiles/sunset/posts": return json({ posts: landscapes });
     default:
       return serve(request, response, () => json({ message: "No fixture" }, 404));

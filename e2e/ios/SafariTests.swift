@@ -315,12 +315,47 @@ final class SafariTests: XCTestCase {
         if dismiss.waitForExistence(timeout: 3) { dismiss.tap() }
         XCTAssertTrue(safari.staticTexts["Orbit Reviewer"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(safari.staticTexts["After sunset"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(safari.buttons["Edit profile"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(safari.buttons["Reload profile"].exists)
         capture("Creator Studio")
+    }
+
+    private func checkProfileEditor() {
+        let web = safari.webViews.firstMatch
+        let edit = web.buttons["Edit profile"].firstMatch
+        edit.tap()
+        let bio = web.textViews.firstMatch
+        let save = web.buttons["Save"].firstMatch
+        XCTAssertTrue(bio.waitForExistence(timeout: 5))
+        XCTAssertEqual(bio.value as? String, "A local creator")
+        XCTAssertFalse(save.isEnabled)
+        bio.tap()
+        bio.typeText("Sketches")
+        let changed = bio.value as? String
+        XCTAssertTrue(changed?.contains("Sketches") == true)
+        device.orientation = .landscapeRight
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(bio.value as? String, changed)
+        capture("Profile bio in landscape")
+        device.orientation = .portrait
+        XCTAssertTrue(save.isEnabled)
+        let close = web.buttons["Close edit profile"].firstMatch
+        close.tap()
+        let discard = safari.buttons["OK"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(bio.waitForExistence(timeout: 5))
+        XCTAssertEqual(bio.value as? String, "A local creator")
+        XCTAssertFalse(save.isEnabled)
+        close.tap()
     }
 
     func testCreator() {
         fixtureLogin()
         defer { device.orientation = .portrait }
+        checkProfileEditor()
         safari.buttons["New post"].firstMatch.tap()
         let caption = safari.webViews.firstMatch.textViews.firstMatch
         XCTAssertTrue(caption.waitForExistence(timeout: 5))
