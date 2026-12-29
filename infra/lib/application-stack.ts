@@ -13,12 +13,6 @@ import {
   HttpLambdaAuthorizer,
   HttpLambdaResponseType
 } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
-import {
-  AttributeType,
-  BillingMode,
-  ProjectionType,
-  Table
-} from "aws-cdk-lib/aws-dynamodb";
 import { Rule } from "aws-cdk-lib/aws-events";
 import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import {
@@ -45,16 +39,11 @@ import {
 } from "aws-cdk-lib/aws-iam";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
-import {
-  Bucket,
-  BlockPublicAccess,
-  HttpMethods,
-  ObjectOwnership
-} from "aws-cdk-lib/aws-s3";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
 import { Queue, QueueEncryption, RedrivePermission } from "aws-cdk-lib/aws-sqs";
 import { createMediaLayer } from "./media-layer.js";
 import { bindModerationAccess } from "./moderation-access.js";
+import { createMediaStorage, createTables } from "./storage.js";
 import { createWebHosting } from "./web-hosting.js";
 
 const handlers = fileURLToPath(new URL("../../packages/backend/src/handlers/", import.meta.url));
@@ -120,87 +109,8 @@ export class ApplicationStack extends cdk.Stack {
       ? secureParameter("StripeConfigParameter", "stripe-config")
       : undefined;
 
-    const key = (name: string) => ({ name, type: AttributeType.STRING });
-    const table = (id: string, timeToLiveAttribute?: string) => new Table(this, id, {
-      partitionKey: key("PK"),
-      sortKey: key("SK"),
-      billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-      deletionProtection: production,
-      pointInTimeRecoverySpecification: production
-        ? { pointInTimeRecoveryEnabled: true }
-        : undefined,
-      timeToLiveAttribute
-    });
-    const posts = table("PostsTable", "expiresAt");
-    posts.addGlobalSecondaryIndex({
-      indexName: "GSI1",
-      partitionKey: key("GSI1PK"),
-      sortKey: key("GSI1SK"),
-      projectionType: ProjectionType.ALL
-    });
-    posts.addGlobalSecondaryIndex({
-      indexName: "GSI2",
-      partitionKey: key("GSI2PK"),
-      sortKey: key("GSI2SK"),
-      projectionType: ProjectionType.KEYS_ONLY
-    });
-    const tables = {
-      posts,
-      users: table("UsersTable"),
-      profiles: table("ProfilesTable", "uploadExpiresAt"),
-      subscriptions: table("SubscriptionsTable")
-    };
-
-    // A private request must never be reachable by post or profile handlers.
-    // Only open requests have index keys, and message bodies stay off the index.
-    const support = table("SupportTable", "expiresAt");
-    support.addGlobalSecondaryIndex({
-      indexName: "OpenRequests",
-      partitionKey: key("queue"),
-      sortKey: key("position"),
-      projectionType: ProjectionType.KEYS_ONLY
-    });
-
-    const mediaBucket = new Bucket(this, "MediaBucket", {
-      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
-      enforceSSL: true,
-      cors: [{
-        allowedMethods: [HttpMethods.POST],
-        allowedOrigins: origins,
-        allowedHeaders: ["*"],
-        maxAge: 600
-      }],
-      // The new prefixes contain temporary inputs only. Existing customer
-      // originals and processed media are outside the expiration rules.
-      lifecycleRules: ["posts/original-v2/", "posts/input-v2/", "profiles/original-v2/"].map(prefix => ({
-        prefix,
-        expiration: cdk.Duration.days(30)
-      })),
-      removalPolicy: production ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
-      autoDeleteObjects: !production
-    });
-    if (!production) {
-      // Preserve the legacy dev custom resource as well as the bucket.
-      // Removing that resource during an update could trigger a purge.
-      // The L2 auto-delete construct requires DESTROY at validation. Set the
-      // retention policies on the generated CloudFormation resources directly.
-      const bucket = mediaBucket.node.defaultChild as cdk.CfnResource;
-      bucket.addOverride("DeletionPolicy", "Retain");
-      bucket.addOverride("UpdateReplacePolicy", "Retain");
-      const cleanup = mediaBucket.node.findChild("AutoDeleteObjectsCustomResource");
-      (cleanup.node.defaultChild as cdk.CfnResource).applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
-    }
-
-    // Keep the existing private bucket and its cleanup resource in place.
-    // Previously delivered media logs age out under the seven-day rule.
-    new Bucket(this, "CloudFrontLogsBucket", {
-      autoDeleteObjects: true,
-      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
-      lifecycleRules: [{ expiration: cdk.Duration.days(7) }],
-      objectOwnership: ObjectOwnership.OBJECT_WRITER,
-      removalPolicy: cdk.RemovalPolicy.DESTROY
-    });
+    const { tables, support } = createTables(this, production);
+    const mediaBucket = createMediaStorage(this, production, origins);
     const mediaLayer = createMediaLayer(this);
 
     // Keep environment bindings and their permissions together. Preserve the
