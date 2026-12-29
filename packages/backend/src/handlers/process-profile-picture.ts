@@ -1,9 +1,6 @@
 import type { SQSEvent } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import {
-  DeleteObjectsCommand,
-  GetObjectCommand
-} from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import {
   DeleteCommand,
   GetCommand,
@@ -12,9 +9,8 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { processingMedia } from "../lib/media-handoff.js";
 import { imageBatch } from "../lib/image-batch.js";
-import { imageInput } from "../lib/image-input.js";
+import { loadImage } from "../lib/image-input.js";
 import { processMediaBatch, shouldRetry } from "../lib/media-batch.js";
-import { maxImageBytes } from "../lib/upload-quota.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { activeOwnerCondition, activeProfileCondition } from "../lib/profile-state.js";
@@ -185,18 +181,7 @@ async function processProfilePicture(profileId: string, imageId: string, attempt
     if (newerThan(imageId, currentId(profile)) === false) {
       throw new SupersededPicture("A newer profile picture is active.");
     }
-    const original = await s3Client.send(
-      new GetObjectCommand({
-        Bucket: mediaBucketName,
-        Key: image.originalKey
-      })
-    );
-
-    if (!original.Body || (original.ContentLength ?? 0) > maxImageBytes) {
-      throw new Error("Invalid profile picture size.");
-    }
-
-    const { source, info } = await imageInput(await original.Body.transformToByteArray());
+    const { source, info } = await loadImage(mediaBucketName, image.originalKey, "Invalid profile picture size.");
     const { width, height } = info;
     const size = Math.min(width, height, 320);
     const prepareSquare = async (edge: number, quality: number) => {

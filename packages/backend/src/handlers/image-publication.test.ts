@@ -4,6 +4,7 @@ import type { SQSEvent } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { maxImageBytes } from "@digital-content/core/media";
 import sharp from "sharp";
 import { documentClient } from "../lib/dynamodb.js";
 import { s3Client } from "../lib/s3.js";
@@ -21,7 +22,7 @@ const post = {
 };
 const batch = { Records: [{ messageId: "job", body: '{"postId":"post"}' }] } as SQSEvent;
 
-for (const failure of ["malformed photo", "partial PUT", "ambiguous commit", "suspension"] as const) {
+for (const failure of ["malformed photo", "oversized photo", "partial PUT", "ambiguous commit", "suspension"] as const) {
   test(`album failure during ${failure} never deletes originals or potentially live media`, async t => {
     const { handler } = await import("./process-post-media.js");
     const photo = await sharp({
@@ -30,6 +31,7 @@ for (const failure of ["malformed photo", "partial PUT", "ambiguous commit", "su
     const writes: string[] = [];
     const deleted: string[] = [];
     let originals = 0;
+    let buffered = 0;
     let published = 0;
     let failed = 0;
     t.mock.method(console, "error", () => {});
@@ -58,7 +60,14 @@ for (const failure of ["malformed photo", "partial PUT", "ambiguous commit", "su
       if (command instanceof GetObjectCommand) {
         originals++;
         const broken = failure === "malformed photo" && originals === 2;
-        return { Body: { transformToByteArray: async () => broken ? Buffer.from("invalid") : photo } };
+        const oversized = failure === "oversized photo" && originals === 2;
+        return {
+          ContentLength: oversized ? maxImageBytes + 1 : photo.length,
+          Body: { transformToByteArray: async () => {
+            buffered++;
+            return broken ? Buffer.from("invalid") : photo;
+          } }
+        };
       }
       if (command instanceof DeleteObjectsCommand) {
         deleted.push(...command.input.Delete!.Objects!.map(item => item.Key!));
@@ -75,9 +84,11 @@ for (const failure of ["malformed photo", "partial PUT", "ambiguous commit", "su
     const result = await handler(batch);
     assert.deepEqual(result.batchItemFailures, failure === "suspension" ? [] : [{ itemIdentifier: "job" }]);
     assert.equal(originals, 2);
+    assert.equal(buffered, failure === "oversized photo" ? 1 : 2);
     assert.equal(published, failure === "ambiguous commit" || failure === "suspension" ? 1 : 0);
     assert.equal(failed, failure === "ambiguous commit" ? 0 : 1);
-    assert.equal(writes.length, failure === "malformed photo" ? 0 : failure === "partial PUT" ? 2 : 3);
+    const invalidImage = failure === "malformed photo" || failure === "oversized photo";
+    assert.equal(writes.length, invalidImage ? 0 : failure === "partial PUT" ? 2 : 3);
     assert.deepEqual(deleted, failure === "partial PUT" || failure === "suspension" ? writes : []);
   });
 }
