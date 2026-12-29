@@ -5,18 +5,16 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { ImagePlus, MapPinOff } from "lucide-react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { imageTypes, isImageType, maxImageBytes } from "@digital-content/core/media";
 import { useAuth } from "@/features/auth/auth-provider";
 import { firebaseAuth } from "@/lib/firebase";
-import { maxPhotoBytes } from "@/features/create-post/media";
 import { avatarInitial } from "@/features/profile/avatar-initial";
+import { profileQueryKey, type Profile } from "@/features/profile/profile-api";
 import {
-  createProfilePictureUpload,
   finishProfilePicture,
-  profileQueryKey,
-  uploadProfilePictureFile,
+  uploadProfilePicture,
   type PictureAttempt,
-  type Profile,
-} from "@/features/profile/profile-api";
+} from "@/features/profile/profile-picture-api";
 import { Modal } from "@/ui/modal";
 import { useUnsavedEditor } from "../use-unsaved-editor";
 import styles from "../page.module.css";
@@ -27,6 +25,8 @@ type EditProfilePictureProps = {
   onUpdated: (profile: Profile) => void;
   username: string;
 };
+
+const photoLimit = `${maxImageBytes / 1024 ** 2} MB`;
 
 const labels = {
   save: "Save",
@@ -88,12 +88,8 @@ function PictureEditor({
     URL.revokeObjectURL(imagePreviewUrlRef.current);
     imagePreviewUrlRef.current = "";
 
-    if (
-      !file.size ||
-      file.size > maxPhotoBytes ||
-      !["image/jpeg", "image/png", "image/webp"].includes(file.type)
-    ) {
-      setError("Choose a non-empty JPEG, PNG or WebP photo up to 10 MB.");
+    if (!file.size || file.size > maxImageBytes || !isImageType(file.type)) {
+      setError(`Choose a non-empty JPEG, PNG or WebP photo up to ${photoLimit}.`);
       setImageFile(null);
       setImagePreviewUrl("");
       return;
@@ -122,11 +118,10 @@ function PictureEditor({
         setPhase("uploading");
         setImageProgress(0);
         const before = client.getQueryData<Profile>(key);
-        const reservation = await createProfilePictureUpload(imageFile, session);
-        await uploadProfilePictureFile(imageFile, reservation.upload, session, setImageProgress);
+        const imageId = await uploadProfilePicture(imageFile, session, setImageProgress);
         if (!current()) return;
         attempt = {
-          imageId: reservation.imageId,
+          imageId,
           previousId: before?.profileId !== profileId ? undefined
             : before.image ? before.image.imageId || undefined : null,
         };
@@ -210,14 +205,14 @@ function PictureEditor({
               <span id={hint + "-action"}>{imageFile ? "Choose another photo" : "Choose photo"}</span>
               <input
                 disabled={busy}
-                accept="image/jpeg,image/png,image/webp"
+                accept={imageTypes.join(",")}
                 aria-label="Profile picture"
                 aria-describedby={hint + "-action " + hint}
                 onChange={(event) => handleImageChange(event.target.files?.[0])}
                 type="file"
               />
             </label>
-            <span className={photo.formats} id={hint}>JPEG, PNG or WebP · <span>Up to 10 MB</span></span>
+            <span className={photo.formats} id={hint}>JPEG, PNG or WebP · <span>Up to {photoLimit}</span></span>
           </div>
         </div>
 
