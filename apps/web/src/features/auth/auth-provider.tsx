@@ -42,12 +42,6 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-export const getAuthSessionError = (session: AuthSessionState) =>
-  session.status === "error" ? session.message : "";
-
-export const isAuthSessionReady = (session: AuthSessionState) =>
-  session.status === "ready";
-
 export const isAuthSessionLoading = (session: AuthSessionState) =>
   session.status === "checking_firebase" ||
   session.status === "checking_account";
