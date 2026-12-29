@@ -2,6 +2,8 @@
 
 These XCUITests run the web app in Mobile Safari on a Mac with full Xcode 16 or newer and an iOS 18+ simulator runtime. Use a dedicated, already booted iPhone simulator with its default name, English language, portrait lock off, Reduce Motion off and Safari setup complete. Use a signed-out Safari profile. Existing likes and saves on the gallery can stay in place. The tests open tabs, rotate the device, briefly switch to Settings and return to Safari. They leave the device running.
 
+For a full keyboard pass, focus the Safari address field on the test iPhone and check that the letter keys appear. If you see only a toolbar, use **Device → Keyboard → Toggle Software Keyboard** in Device Hub or Simulator. Dismiss the address field before starting. Restore the previous keyboard setting when done.
+
 ## Guest flows
 
 Start the [local app](../../README.md#run-locally) from the repository root with `npm run dev -w web -- --hostname 127.0.0.1 --port 3030`. In another terminal, use the UDID of your test iPhone.
@@ -18,7 +20,7 @@ The gallery check verifies rotation, the five action targets inside the current 
 
 Explore checks that a landscape search field stays visible above the keyboard or dismisses it with guidance if there is too little space. It verifies that returning to portrait restores the original page scale and opens a matching Orbit Original from search.
 
-Only the temporary guest fixture creates a local orbit. It checks that consecutive creator taps keep their positions, the keyboard leaves the search result and Create button usable, and the selection survives clearing search, rotating and switching apps. It then saves and reopens the orbit and checks that an unchanged lineup cannot submit again.
+Only the temporary guest fixture creates a local orbit. It checks that consecutive creator taps keep their positions, the keyboard leaves the search result and Create button usable, and the selection survives clearing search, rotating and switching apps. Back in landscape, the keyboard must be gone and both fields and Create must be reachable. After saving and reopening the orbit, it verifies that the creator removal and close buttons are reachable and that an unchanged lineup cannot submit again.
 
 ## Signed-in creator fixture
 
@@ -30,7 +32,7 @@ ORBIT_SIM_UDID='<test iPhone UDID>' ./e2e/ios/run.sh --fixture
 
 The fixture builds a separate static export in a temporary directory and starts a one-use server on a random loopback port. It ignores `ORBIT_BASE_URL`, uses Firebase's emulator transport with a local stub for sign-in and account lookup, and restricts browser requests to the same origin. The fixture API returns sample creator data and rejects writes.
 
-The Studio test opens the public profile, edits the bio, rotates the phone and discards the edit. Reopening the editor must show the original bio. It then saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a public preview stays above the keyboard and survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone while editing a draft and a private support reply. Canceling navigation preserves the unsent reply. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears.
+The Studio test opens the public profile, edits the bio, rotates the phone, verifies that Close is still reachable and discards the edit. Reopening the editor must show the original bio. It then saves and edits a text draft in Safari's local IndexedDB and checks Insights, Activity and Saved. It verifies that a public preview stays above the keyboard and survives an app switch, keyboard dismissal and draft restoration, then disappears when the audience changes to Public. It rotates the phone while editing a draft and a private support reply. Canceling navigation preserves the unsent reply. After sign-out it uses Safari Back to check that the private conversation stays hidden, then checks that the saved post disappears.
 
 The discussion test opens a two-post creator feed from the list layout of Saved, using the same routing function as CloudFront. It checks the comment field and send control against Safari's keyboard toolbar. Rotating, switching apps, reading the full caption and reopening the thread must preserve its text. A swipe to the second post must show an empty composer there. Closing the viewer must restore the Saved list.
 

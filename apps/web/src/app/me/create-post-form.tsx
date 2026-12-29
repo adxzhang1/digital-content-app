@@ -49,7 +49,6 @@ export function CreatePostForm({
   const [videoTooLong, setVideoTooLong] = useState(false);
   const [progress, setProgress] = useState(0);
   const upload = useRef<AbortController | null>(null);
-  const form = useRef<HTMLFormElement>(null);
   const busy = phase !== "editing";
   const publicPreview = previewFor(visibility, preview);
   const content = { profileId, caption, visibility, publicPreview };
@@ -61,30 +60,6 @@ export function CreatePostForm({
   const canSave = dirty && Boolean(caption.trim() || files.length || publicPreview);
 
   useEffect(() => () => upload.current?.abort(), []);
-
-  useEffect(() => {
-    const dialog = form.current?.closest("dialog");
-    if (!dialog || !navigator.maxTouchPoints) return;
-    // Safari can retain the portrait keyboard's page and dialog offsets
-    // after rotation. Reset once when the two-column composer takes over.
-    const landscape = matchMedia("(min-width: 640px) and (max-height: 520px)");
-    const pageTop = window.scrollY;
-    let frame = 0;
-    function reframe() {
-      cancelAnimationFrame(frame);
-      if (!landscape.matches) return;
-      frame = requestAnimationFrame(() => {
-        if (!dialog?.open) return;
-        dialog.scrollTop = 0;
-        window.scrollTo({ top: pageTop, behavior: "instant" });
-      });
-    }
-    landscape.addEventListener("change", reframe);
-    return () => {
-      cancelAnimationFrame(frame);
-      landscape.removeEventListener("change", reframe);
-    };
-  }, [screen]);
 
   useUnsavedEditor(dirty, busy);
 
@@ -233,7 +208,7 @@ export function CreatePostForm({
   return (
     <Modal title={draft ? "Edit draft" : "New post"} onClose={close}>
       <div className={styles.composer}>
-        <form ref={form} onSubmit={event => { event.preventDefault(); void publish(); }}>
+        <form onSubmit={event => { event.preventDefault(); void publish(); }}>
           <KeyboardGuide />
           <fieldset disabled={busy}>
             <MediaPicker

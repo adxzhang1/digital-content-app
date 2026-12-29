@@ -278,12 +278,13 @@ final class SafariTests: XCTestCase {
         device.orientation = .landscapeLeft
         switchApps()
         XCTAssertEqual(name.value as? String, "Camera club")
+        XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
         capture("Orbit after rotating and switching apps")
+        XCTAssertTrue(name.isHittable)
+        XCTAssertTrue(create.isHittable)
         device.orientation = .portrait
-        if safari.keyboards.firstMatch.exists {
-            safari.buttons["Done"].firstMatch.tap()
-            XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        }
+        XCTAssertFalse(safari.keyboards.firstMatch.exists)
         XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
         create.tap()
         let edit = web.buttons["Edit Camera club"].firstMatch
@@ -293,7 +294,10 @@ final class SafariTests: XCTestCase {
         let save = web.buttons["Save changes"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
-        XCTAssertTrue(web.buttons["Remove Sofia Rossi"].firstMatch.exists)
+        let removeSofia = web.buttons["Remove Sofia Rossi"].firstMatch
+        XCTAssertTrue(removeSofia.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(web.buttons["Close edit orbit"].firstMatch.isHittable)
+        capture("Reopened guest orbit")
         web.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
     }
@@ -336,10 +340,11 @@ final class SafariTests: XCTestCase {
         device.orientation = .landscapeRight
         XCTAssertTrue(safari.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(bio.value as? String, changed)
+        let close = web.buttons["Close edit profile"].firstMatch
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
         capture("Profile bio in landscape")
         device.orientation = .portrait
         XCTAssertTrue(save.isEnabled)
-        let close = web.buttons["Close edit profile"].firstMatch
         close.tap()
         let discard = safari.buttons["OK"].firstMatch
         XCTAssertTrue(discard.waitForExistence(timeout: 5))

@@ -26,7 +26,32 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
   useEffect(() => {
-    if (ref.current) return openDialog(ref.current);
+    const dialog = ref.current;
+    if (!dialog) return;
+    const pageTop = window.scrollY;
+    const close = openDialog(dialog);
+    if (!navigator.maxTouchPoints || !dialog.querySelector("input, textarea")) return close;
+
+    // Safari can retain the keyboard pan on a second resize after rotating.
+    // Restore the editor header on rotation and correct a clipped page without
+    // moving a field while someone is typing or zoomed in.
+    let landscape = window.innerWidth > window.innerHeight;
+    const reframe = () => {
+      const previous = landscape;
+      landscape = window.innerWidth > window.innerHeight;
+      if (window.visualViewport?.scale !== 1 || dialog.querySelector("input:focus, textarea:focus")) return;
+      if (landscape && !previous) dialog.scrollTop = 0;
+      if (dialog.getBoundingClientRect().top < 0) {
+        window.scrollTo({ top: pageTop, behavior: "instant" });
+      }
+    };
+    window.addEventListener("resize", reframe);
+    window.visualViewport?.addEventListener("resize", reframe);
+    return () => {
+      window.removeEventListener("resize", reframe);
+      window.visualViewport?.removeEventListener("resize", reframe);
+      close();
+    };
   }, []);
   return (
     <dialog

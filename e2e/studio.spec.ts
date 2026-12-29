@@ -514,6 +514,16 @@ test("portrait typing keeps the caption and preview above the keyboard without l
     });
     await preview.tap();
     const initial = await scroll();
+    // Some keyboards shrink the layout below its width without rotating
+    // the device. Keep the focused input at the same scroll position.
+    await page.evaluate(() => {
+      const height = Object.getOwnPropertyDescriptor(window, "innerHeight")!;
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 340 });
+      window.dispatchEvent(new Event("resize"));
+      Object.defineProperty(window, "innerHeight", height);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(await scroll()).toBe(initial);
     await keyboard(page, 390, 57);
     await expectTypingSpace(preview);
     await preview.pressSequentially("Waterfalls in three frames.");
