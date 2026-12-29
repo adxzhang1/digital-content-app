@@ -1,20 +1,17 @@
 // Local-only Mobile Safari fixtures. Only the temporary export uses Firebase's
 // emulator transport. No .env files, backend code or credentials are copied.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { json as readJson } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
-import sirv from "sirv";
+import { serveExport } from "../../scripts/serve-export.mjs";
 
 const work = process.argv[2];
 if (!work) throw new Error("Supply the runner's temporary directory.");
 const moderator = process.argv[3] === "--moderation";
 const project = fileURLToPath(new URL("../../", import.meta.url));
-// Use the same exported profile and post shells as the deployed site.
-const rewrite = runInNewContext(readFileSync(join(project, "infra/lib/web-router.js"), "utf8") + "\nhandler");
 const app = join(work, "web");
 const account = {
   userId: "fixture-user", profileId: "fixture-profile", username: "reviewer",
@@ -175,7 +172,6 @@ function handle(request, response) {
     case "/api/profiles/sunset": return json({ profile: visitor });
     case "/api/profiles/sunset/posts": return json({ posts: landscapes });
     default:
-      request.url = rewrite({ request: { uri: path } }).uri;
       return serve(request, response, () => json({ message: "No fixture" }, 404));
   }
 }
@@ -200,6 +196,6 @@ execFileSync(process.execPath, [join(app, "node_modules/next/dist/bin/next"), "b
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: "localhost", NEXT_PUBLIC_FIREBASE_APP_ID: "orbit-fixture",
   },
 });
-const serve = sirv(join(app, "out"), { maxAge: 0 });
+const serve = serveExport(join(app, "out"));
 writeFileSync(join(work, "origin"), origin);
 console.log("Local Orbit fixture", origin);
