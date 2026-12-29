@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { chromium } from "@playwright/test";
 import { CheckFailed, check } from "./dev-acceptance-context.mjs";
 
 // A disposable browser signs in to the deployed site. The browser can read
