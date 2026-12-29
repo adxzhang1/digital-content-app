@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -117,6 +117,7 @@ function Directory({ search: initial, focus, topic, people }: {
   const timer = useRef(0);
   const composing = useRef(false);
   const mirrored = useRef<string[]>([]);
+  const source = useRef<{ url: string; focus: boolean } | null>(null);
 
   function cancelPending() {
     window.clearTimeout(timer.current);
@@ -164,10 +165,23 @@ function Directory({ search: initial, focus, topic, people }: {
     };
   }, []);
 
+  const keepEarlyInput = useEffectEvent(() => {
+    const field = input.current;
+    if (field && field.value !== initial) updateSearch(field.value, true);
+  });
+
   useLayoutEffect(() => {
+    const url = directoryUrl(topic, people, initial);
+    const previous = source.current;
+    if (previous?.url === url && previous.focus === focus) return;
+    source.current = { url, focus };
+    // The server-rendered input can already contain text when React takes over.
+    // Adopt it once, including when Strict Mode replays the layout effect.
+    if (!previous) return keepEarlyInput();
+
     // Next can commit a previous replaceState between two native input
     // events. Only external navigation should change text or move the caret.
-    const committed = mirrored.current.lastIndexOf(directoryUrl(topic, people, initial));
+    const committed = mirrored.current.lastIndexOf(url);
     if (committed !== -1) {
       // Next can skip intermediate updates when multiple edits settle together.
       mirrored.current.splice(0, committed + 1);

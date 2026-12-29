@@ -93,6 +93,28 @@ test("editing in the middle preserves the caret and incomplete composition stays
   }
 });
 
+test("Explore keeps text entered as soon as the search field appears", async ({ page }) => {
+  await mockSearch(page, () => ({ json: { profiles: [] } }));
+  let release!: () => void;
+  const scripts = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/_next/static/**/*.js*", async route => {
+    await scripts;
+    await route.fallback();
+  });
+  const field = input(page);
+  await page.goto("/explore/", { waitUntil: "commit" });
+  await page.waitForFunction(() => document.readyState !== "loading");
+  // Next dev can show the field before hydration. The static export mounts it in JS.
+  const prerendered = await field.isVisible();
+  if (prerendered) await field.pressSequentially("M");
+  release();
+  if (!prerendered) await field.pressSequentially("M");
+  await expect(page).toHaveURL("/explore/?q=M");
+  await field.pressSequentially("ia");
+  await expect(field).toHaveValue("Mia");
+  await expect(page).toHaveURL("/explore/?q=Mia");
+});
+
 test("early link taps save the draft and URL navigation overrides an unfinished edit", async ({ page }) => {
   await mockSearch(page, () => ({ json: { profiles: [] } }));
   await page.goto("/explore/");
