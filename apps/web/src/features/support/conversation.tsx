@@ -3,7 +3,7 @@ import type { User } from "firebase/auth";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FilePlus2, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
-import { KeyboardGuide } from "@/app/keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { appealPath, useAppealNotice } from "./appeal-notice";
 import { discardQuestion, useDraftGuard } from "./use-draft-guard";
 import {

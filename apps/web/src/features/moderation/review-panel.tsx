@@ -1,6 +1,6 @@
 import { ArrowLeft, Eye, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import type { View } from "./api";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
 import { ReviewMedia } from "./review-media";

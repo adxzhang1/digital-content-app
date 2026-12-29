@@ -5,7 +5,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { KeyboardGuide } from "@/app/keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useAuth } from "@/features/auth/auth-provider";
 import { avatarInitial } from "@/features/profile/avatar-initial";
 import type { Profile } from "@/features/profile/profile-data";

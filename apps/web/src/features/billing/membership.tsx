@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Ticket } from "lucide-react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import type { AppAccount } from "@/features/auth/account-api";
 import {

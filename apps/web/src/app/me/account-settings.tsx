@@ -6,8 +6,8 @@ import Link from "next/link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authMessage } from "@/features/auth/flow";
 import { requestPasswordReset, signOutCurrentUser } from "@/lib/auth-client";
-import { CopyLink } from "../copy-link";
-import { Modal } from "../modal";
+import { CopyLink } from "@/ui/copy-link";
+import { Modal } from "@/ui/modal";
 import styles from "./account-settings.module.css";
 
 export function AccountSettings({ onClose }: { onClose: () => void }) {

@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Images, LockKeyhole, Orbit, Play, Search, X } from "lucide-react";
-import { KeyboardGuide } from "@/app/keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { Avatar, CreatorRow, Follow } from "@/features/discover/creator";
 import { useCreatorSearch } from "@/features/discover/use-creator-search";
 import { useFeed } from "@/features/discover/use-feed";

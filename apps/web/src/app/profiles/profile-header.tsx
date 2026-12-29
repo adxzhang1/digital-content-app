@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Crown, Link2, Orbit as Planet, PencilLine } from "lucide-react";
-import { CopyLink } from "@/app/copy-link";
+import { CopyLink } from "@/ui/copy-link";
 import { useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import { avatarInitial } from "@/features/profile/avatar-initial";

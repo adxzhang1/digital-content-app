@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, LockKeyhole } from "lucide-react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { postHeadline, type ProfilePostDetail } from "@/features/profile/profile-data";
 import { postDetailQueryKey } from "@/features/profile/profile-post-api";

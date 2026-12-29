@@ -1,8 +1,7 @@
 "use client";
 
-import { openDialog } from "@/app/dialog-lifetime";
-
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { openDialog } from "./dialog-lifetime";
 import styles from "./modal.module.css";
 
 // A native dialog receives backdrop events on the dialog element itself.
@@ -27,9 +26,7 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   const outside = useRef(false);
   useEffect(() => {
-    const dialog = ref.current!;
-    const closeDialog = openDialog(dialog);
-    return closeDialog;
+    if (ref.current) return openDialog(ref.current);
   }, []);
   return (
     <dialog

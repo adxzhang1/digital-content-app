@@ -3,7 +3,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Check, Plus, Search, Trash2, X } from "lucide-react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { getSubscriptionsPage, subscriptionsQueryKey } from "@/features/subscriptions/subscription-api";
 import { uniqueCreators, type Creator } from "@/features/discover/catalog";

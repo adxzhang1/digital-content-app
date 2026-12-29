@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowUpRight, ArrowRight, Check, Copy, Orbit as Planet, Pencil, Plus, X } from "lucide-react";
 import { signInLink, usernamePattern } from "@/features/auth/flow";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import { getProfile, profileQueryKey } from "@/features/profile/profile-api";
 import { collections, uniqueCreators, type Creator } from "@/features/discover/catalog";
 import { Avatar } from "@/features/discover/creator";

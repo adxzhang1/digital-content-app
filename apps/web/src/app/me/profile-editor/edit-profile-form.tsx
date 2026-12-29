@@ -9,8 +9,8 @@ import {
   updateCurrentProfile,
   type Profile,
 } from "@/features/profile/profile-api";
-import { Modal } from "../../modal";
-import { KeyboardGuide } from "../../keyboard-guide";
+import { Modal } from "@/ui/modal";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useUnsavedEditor } from "../use-unsaved-editor";
 import styles from "../page.module.css";
 

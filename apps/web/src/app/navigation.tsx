@@ -11,7 +11,7 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { navigationSignInLink } from "@/features/auth/flow";
 import { signOutCurrentUser } from "@/lib/auth-client";
 import { MutedCreators } from "./muted-creators";
-import { Modal } from "./modal";
+import { Modal } from "@/ui/modal";
 import styles from "./navigation.module.css";
 
 const destinations: [string, string, LucideIcon][] = [

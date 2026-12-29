@@ -9,7 +9,7 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CopyLink } from "@/app/copy-link";
+import { CopyLink } from "@/ui/copy-link";
 import { isAuthSessionLoading, useAuth } from "@/features/auth/auth-provider";
 import { signInLink } from "@/features/auth/flow";
 import type { AppAccount } from "@/features/auth/account-api";

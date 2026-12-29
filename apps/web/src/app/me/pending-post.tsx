@@ -7,7 +7,7 @@ import {
 import { draftsKey, loadDraft, removeDraft, setSubmission } from "@/features/create-post/drafts";
 import { profileQueryKey } from "@/features/profile/profile-api";
 import { profilePostsQueryKey } from "@/features/profile/profile-post-api";
-import { Modal } from "../modal";
+import { Modal } from "@/ui/modal";
 import styles from "./create-post.module.css";
 
 export type PendingPost = {

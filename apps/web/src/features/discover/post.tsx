@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Aperture, BookOpen, Crown, LockKeyhole, MapPin, Maximize2, Minimize2, UsersRound } from "lucide-react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import { useAuth } from "@/features/auth/auth-provider";
 import { accessPrompt } from "@/features/profile/access-prompt";
 import { activePostRefreshOptions, mediaExpiresAt, refreshDelay } from "@/features/profile/media-refresh";

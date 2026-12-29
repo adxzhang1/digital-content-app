@@ -1,7 +1,7 @@
 import { Bookmark, Copy, UserRoundPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import type { AppAccount } from "@/features/auth/account-api";
 import { copyGuestSaves, useEditorial } from "./editorial";
 import styles from "./guest-originals.module.css";

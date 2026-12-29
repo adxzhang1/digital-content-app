@@ -19,7 +19,7 @@ import {
   type AppAccount,
 } from "@/features/auth/account-api";
 import { clearSessionCache } from "./session-cache";
-import { guardSessionHistory, recordSession, type HistorySession } from "./session-history";
+import { guardSessionHistory, recordSession, type HistorySession } from "@/lib/session-history";
 
 export type AccountState = "unauthenticated" | "needs_onboarding" | "ready";
 

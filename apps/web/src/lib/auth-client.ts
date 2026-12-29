@@ -7,7 +7,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from "firebase/auth";
-import { completeSignOut } from "@/features/auth/session-history";
+import { completeSignOut } from "./session-history";
 import { firebaseAuth } from "./firebase";
 
 export function assertCurrentAccount(uid: string) {

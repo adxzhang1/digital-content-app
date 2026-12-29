@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { CircleCheck, Film, Heart, Images, MessageCircle, Pencil, Search, UploadCloud } from "lucide-react";
-import { KeyboardGuide } from "@/app/keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { useProfilePosts } from "@/features/profile/use-profile-posts";
 import { useThumbnailRefresh } from "@/features/profile/use-thumbnail-refresh";
 import type { ProfilePostSummary } from "@/features/profile/profile-data";

@@ -11,10 +11,10 @@ import { mediaError, uploadInBatches } from "@/features/create-post/media";
 import {
   allowsPublicPreview, audiences, canPublish, previewFor, type PublishAudience,
 } from "@/features/create-post/studio";
-import { Modal } from "../modal";
+import { Modal } from "@/ui/modal";
 import { MediaPicker, ReviewMedia } from "./media-picker";
 import { MembershipHint, useMembershipReadiness } from "./membership-readiness";
-import { KeyboardGuide } from "../keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { PublicPreviewField } from "./public-preview";
 import { PendingView, storePending, type PendingPost } from "./pending-post";
 import { useUnsavedEditor } from "./use-unsaved-editor";

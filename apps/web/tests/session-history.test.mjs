@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { completeSignOut, guardSessionHistory, recordSession } from "../src/features/auth/session-history.ts";
+import { completeSignOut, guardSessionHistory, recordSession } from "../src/lib/session-history.ts";
 
 function browser() {
   const page = new EventTarget();

@@ -17,7 +17,7 @@ import {
   type PictureAttempt,
   type Profile,
 } from "@/features/profile/profile-api";
-import { Modal } from "../../modal";
+import { Modal } from "@/ui/modal";
 import { useUnsavedEditor } from "../use-unsaved-editor";
 import styles from "../page.module.css";
 import photo from "./edit-profile-picture.module.css";

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, FileText, Image, Inbox, MessageSquare, Search, X } from "lucide-react";
 import { useState } from "react";
-import { KeyboardGuide } from "@/app/keyboard-guide";
+import { KeyboardGuide } from "@/ui/keyboard-guide";
 import { actions, formatDate, rationales, reasonNames, targetNames } from "./labels";
 import type { Decision, Decisions, Reason, Report, ReportFilter, Reports, ReviewSource, Target } from "./types";
 import styles from "./moderation.module.css";

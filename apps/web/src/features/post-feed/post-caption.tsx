@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { BookOpen } from "lucide-react";
-import { Modal } from "@/app/modal";
+import { Modal } from "@/ui/modal";
 import type { ProfilePostDetail } from "@/features/profile/profile-data";
 import styles from "./post-feed.module.css";
 
