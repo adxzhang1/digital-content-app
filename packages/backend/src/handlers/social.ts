@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { commentLimit } from "@digital-content/core/posts";
 import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
@@ -12,7 +13,6 @@ import { changeComment, reportComment, reportPost } from "../lib/social-mutation
 import { listComments, listSaved } from "../lib/social-queries.js";
 
 const TableName = requireEnv("POSTS_TABLE_NAME");
-const validId = /^[A-Za-z0-9_-]{1,100}$/;
 const comment = z.object({
   body: z.string().trim().min(1).max(commentLimit),
   requestId: z.uuidv4().optional()
@@ -24,7 +24,7 @@ export const handler = withAuthErrors(async event => {
   const viewer = requireOnboardedUser(event);
 
   const cursor = event.queryStringParameters?.cursor;
-  if (cursor !== undefined && !validId.test(cursor)) {
+  if (cursor !== undefined && !recordIdPattern.test(cursor)) {
     return json(400, { message: "Invalid page cursor." });
   }
   if (event.routeKey === "GET /me/saved") {
@@ -32,9 +32,9 @@ export const handler = withAuthErrors(async event => {
   }
 
   const { postId, commentId } = event.pathParameters ?? {};
-  if (!postId || !validId.test(postId)) return json(400, { message: "Invalid post ID." });
+  if (!postId || !recordIdPattern.test(postId)) return json(400, { message: "Invalid post ID." });
   const deleting = event.routeKey === "DELETE /posts/{postId}/comments/{commentId}";
-  if (deleting && (!commentId || !validId.test(commentId))) {
+  if (deleting && (!commentId || !recordIdPattern.test(commentId))) {
     return json(400, { message: "Invalid comment ID." });
   }
   const savedKey = { PK: "USER#" + viewer.userId, SK: "SAVED#" + postId };
@@ -102,7 +102,7 @@ export const handler = withAuthErrors(async event => {
     case "POST /posts/{postId}/comments/{commentId}/reports": {
       const parsed = report.safeParse(body);
       if (!parsed.success) return json(400, { message: "Choose a reason for your report." });
-      if (!commentId || !validId.test(commentId)) return json(400, { message: "Invalid comment ID." });
+      if (!commentId || !recordIdPattern.test(commentId)) return json(400, { message: "Invalid comment ID." });
       return reportComment(viewer, post, commentId, parsed.data.reason);
     }
     default:

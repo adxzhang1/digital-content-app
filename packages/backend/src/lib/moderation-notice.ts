@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { v7 as uuidv7 } from "uuid";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { documentClient } from "./dynamodb.js";
 import type { publicDecision } from "./moderation-queue.js";
 import { reportReason } from "./reports.js";
 
-const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const recordId = z.string().regex(recordIdPattern);
 const uuid = z.string().regex(activityIdPattern);
 const common = {
   id: uuid, caseId: uuid, kind: z.literal("MODERATION"), createdAt: z.iso.datetime(), postId: recordId

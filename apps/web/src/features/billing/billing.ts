@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 export type BillingConfig = {
   enabled: boolean;
   acceptingNewMemberships?: boolean;
@@ -36,7 +37,7 @@ export type Offer = BillingConfig & {
 
 /** Redirects only select what to look up. Access comes from the API. */
 export function checkoutStatus(data: MembershipsResponse, profileId?: string) {
-  if (!data.enabled || !profileId || !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId)) {
+  if (!data.enabled || !profileId || !recordIdPattern.test(profileId)) {
     return null;
   }
   const match = data.memberships.find(item => item.profileId === profileId);

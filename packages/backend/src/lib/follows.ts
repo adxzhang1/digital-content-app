@@ -3,7 +3,6 @@ import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 
 const prefix = "SUBSCRIPTION#";
-export const profileIdPattern = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** Read one page of free follows. Other items here include paid entitlements. */
 export async function followedCreators(userId: string, limit: number, afterProfile?: string) {

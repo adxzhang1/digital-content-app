@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { decisionActions, decisionReasons, reportTargets, type Decisions, type Reports } from "@digital-content/core/moderation";
 import { z } from "zod";
@@ -23,7 +24,7 @@ export const rationale = z.enum(decisionReasons);
 
 // Web decisions have time-ordered IDs. Legacy terminal decisions have a
 // separate, operator-supplied case namespace and never enter this API.
-const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const id = z.string().regex(recordIdPattern);
 export const publicDecision = z.object({
   caseId: z.uuidv7(),
   postId: id, commentId: id.optional(), target, legacy: z.literal(true).optional(),

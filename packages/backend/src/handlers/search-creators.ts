@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { usernamePattern, usernamePrefixPattern } from "@digital-content/core/profiles";
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
@@ -7,7 +8,6 @@ import {
 } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
-import { profileIdPattern } from "../lib/follows.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
 import { toProfileResponse } from "../lib/profiles.js";
@@ -47,7 +47,7 @@ async function loadCandidates(table: string, q: string, limit: number, cursor?: 
   const more = items.length > limit || Boolean(result.LastEvaluatedKey);
   return {
     candidates: page.filter(item =>
-      typeof item.profileId === "string" && profileIdPattern.test(item.profileId)),
+      typeof item.profileId === "string" && recordIdPattern.test(item.profileId)),
     nextCursor: more ? page.at(-1)?.username : undefined
   };
 }

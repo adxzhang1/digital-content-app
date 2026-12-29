@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { readNotice, type ModerationNotice } from "./moderation-notice.js";
 import { activeProfiles, toProfileResponse } from "./profiles.js";
 
 const posts = requireEnv("POSTS_TABLE_NAME");
-const recordId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const recordId = z.string().regex(recordIdPattern);
 const entry = z.intersection(z.object({
   id: z.string().regex(activityIdPattern),
   actorProfileId: recordId,

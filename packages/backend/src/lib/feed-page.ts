@@ -1,14 +1,15 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import type { FeedPosition } from "@digital-content/core/feed-cursor";
 import { z } from "zod";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { feedPartitions } from "./feed-index.js";
-import { followedCreators, profileIdPattern } from "./follows.js";
+import { followedCreators } from "./follows.js";
 import { orbitMembers, slot } from "./orbits.js";
 
 const creatorBatchSize = 12;
-const profileId = z.string().regex(profileIdPattern);
+const profileId = z.string().regex(recordIdPattern);
 const sortKey = z.string().regex(
   /^POST#\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#[A-Za-z0-9_-]{1,100}$/
 );

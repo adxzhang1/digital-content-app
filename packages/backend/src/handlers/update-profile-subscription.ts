@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { activeActorCheck, newActivity, removeActivity } from "../lib/activity.js";
@@ -15,7 +16,7 @@ export const handler = withAuthErrors(async event => {
 
   const profileId = event.pathParameters?.profileId?.trim();
 
-  if (!profileId || !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId)) {
+  if (!profileId || !recordIdPattern.test(profileId)) {
     return json(400, {
       code: "PROFILE_ID_REQUIRED",
       message: "Profile ID is required."

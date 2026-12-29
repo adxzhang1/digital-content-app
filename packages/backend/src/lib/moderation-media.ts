@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { maxPhotosPerPost } from "@digital-content/core/media";
 import { getMediaSigningConfig } from "./media-config.js";
 import type { Post } from "./moderation.js";
@@ -12,7 +13,7 @@ export function reviewAssets(post: Post) {
   const output = [];
   for (const [position, item] of items.entries()) {
     if (item.position !== position || typeof item.mediaId !== "string" ||
-        !/^[a-zA-Z0-9_-]{1,100}$/.test(item.mediaId)) return [];
+        !recordIdPattern.test(item.mediaId)) return [];
     const base = "posts/processed/" + path + position + "-" + item.mediaId;
     const media = { position, mediaId: item.mediaId };
     if (item.type === "VIDEO" && items.length === 1 && item.hlsPrefix === base + "/hls" &&

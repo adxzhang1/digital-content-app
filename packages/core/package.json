@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./feed-cursor": "./feed-cursor.ts",
+    "./ids": "./ids.ts",
     "./media": "./media.ts",
     "./moderation": "./moderation.ts",
     "./posts": "./posts.ts",

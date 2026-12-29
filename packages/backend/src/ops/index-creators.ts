@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { usernamePattern } from "@digital-content/core/profiles";
 import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { batchRead } from "../lib/batch-read.js";
@@ -5,7 +6,6 @@ import {
   creatorKey, creatorSearchKey, matchesCreator, usernameKey
 } from "../lib/creator-search.js";
 import { documentClient } from "../lib/dynamodb.js";
-import { profileIdPattern } from "../lib/follows.js";
 
 // Optional operator command for explicit legacy handles only. Rerunning a
 // partially completed batch is safe. Existing pointers are never overwritten.
@@ -22,7 +22,7 @@ export async function indexCreators(table: string, args: string[]) {
   const pointers = new Map<string, unknown>();
   for (const { PK, SK, profileId } of directory) {
     if (typeof PK !== "string" || typeof SK !== "string") continue;
-    if (SK === "METADATA" && typeof profileId === "string" && profileIdPattern.test(profileId)) {
+    if (SK === "METADATA" && typeof profileId === "string" && recordIdPattern.test(profileId)) {
       owners.set(PK, profileId);
     } else {
       pointers.set(SK, profileId);

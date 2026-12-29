@@ -1,5 +1,6 @@
 "use client";
 
+import { recordIdPattern } from "@digital-content/core/ids";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -293,7 +294,7 @@ export function Memberships({
   checkout: string | null;
   profileId: string | null;
 }) {
-  const target = checkout === "success" && profileId && /^[a-zA-Z0-9_-]{1,100}$/.test(profileId)
+  const target = checkout === "success" && profileId && recordIdPattern.test(profileId)
     ? profileId : undefined;
   const query = useMemberships(target);
   const { first: data, isError, refetch, isFetching } = query;

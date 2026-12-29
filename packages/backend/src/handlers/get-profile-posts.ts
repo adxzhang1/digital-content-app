@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { batchRead } from "../lib/batch-read.js";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { withAuthErrors } from "../lib/auth.js";
@@ -69,7 +70,7 @@ export const handler = withAuthErrors(async event => {
   const thumbnailIds = event.queryStringParameters?.thumbnailIds;
   if (thumbnailIds !== undefined) {
     const ids = thumbnailIds.split(",");
-    if (ids.length > 24 || ids.some(id => !/^[a-zA-Z0-9_-]{1,100}$/.test(id))) {
+    if (ids.length > 24 || ids.some(id => !recordIdPattern.test(id))) {
       return json(400, { code: "INVALID_POST_IDS", message: "Expected 1 to 24 post IDs." });
     }
     const posts = await loadPosts(profileId, ids);

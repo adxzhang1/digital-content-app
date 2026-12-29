@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import { getMembership, listMemberships, membershipSummary } from "../lib/member
 import { getProfileById } from "../lib/profiles.js";
 import { type Billing, loadBilling } from "../lib/stripe-config.js";
 
-const profileIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const profileIdSchema = z.string().regex(recordIdPattern);
 const target = z.object({ profileId: profileIdSchema }).strict();
 const pageOptions = z.object({
   cursor: profileIdSchema.optional(),

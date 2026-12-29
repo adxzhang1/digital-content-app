@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
@@ -28,7 +29,6 @@ const inProgress = () => json(409, {
   code: "PURGE_IN_PROGRESS", message: "Media removal is already in progress. Try again in a minute."
 });
 const validDate = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
-const validId = (value: string) => /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
 function validTombstone(post: Post) {
   return validDate(post.deletedAt) && Number.isSafeInteger(post.version) && post.version > 0 &&
@@ -144,13 +144,13 @@ export async function handler(event: APIGatewayProxyEventV2) {
   const username = event.pathParameters?.username?.trim().toLowerCase();
   const postId = event.pathParameters?.postId;
   if (!username) return json(400, { code: "USERNAME_REQUIRED", message: "Username is required." });
-  if (!postId || !validId(postId)) return json(400, { code: "POST_ID_REQUIRED", message: "A valid post id is required." });
+  if (!postId || !recordIdPattern.test(postId)) return json(400, { code: "POST_ID_REQUIRED", message: "A valid post id is required." });
 
   try {
     const owner = requireOnboardedUser(event);
     const profile = await getProfileByUsername(profilesTableName, username);
     if (!profile) return json(404, { code: "PROFILE_NOT_FOUND", message: "Profile not found." });
-    if (profile.profileId !== owner.profileId || profile.userId !== owner.userId || !validId(owner.profileId)) {
+    if (profile.profileId !== owner.profileId || profile.userId !== owner.userId || !recordIdPattern.test(owner.profileId)) {
       return denied();
     }
 

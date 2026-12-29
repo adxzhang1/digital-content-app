@@ -1,3 +1,4 @@
+import { recordIdPattern } from "@digital-content/core/ids";
 import { commentLimit } from "@digital-content/core/posts";
 import {
   type DynamoDBDocumentClient, GetCommand, type TransactWriteCommandInput
@@ -8,7 +9,7 @@ import { activityIdPattern, inboxKey } from "./activity.js";
 import { publicPreviewOf } from "./public-preview.js";
 import { caseKey, openReports, reportKey, reportReason } from "./reports.js";
 
-const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const id = z.string().regex(recordIdPattern);
 const targetRow = z.object({
   postId: id,
   profileId: id,
