@@ -1,4 +1,5 @@
 import { publicConfig } from "@/lib/config";
+import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
 import { assertCurrentAccount, getCurrentIdToken } from "@/lib/auth-client";
 import type { Profile } from "./profile-data";
 
@@ -24,11 +25,6 @@ type ProfilePictureStatus = {
   height?: number;
   createdAt?: string;
   updatedAt?: string;
-};
-
-type PresignedPostUpload = {
-  url: string;
-  fields: Record<string, string>;
 };
 
 function isProfilePictureContentType(
@@ -132,7 +128,7 @@ export async function createProfilePictureUpload(file: File, session: PictureSes
   });
   const data = (await response.json()) as {
     profilePicture?: ProfilePictureStatus;
-    upload?: PresignedPostUpload;
+    upload?: PresignedUpload;
     message?: string;
   };
 
@@ -148,52 +144,20 @@ export async function createProfilePictureUpload(file: File, session: PictureSes
   };
 }
 
-export function uploadProfilePictureFile(
+export async function uploadProfilePictureFile(
   file: File,
-  upload: PresignedPostUpload,
-  { uid, signal }: PictureSession,
-  onProgress: (progress: number) => void
+  upload: PresignedUpload,
+  session: PictureSession,
+  onProgress: (percent: number) => void,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
-    assertCurrentAccount(uid);
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    signal.addEventListener("abort", abort, { once: true });
-    request.addEventListener("loadend", () => signal.removeEventListener("abort", abort));
-    const formData = new FormData();
-
-    Object.entries(upload.fields).forEach(([name, value]) => {
-      formData.append(name, value);
-    });
-    formData.append("file", file);
-
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) {
-        onProgress(Math.round((event.loaded / event.total) * 100));
-      }
-    });
-    request.addEventListener("load", () => {
-      if (request.status >= 200 && request.status < 300) {
-        onProgress(100);
-        resolve();
-        return;
-      }
-
-      reject(new Error("Profile picture upload failed."));
-    });
-    request.addEventListener("error", () =>
-      reject(new Error("Profile picture upload failed."))
-    );
-    request.addEventListener("timeout", () =>
-      reject(new Error("Profile picture upload timed out. Please try again."))
-    );
-    request.addEventListener("abort", () =>
-      reject(new Error("Profile picture upload was canceled."))
-    );
-    request.open("POST", upload.url);
-    request.timeout = 120_000;
-    request.send(formData);
+  checkSession(session);
+  await uploadToStorage(file, upload, {
+    signal: session.signal,
+    timeoutMs: 120_000,
+    onProgress: fraction => onProgress(Math.round(fraction * 100)),
+    failureMessage: "Profile picture upload failed.",
+    timeoutMessage: "Profile picture upload timed out. Please try again.",
+    cancelMessage: "Profile picture upload was canceled.",
   });
 }
 

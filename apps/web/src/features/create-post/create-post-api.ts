@@ -1,5 +1,6 @@
 import { getCurrentIdToken } from "@/lib/auth-client";
 import { publicConfig } from "@/lib/config";
+import { uploadToStorage, type PresignedUpload } from "@/lib/upload";
 import { previewFor, type PublishAudience } from "./studio";
 import type { Insights } from "./insights";
 
@@ -18,10 +19,7 @@ export type UploadMedia = {
     | "video/quicktime"
     | "video/webm";
   originalKey: string;
-  upload: {
-    url: string;
-    fields: Record<string, string>;
-  };
+  upload: PresignedUpload;
 };
 
 export type Submission = {
@@ -98,49 +96,16 @@ export async function createPostUpload({
 
 export function uploadFile(
   file: File,
-  upload: UploadMedia["upload"],
+  upload: PresignedUpload,
   signal: AbortSignal,
   onProgress: (loaded: number) => void,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    signal.addEventListener("abort", abort, { once: true });
-    request.addEventListener("loadend", () =>
-      signal.removeEventListener("abort", abort),
-    );
-    request.addEventListener("abort", () => reject(signal.reason));
-    request.timeout = 300_000;
-    request.addEventListener("timeout", () =>
-      reject(new Error("Upload timed out. Check your connection and retry.")),
-    );
-    const formData = new FormData();
-
-    Object.entries(upload.fields).forEach(([name, value]) => {
-      formData.append(name, value);
-    });
-    formData.append("file", file);
-
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) {
-        onProgress(Math.round((event.loaded / event.total) * file.size));
-      }
-    });
-    request.addEventListener("load", () => {
-      if (request.status >= 200 && request.status < 300) {
-        onProgress(file.size);
-        resolve();
-        return;
-      }
-
-      reject(new Error("Media upload failed."));
-    });
-    request.addEventListener("error", () =>
-      reject(new Error("Media upload failed.")),
-    );
-    request.open("POST", upload.url);
-    request.send(formData);
+  return uploadToStorage(file, upload, {
+    signal,
+    timeoutMs: 300_000,
+    onProgress: fraction => onProgress(Math.round(fraction * file.size)),
+    failureMessage: "Media upload failed.",
+    timeoutMessage: "Upload timed out. Check your connection and retry.",
   });
 }
 
