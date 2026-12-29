@@ -4,10 +4,10 @@ import type { OnboardedUser } from "./auth.js";
 import { documentClient } from "./dynamodb.js";
 import { requireEnv } from "./env.js";
 import { getMediaSigningConfig } from "./media-config.js";
+import { getSignedProcessedMediaUrl } from "./media-signer.js";
 import { batchPostAccess } from "./post-access.js";
 import { postCover } from "./post-cover.js";
 import { visibilityOf } from "./post-visibility.js";
-import { getSignedProcessedMediaUrl } from "./posts.js";
 import { activeProfiles } from "./profiles.js";
 
 const postsTable = requireEnv("POSTS_TABLE_NAME");

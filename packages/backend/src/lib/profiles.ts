@@ -1,8 +1,7 @@
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { batchRead } from "./batch-read.js";
 import { documentClient } from "./dynamodb.js";
-import { getSignedProcessedMediaUrl } from "./posts.js";
-import type { MediaSigningConfig } from "./media-signer.js";
+import { getSignedProcessedMediaUrl, type MediaSigningConfig } from "./media-signer.js";
 import { isActiveProfile, type ProfileRecord } from "./profile-state.js";
 
 export type { ProfileRecord };

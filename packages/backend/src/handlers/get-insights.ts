@@ -5,10 +5,10 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
+import { getSignedProcessedMediaUrl } from "../lib/media-signer.js";
 import { postCover } from "../lib/post-cover.js";
 import { visibilityOf } from "../lib/post-visibility.js";
 import { publicPreviewOf } from "../lib/public-preview.js";
-import { getSignedProcessedMediaUrl } from "../lib/posts.js";
 import { hasActiveOwner } from "../lib/profiles.js";
 
 const maxPosts = 100;

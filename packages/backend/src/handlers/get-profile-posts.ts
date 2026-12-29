@@ -8,7 +8,7 @@ import { documentClient } from "../lib/dynamodb.js";
 import { requireEnv } from "../lib/env.js";
 import { json } from "../lib/http.js";
 import { getMediaSigningConfig } from "../lib/media-config.js";
-import { getSignedProcessedMediaUrl } from "../lib/posts.js";
+import { getSignedProcessedMediaUrl } from "../lib/media-signer.js";
 import { getProfileByUsername } from "../lib/profiles.js";
 import { publicPreviewOf } from "../lib/public-preview.js";
 import { membershipPlan } from "../lib/entitlements.js";

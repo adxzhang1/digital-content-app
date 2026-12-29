@@ -1,12 +1,11 @@
 import { visibilityOf } from "./post-visibility.js";
 import { publicPreviewOf } from "./public-preview.js";
 import { membershipPlan } from "./entitlements.js";
-import { manifestQuery } from "./hls-playback.js";
 import {
-  getSignedCloudFrontUrl,
-  getSignedCloudFrontUrlWithPolicy
+  getSignedHlsManifestUrl,
+  getSignedProcessedMediaUrl,
+  type MediaSigningConfig
 } from "./media-signer.js";
-import type { MediaSigningConfig } from "./media-signer.js";
 
 type RawPost = Record<string, unknown>;
 
@@ -44,62 +43,6 @@ const toRenditionsResponse = (renditions: unknown) => {
   return Object.keys(response).length > 0 ? response : undefined;
 };
 
-const getSignedUrlResponse = async (
-  signingConfig: MediaSigningConfig,
-  key: unknown
-) =>
-  typeof key === "string" && key.length > 0
-    ? await getSignedProcessedMediaUrl(signingConfig, key)
-    : undefined;
-
-export const getProcessedMediaUrl = (
-  signingConfig: Pick<MediaSigningConfig, "baseUrl">,
-  processedKey: unknown
-) => {
-  if (typeof processedKey !== "string" || processedKey.length === 0) {
-    return undefined;
-  }
-
-  const encodedPath = processedKey.split("/").map(encodeURIComponent).join("/");
-
-  return `${signingConfig.baseUrl.replace(/\/$/, "")}/${encodedPath}`;
-};
-
-export const getSignedProcessedMediaUrl = async (
-  signingConfig: MediaSigningConfig,
-  processedKey: unknown
-) => {
-  const url = getProcessedMediaUrl(signingConfig, processedKey);
-
-  if (!url) {
-    return undefined;
-  }
-
-  return getSignedCloudFrontUrl(url, signingConfig);
-};
-
-const getSignedHlsManifestUrl = async (
-  signingConfig: MediaSigningConfig,
-  playlistKey: string,
-  hlsPrefix: string
-) => {
-  const playlistUrl = getProcessedMediaUrl(signingConfig, playlistKey);
-
-  if (!playlistUrl) {
-    return undefined;
-  }
-
-  const folderUrl = getProcessedMediaUrl(signingConfig, hlsPrefix);
-  if (!folderUrl || !playlistUrl.startsWith(folderUrl + "/")) return undefined;
-  const signed = new URL(await getSignedCloudFrontUrlWithPolicy({
-    config: signingConfig,
-    resourceUrl: folderUrl + "/*",
-    url: playlistUrl
-  }));
-  signed.search = manifestQuery(signed.searchParams).toString();
-  return signed.toString();
-};
-
 const toMediaResponse = async (
   media: unknown,
   signingConfig: MediaSigningConfig
@@ -110,41 +53,22 @@ const toMediaResponse = async (
 
   return Promise.all(
     (media as RawMedia[]).map(async (item) => {
-      const playlistKey =
-        typeof item.playlistKey === "string" ? item.playlistKey : undefined;
-      const hlsPrefix =
-        typeof item.hlsPrefix === "string" ? item.hlsPrefix : undefined;
-      const thumbnailKey =
-        typeof item.thumbnailKey === "string" ? item.thumbnailKey : undefined;
       const processedKey =
-        typeof item.processedKey === "string" ? item.processedKey : undefined;
-      const renditions = toRenditionsResponse(item.renditions);
-      const hlsUrl =
-        playlistKey && hlsPrefix
-          ? await getSignedHlsManifestUrl(signingConfig, playlistKey, hlsPrefix)
-          : undefined;
-      const mediaUrl =
-        processedKey || thumbnailKey
-          ? await getSignedUrlResponse(
-              signingConfig,
-              processedKey ?? thumbnailKey
-            )
-          : undefined;
+        typeof item.processedKey === "string" ? item.processedKey : item.thumbnailKey;
+      const hlsUrl = item.playlistKey
+        ? await getSignedHlsManifestUrl(signingConfig, item.playlistKey, item.hlsPrefix)
+        : undefined;
+      const renditions = hlsUrl ? toRenditionsResponse(item.renditions) : undefined;
+      const mediaUrl = await getSignedProcessedMediaUrl(signingConfig, processedKey);
 
       return {
         mediaId: String(item.mediaId),
         position: Number(item.position ?? 0),
         type: String(item.type ?? "IMAGE"),
         url: mediaUrl,
-        sources:
-          playlistKey && hlsUrl
-            ? {
-                hls: {
-                  url: hlsUrl,
-                  ...(renditions ? { renditions } : {})
-                }
-              }
-            : undefined,
+        sources: hlsUrl
+          ? { hls: { url: hlsUrl, ...(renditions ? { renditions } : {}) } }
+          : undefined,
         width: Number(item.width ?? 0),
         height: Number(item.height ?? 0)
       };

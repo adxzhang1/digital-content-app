@@ -4,6 +4,7 @@ import {
   SSMClient
 } from "@aws-sdk/client-ssm";
 import { getSignedUrl } from "@aws-sdk/cloudfront-signer";
+import { manifestQuery } from "./hls-playback.js";
 
 const ssmClient = new SSMClient({});
 
@@ -53,21 +54,33 @@ export const getSignedCloudFrontUrl = async (
   });
 };
 
-export const getSignedCloudFrontUrlWithPolicy = async ({
-  config,
-  resourceUrl,
-  url
-}: {
-  config: MediaSigningConfig;
-  resourceUrl: string;
-  url: string;
-}) => {
+function processedMediaUrl(config: MediaSigningConfig, key: unknown) {
+  if (typeof key !== "string" || !key) return undefined;
+  const path = key.split("/").map(encodeURIComponent).join("/");
+  return config.baseUrl.replace(/\/$/, "") + "/" + path;
+}
+
+export async function getSignedProcessedMediaUrl(config: MediaSigningConfig, key: unknown) {
+  const url = processedMediaUrl(config, key);
+  return url ? getSignedCloudFrontUrl(url, config) : undefined;
+}
+
+export async function getSignedHlsManifestUrl(
+  config: MediaSigningConfig,
+  playlistKey: unknown,
+  hlsPrefix: unknown
+) {
+  const url = processedMediaUrl(config, playlistKey);
+  const folder = processedMediaUrl(config, hlsPrefix);
+  if (!url || !folder || !url.startsWith(folder + "/")) return undefined;
+
+  // A player needs the manifest, its playlists, and the segments in this folder.
   const privateKey = await getPrivateKey(config.privateKeyParameterName);
   const expiresAt = Math.floor(Date.now() / 1000) + config.expiresInSeconds;
   const policy = JSON.stringify({
     Statement: [
       {
-        Resource: resourceUrl,
+        Resource: folder + "/*",
         Condition: {
           DateLessThan: {
             "AWS:EpochTime": expiresAt
@@ -77,10 +90,12 @@ export const getSignedCloudFrontUrlWithPolicy = async ({
     ]
   });
 
-  return getSignedUrl({
+  const signed = new URL(getSignedUrl({
     url,
     keyPairId: config.keyPairId,
     privateKey,
     policy
-  });
-};
+  }));
+  signed.search = manifestQuery(signed.searchParams).toString();
+  return signed.toString();
+}
