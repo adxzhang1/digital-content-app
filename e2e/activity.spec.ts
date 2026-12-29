@@ -155,7 +155,7 @@ test("a renewed avatar replaces the initial after the old image fails", async ({
   event.actor.image.url = "/editorial/avatar-2.webp?renewed";
   await page.getByRole("button", { name: "Refresh activity" }).click();
   const image = avatar.locator("img");
-  await expect(image).toHaveAttribute("src", event.actor.image.url);
+  await expect(image).toHaveJSProperty("src", new URL(event.actor.image.url, baseURL).href);
   await expect(image).toHaveAttribute("alt", "");
   await expect.poll(() => image.evaluate(img => img instanceof HTMLImageElement && img.naturalWidth > 0)).toBe(true);
   await page.setViewportSize({ width: 360, height: 740 });
