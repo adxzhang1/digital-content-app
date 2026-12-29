@@ -6,11 +6,12 @@ import {
 } from "../lib/auth.js";
 import { connectCreator, getCustomer, getSeller } from "../lib/billing-accounts.js";
 import { startCheckout } from "../lib/checkout.js";
+import { plan } from "../lib/entitlements.js";
 import { requireEnv } from "../lib/env.js";
 import { json, parseJsonBody } from "../lib/http.js";
 import { getMembership, listMemberships, membershipSummary } from "../lib/memberships.js";
 import { getProfileById } from "../lib/profiles.js";
-import { type Billing, loadBilling, plan } from "../lib/stripe-config.js";
+import { type Billing, loadBilling } from "../lib/stripe-config.js";
 
 const profileIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const target = z.object({ profileId: profileIdSchema }).strict();

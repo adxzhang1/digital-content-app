@@ -1,8 +1,8 @@
 import { PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { documentClient } from "./dynamodb.js";
-import { billingMode, connectKey, readBillingItem } from "./entitlements.js";
+import { billingMode, connectKey, plan, readBillingItem } from "./entitlements.js";
 import { requireEnv } from "./env.js";
-import { type Billing, plan } from "./stripe-config.js";
+import type { Billing } from "./stripe-config.js";
 
 const table = () => requireEnv("SUBSCRIPTIONS_TABLE_NAME");
 const customerKey = (userId: string) => ({

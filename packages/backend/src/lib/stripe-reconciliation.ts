@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
-import type { PreviousPeriod } from "./entitlements.js";
+import { plan, type PreviousPeriod } from "./entitlements.js";
 import { getMembership, saveMembership, type Membership } from "./memberships.js";
-import { type Billing, plan } from "./stripe-config.js";
+import type { Billing } from "./stripe-config.js";
 
 const idOf = (value: string | { id: string } | null | undefined) =>
   typeof value === "string" ? value : value?.id;
