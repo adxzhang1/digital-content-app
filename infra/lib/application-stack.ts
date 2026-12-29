@@ -13,35 +13,16 @@ import {
   HttpLambdaAuthorizer,
   HttpLambdaResponseType
 } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
-import { Rule } from "aws-cdk-lib/aws-events";
-import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
-import {
-  AllowedMethods,
-  CachePolicy,
-  Distribution,
-  KeyGroup,
-  OriginRequestPolicy,
-  PriceClass,
-  PublicKey,
-  ResponseHeadersPolicy,
-  ViewerProtocolPolicy
-} from "aws-cdk-lib/aws-cloudfront";
-import {
-  FunctionUrlOrigin,
-  S3BucketOrigin
-} from "aws-cdk-lib/aws-cloudfront-origins";
-import { FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
+import { Runtime } from "aws-cdk-lib/aws-lambda";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
-import {
-  PolicyStatement,
-  Role,
-  ServicePrincipal
-} from "aws-cdk-lib/aws-iam";
+import { PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { StringParameter } from "aws-cdk-lib/aws-ssm";
-import { Queue, QueueEncryption, RedrivePermission } from "aws-cdk-lib/aws-sqs";
+import { Queue } from "aws-cdk-lib/aws-sqs";
+import { createMediaDelivery } from "./media-delivery.js";
 import { createMediaLayer } from "./media-layer.js";
+import { bindMediaWorkers } from "./media-workers.js";
 import { bindModerationAccess } from "./moderation-access.js";
 import { createMediaStorage, createTables } from "./storage.js";
 import { createWebHosting } from "./web-hosting.js";
@@ -78,7 +59,6 @@ interface HandlerOptions {
   profiles?: TableAccess;
   posts?: TableAccess;
   subscriptions?: TableAccess;
-  signMedia?: boolean;
   stripeConfig?: boolean;
   mediaWorker?: boolean;
 }
@@ -144,12 +124,6 @@ export class ApplicationStack extends cdk.Stack {
         // DynamoDB transactions authorize the actions on each item.
         table.grant(fn, ...tableActions[access]);
       }
-      if (options.signMedia) {
-        fn.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
-        fn.addEnvironment("MEDIA_SIGNING_KEY_PAIR_ID", mediaPublicKey.publicKeyId);
-        fn.addEnvironment("MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME", mediaSigningPrivateKey.parameterName);
-        mediaSigningPrivateKey.grantRead(fn);
-      }
       if (options.subscriptions && props.stripeMode) {
         fn.addEnvironment("STRIPE_MODE", props.stripeMode);
       }
@@ -160,131 +134,21 @@ export class ApplicationStack extends cdk.Stack {
       return fn;
     };
 
-    const mediaPublicKey = new PublicKey(this, "MediaPublicKey", {
-      encodedKey: mediaSigningPublicKey.stringValue
-    });
-    const mediaKeyGroup = new KeyGroup(this, "MediaKeyGroup", {
-      items: [mediaPublicKey]
-    });
-    const mediaCachePolicy = new CachePolicy(this, "MediaCachePolicy", {
-      // CloudFront verifies the signature on every request, including cache hits.
-      defaultTtl: cdk.Duration.hours(1),
-      maxTtl: cdk.Duration.days(1),
-      minTtl: cdk.Duration.seconds(0)
-    });
     const manifest = handler("GetSignedHlsManifest", "get-signed-hls-manifest");
-    manifest.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
-    mediaBucket.grantRead(manifest, "posts/processed/*.m3u8");
-    const manifestUrl = manifest.addFunctionUrl({
-      authType: FunctionUrlAuthType.AWS_IAM
+    const { mediaBaseUrl, mediaKeyPairId } = createMediaDelivery(this, {
+      mediaBucket, manifest, encodedKey: mediaSigningPublicKey.stringValue
     });
-    const signedBehavior = {
-      allowedMethods: AllowedMethods.ALLOW_GET_HEAD,
-      responseHeadersPolicy: ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS_WITH_PREFLIGHT,
-      trustedKeyGroups: [mediaKeyGroup],
-      viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS
-    };
-    const mediaDistribution = new Distribution(this, "MediaDistribution", {
-      defaultBehavior: {
-        ...signedBehavior,
-        cachePolicy: mediaCachePolicy,
-        origin: S3BucketOrigin.withOriginAccessControl(mediaBucket)
-      },
-      // Standard access logs include query strings with playback credentials.
-      enableLogging: false,
-      priceClass: PriceClass.PRICE_CLASS_100
-    });
-    const mediaBaseUrl = `https://${mediaDistribution.distributionDomainName}`;
-    mediaDistribution.addBehavior(
-      "posts/processed/*.m3u8",
-      FunctionUrlOrigin.withOriginAccessControl(manifestUrl),
-      {
-        ...signedBehavior,
-        cachePolicy: CachePolicy.CACHING_DISABLED,
-        originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER
-      }
-    );
-    manifest.addPermission("AllowMediaDistributionFunctionUrlInvoke", {
-      action: "lambda:InvokeFunction",
-      invokedViaFunctionUrl: true,
-      principal: new ServicePrincipal("cloudfront.amazonaws.com"),
-      sourceArn: mediaDistribution.distributionArn
-    });
-
-    const mediaConvertRole = new Role(this, "MediaConvertRole", {
-      assumedBy: new ServicePrincipal("mediaconvert.amazonaws.com")
-    });
-    mediaBucket.grantRead(mediaConvertRole, "posts/input-v2/*");
-    mediaBucket.grantPut(mediaConvertRole, "posts/processed/*");
 
     const processPost = handler("ProcessPostMedia", "process-post-media", {
       posts: "readWrite", profiles: "checkAndGet", mediaWorker: true
     });
-    processPost.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
-    processPost.addEnvironment("MEDIACONVERT_ROLE_ARN", mediaConvertRole.roleArn);
-    mediaBucket.grantRead(processPost, "posts/original*/*");
-    mediaBucket.grantReadWrite(processPost, "posts/input-v2/*");
-    mediaBucket.grantPut(processPost, "posts/processed/*");
-    processPost.addToRolePolicy(new PolicyStatement({
-      actions: ["s3:DeleteObject"],
-      resources: [mediaBucket.arnForObjects("posts/processed/images-v2/*")]
-    }));
-    processPost.addToRolePolicy(new PolicyStatement({
-      actions: ["mediaconvert:CreateJob", "mediaconvert:Probe"],
-      resources: ["*"]
-    }));
-    processPost.addToRolePolicy(new PolicyStatement({
-      actions: ["iam:PassRole"],
-      resources: [mediaConvertRole.roleArn],
-      conditions: { StringEquals: { "iam:PassedToService": "mediaconvert.amazonaws.com" } }
-    }));
-
     const processPicture = handler("ProcessProfilePicture", "process-profile-picture", {
       profiles: "readWrite", mediaWorker: true
     });
-    processPicture.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
-    mediaBucket.grantReadWrite(processPicture, "profiles/*");
-
     const completeVideo = handler("CompletePostVideoProcessing", "complete-post-video-processing", {
       posts: "getAndUpdate", profiles: "check", mediaWorker: true
     });
-    completeVideo.addEnvironment("MEDIA_BUCKET_NAME", mediaBucket.bucketName);
-    mediaBucket.grantRead(completeVideo, "posts/processed/*/thumbnail.0000000.jpg");
-    mediaBucket.grantPut(completeVideo, "posts/processed/*-preview.webp");
-    // EventBridge delivery and Lambda execution fail independently. Keep
-    // both records for manual reconciliation, never in a transcode queue.
-    const completionFailures = new Queue(this, "VideoCompletionDLQ", {
-      encryption: QueueEncryption.SQS_MANAGED,
-      enforceSSL: true,
-      retentionPeriod: cdk.Duration.days(14),
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-      redriveAllowPolicy: { redrivePermission: RedrivePermission.DENY_ALL }
-    });
-    completeVideo.configureAsyncInvoke({
-      retryAttempts: 2,
-      onFailure: {
-        bind(_scope, fn) {
-          // Lambda already has the destination ARN and needs only SendMessage.
-          completionFailures.grant(fn, "sqs:SendMessage");
-          return { destination: completionFailures.queueArn };
-        }
-      }
-    });
-    new Rule(this, "MediaConvertPostVideoCompletionRule", {
-      eventPattern: {
-        source: ["aws.mediaconvert"],
-        detailType: ["MediaConvert Job State Change"],
-        detail: {
-          status: ["COMPLETE", "ERROR", "CANCELED"],
-          userMetadata: {
-            postId: [{ exists: true }],
-            // Jobs submitted before the dev upgrade had no bucket identifier.
-            bucket: production ? [mediaBucket.bucketName] : [mediaBucket.bucketName, { exists: false }]
-          }
-        }
-      },
-      targets: [new LambdaFunction(completeVideo, { deadLetterQueue: completionFailures })]
-    });
+    bindMediaWorkers(this, { production, mediaBucket, processPost, processPicture, completeVideo });
 
     const connectQueue = (
       id: string, variable: string, producer: NodejsFunction, consumer: NodejsFunction
@@ -360,10 +224,16 @@ export class ApplicationStack extends cdk.Stack {
     const routes = (
       name: string,
       file: string,
-      options: HandlerOptions,
+      options: HandlerOptions & { signMedia?: boolean },
       endpoints: { path: string; methods: HttpMethod[]; public?: boolean }[]
     ) => {
       const fn = handler(name, file, options);
+      if (options.signMedia) {
+        fn.addEnvironment("MEDIA_BASE_URL", mediaBaseUrl);
+        fn.addEnvironment("MEDIA_SIGNING_KEY_PAIR_ID", mediaKeyPairId);
+        fn.addEnvironment("MEDIA_SIGNING_PRIVATE_KEY_PARAMETER_NAME", mediaSigningPrivateKey.parameterName);
+        mediaSigningPrivateKey.grantRead(fn);
+      }
       const integration = new HttpLambdaIntegration(`${name}Integration`, fn);
       for (const endpoint of endpoints) {
         const created = api.addRoutes({
