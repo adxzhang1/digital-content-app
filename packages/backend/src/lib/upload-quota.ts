@@ -6,10 +6,6 @@ import { requireEnv } from "./env.js";
 import { json } from "./http.js";
 import { activeOwnerCondition } from "./profile-state.js";
 
-export const maxImageBytes = 10 * 1024 * 1024;
-export const maxVideoBytes = 50 * 1024 * 1024;
-export const maxVideoSeconds = 180;
-
 function budget(value: number) {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
