@@ -41,10 +41,10 @@ function useSavedPreviews(data?: InfiniteData<SavedPage>): Card[] {
     : post);
 }
 
-function Cover({ src }: { src?: string }) {
+function Cover({ src, eager }: { src?: string; eager?: boolean }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <ImageOff size={22} aria-hidden />;
-  return <Image src={src} unoptimized fill alt="" onError={() => setFailed(true)} />;
+  return <Image src={src} unoptimized fill alt="" loading={eager ? "eager" : "lazy"} onError={() => setFailed(true)} />;
 }
 
 function EmptyLibrary({ samples, guest }: { samples: readonly Sample[]; guest: boolean }) {
@@ -60,7 +60,7 @@ function EmptyLibrary({ samples, guest }: { samples: readonly Sample[]; guest: b
           <circle cx="60" cy="257" r="8" fill="var(--coral)" />
         </svg>
         {photos.map((src, index) => (
-          <div key={index}><span><Cover src={src} /></span></div>
+          <div key={index}><span><Cover src={src} eager /></span></div>
         ))}
       </div>
       <div className={styles.intro}>
@@ -219,7 +219,7 @@ function Library({ owner, samples }: {
       )}
       {posts.length > 0 && (
         <ul className={styles.grid} data-view={list ? "list" : "grid"}>
-          {posts.map(({ postId, thumbnail, username, caption, shareUrl, expired }) => (
+          {posts.map(({ postId, thumbnail, username, caption, shareUrl, expired }, index) => (
             <li key={postId}>
               {username ? (
                 <a
@@ -227,7 +227,7 @@ function Library({ owner, samples }: {
                   aria-label={"Open post by @" + username + (expired ? " to check access" : caption ? " – " + caption : "")}
                 >
                   <span className={styles.cover}>
-                    {expired ? <LockKeyhole size={22} aria-hidden /> : <Cover key={thumbnail} src={thumbnail} />}
+                    {expired ? <LockKeyhole size={22} aria-hidden /> : <Cover key={thumbnail} src={thumbnail} eager={index === 0} />}
                   </span>
                   <span className={styles.detail}>
                     <span>@{username}</span>

@@ -28,7 +28,7 @@ export function ProfileHeader({ profile, memberPost }: {
       <div className={styles.portrait} aria-hidden>
         <div className={styles.print}>
           {image?.url ? (
-            <Image alt="" src={image.url} width={180} height={180} unoptimized />
+            <Image alt="" src={image.url} width={180} height={180} unoptimized loading="eager" />
           ) : (
             <span>{avatarInitial(displayName, username)}</span>
           )}

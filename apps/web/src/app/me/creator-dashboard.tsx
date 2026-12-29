@@ -177,7 +177,7 @@ function Studio({ account, user }: { account: AppAccount; user: User }) {
             title={emailVerified ? "Edit photo" : "Verify your email to change your photo"}
             onClick={() => setPanel("photo")}>
             {profile?.image?.url
-              ? <Image src={profile.image.url} width={82} height={82} alt="" />
+              ? <Image src={profile.image.url} width={82} height={82} alt="" loading="eager" />
               : avatarInitial(displayName, username)}
             <span><Camera size={15} /></span>
           </button>

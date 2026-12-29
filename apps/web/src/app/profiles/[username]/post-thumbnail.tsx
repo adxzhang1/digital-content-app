@@ -93,10 +93,12 @@ function PreviewImage({ postId, original, renew }: {
       : <span className={styles.previewFallback}>Open post</span>;
   }
 
+  // The grid observer already deferred this request until the tile was visible.
   return (
     <Image
       fill
       unoptimized
+      loading="eager"
       alt=""
       className={styles.postImage}
       src={original}
