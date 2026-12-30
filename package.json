@@ -4,20 +4,20 @@
   "version": "0.1.0",
   "packageManager": "npm@11.12.1",
   "workspaces": [
-    "apps/*",
-    "packages/*",
-    "infra"
+    "orbit/apps/*",
+    "orbit/packages/*",
+    "orbit/infra"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=web",
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e && tsc -p packages/backend/scripts",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p orbit/e2e && tsc -p orbit/packages/backend/scripts",
     "test": "npm run test:boundaries && npm run test:core && npm run test:web && npm run test:backend",
-    "test:boundaries": "node --test scripts/boundaries.test.mjs",
-    "test:core": "node --import tsx --test packages/core/*.test.mjs",
-    "test:web": "node --import tsx --test apps/web/tests/*.test.mjs",
-    "test:backend": "node --import tsx --test packages/backend/src/*/*.test.ts packages/backend/scripts/*.test.mjs",
+    "test:boundaries": "node --test orbit/scripts/boundaries.test.mjs",
+    "test:core": "node --import tsx --test orbit/packages/core/*.test.mjs",
+    "test:web": "node --import tsx --test orbit/apps/web/tests/*.test.mjs",
+    "test:backend": "node --import tsx --test orbit/packages/backend/src/*/*.test.ts orbit/packages/backend/scripts/*.test.mjs",
     "test:e2e": "playwright test",
     "test:export": "ORBIT_PREVIEW=1 playwright test",
     "cdk": "npm run cdk --workspace=@digital-content/infra --",

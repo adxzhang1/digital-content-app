@@ -4,7 +4,7 @@ const preview = process.env.ORBIT_PREVIEW === "1";
 const baseURL = preview ? "http://127.0.0.1:3031" : "http://127.0.0.1:3030";
 
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: "./orbit/e2e",
   use: { baseURL, channel: "chrome", trace: "retain-on-failure", serviceWorkers: "block" },
   workers: 2,
   timeout: 40_000,
